@@ -48,10 +48,12 @@ if args[:2] == ["label", "sign"]:
 if args[:2] == ["label", "verify"]:
     digest = os.environ.get("FAKE_LABEL_DIGEST")
     binding = os.environ.get("FAKE_LABEL_BINDING", "matched")
-    code = 0 if binding in ("matched", "tag_declared") else 3
+    # As tallylock 0.2.0b3: a declared tag passes only with --allow-declared-tag (spec r2.2).
+    allowed = binding == "matched" or (binding == "tag_declared" and "--allow-declared-tag" in args)
+    code = 0 if allowed else 3
     repo = os.environ["GITHUB_REPOSITORY"]
     print(json.dumps({"format": "tallylock.label-verify.v1", "code": code,
-                      "state": "signed" if code == 0 else "github_commit_unverified",
+                      "state": "signed" if code == 0 else "github_commit_" + ("tag_declared" if binding == "tag_declared" else "unverified"),
                       "signer": {"identity": f"https://github.com/{repo}/.github/workflows/release.yml@{os.environ['GITHUB_REF']}",
                                  "github": {"digest": digest, "commit_binding": binding}},
                       "log": {"log_index": 4242}}))
@@ -184,6 +186,18 @@ def main():
                  and result.state.get("reasons") == ["sign_tag_not_plan_head"] and not result.calls
                  and nothing_created(result), f"{result!r} {result.state}")
 
+    # A-S4a: an API that cannot be read is operational (exit 5); a peel to something that is not a commit is exit 3.
+    for label, env, code, why in (("peel-api-down", {"MOCK_GH_REF_FAIL": "1"}, 5, "an unreadable tag API"),
+                                  ("peel-garbled", {"MOCK_GH_REF_OVERRIDE": head, "MOCK_GH_REF_TYPE": "kommit"}, 5,
+                                   "an API answer out of shape"),
+                                  ("peel-tree", {"MOCK_GH_REF_OVERRIDE": head, "MOCK_GH_REF_TYPE": "tree"}, 3,
+                                   "a tag that peels to a tree")):
+        result = t.attach(label, 2001, "v0.1.0", {}, env={**env, "FAKE_LABEL_DIGEST": head})
+        reasons = ["sign_tag_not_plan_head"] if code == 3 else []
+        report.check(f"A-S4a: {why} is exit {code}, nothing signed or created", result.code == code
+                     and (result.state.get("reasons") or []) == reasons and not result.calls
+                     and nothing_created(result), f"{result!r} {result.state}")
+
     # A-S6: signing failures stop the job before the draft exists.
     for mode, code, reason in (("no-token", 2, "no_identity_token"), ("sigstore-down", 5, "sign_failed")):
         result = t.attach(f"fail-{mode}", 2001, "v0.1.0", {}, env={"FAKE_LABEL_MODE": mode, "FAKE_LABEL_DIGEST": head})
@@ -210,7 +224,8 @@ def main():
     ok = (result.code == 0 and len(names) == 3 and any(name.endswith(".tallylock.label.sigstore.json") for name in names)
           and sign_call[3:] == ["--git-tag-ref", "refs/tags/v0.1.0", "--git-tag-object", head, "--public-log-ok",
                                 "--json"]
-          and verify_call[4:] == ["--github", "owner/demo", "--repository-id", "812345678", "--tuf", "--json"]
+          and verify_call[4:] == ["--github", "owner/demo", "--repository-id", "812345678", "--allow-declared-tag",
+                                 "--tuf", "--json"]
           and "tallylock label verify " in result.summary and "--github owner/demo" in result.summary
           and "commit binding matched" in result.summary and "Rekor log entry 4242" in result.summary)
     report.check("A lightweight tag: label signed with the commit as object, three assets, the reader command", ok,
@@ -245,6 +260,16 @@ def main():
     report.check("A-S2: sign-private-repository: true allows a private repository", result.code == 0
                  and len(next(item for item in p.releases() if item["tag_name"] == "v0.1.0")["assets"]) == 3,
                  f"{result!r} {result.state}")
+
+    # A declared tag passes A-S5 through --allow-declared-tag, and the reader's command carries it.
+    h.sh(["git", "tag", "v0.1.1"], cwd=p.repo)
+    check, store = p.check_and_store("v0.1.1", 3002)
+    result = p.attach("declared", 3002, "v0.1.1", {"sign-private-repository": "true"},
+                      env={"FAKE_LABEL_DIGEST": head, "FAKE_LABEL_BINDING": "tag_declared"})
+    report.check("A-S5: commit binding tag_declared passes, and the summary command adds --allow-declared-tag",
+                 check.code == 0 and result.code == 0 and "commit binding tag_declared" in result.summary
+                 and "--github owner/demo --allow-declared-tag" in result.summary,
+                 f"{check!r} {result!r} {result.summary[-400:]}")
     return report.finish()
 
 

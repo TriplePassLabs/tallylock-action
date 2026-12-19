@@ -63,8 +63,11 @@ def api(args):
              "visibility": os.environ.get("MOCK_GH_VISIBILITY") or ("private" if private else "public")})
     if path.startswith(f"{prefix}/git/ref/tags/"):
         tag = path[len(f"{prefix}/git/ref/tags/"):]
+        if os.environ.get("MOCK_GH_REF_FAIL"):
+            fail("gh: HTTP 502: Bad Gateway")
         if os.environ.get("MOCK_GH_REF_OVERRIDE"):
-            out({"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": os.environ["MOCK_GH_REF_OVERRIDE"]}})
+            out({"ref": f"refs/tags/{tag}", "object": {"type": os.environ.get("MOCK_GH_REF_TYPE", "commit"),
+                                                     "sha": os.environ["MOCK_GH_REF_OVERRIDE"]}})
         git_dir = os.environ["MOCK_GH_GITDIR"]
         sha = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=git_dir,
                              capture_output=True, text=True).stdout.strip()

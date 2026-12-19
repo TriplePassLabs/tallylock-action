@@ -172,7 +172,7 @@ What `sign: 'true'` does, after the re-gate passed and before the draft exists:
 2. In a private or internal repository it stops with exit 2 (`sign_private_repository`) unless `sign-private-repository: 'true'`: signing writes the repository's name, the workflow path, the tag and the commit to a public log, where they stay forever.
 3. It installs TallyLock with the signing extra from `requirements/sign/tallylock-<version>.txt`, hash-pinned like the base install. A version with no signing file is exit 2 (`sign_not_shipped`).
 4. It peels the tag through the GitHub API, up to four tag objects deep, and requires the commit to be the candidate plan's commit (exit 3 otherwise).
-5. It runs `tallylock label sign` with the job's OIDC token and the tag statement, then the reader's own check, `tallylock label verify ... --github OWNER/REPO --repository-id N --tuf`. Both must pass, with the commit binding `matched` or `tag_declared`, or the job stops with exit 5.
+5. It runs `tallylock label sign` with the job's OIDC token and the tag statement, then the reader's own check, `tallylock label verify ... --github OWNER/REPO --repository-id N --allow-declared-tag --tuf`. Both must pass, with the commit binding `matched` or `tag_declared`, or the job stops with exit 5. It allows a declared tag because step 4 has just peeled the tag through the GitHub API itself. If the API cannot be read the job stops with exit 5; if the tag peels to another commit, or to something that is not a commit, it stops with exit 3.
 6. It uploads the receipt file, the gate report and the label, never with `--clobber`, and runs `gh release verify-asset` on all three when the release is immutable.
 
 Any signing failure (Sigstore unreachable, no token, a failed check) fails the release job before the draft is created. Nothing is published, and a re-run of the release job retries. The release is never published without its label: an immutable release cannot take one afterwards. Without `permissions: id-token: write` the job stops with `no_identity_token`.
@@ -186,7 +186,7 @@ pipx install 'tallylock[sign]'
 tallylock label verify tallylock-release-3f2a9c1d.tallylock.json tallylock-release-3f2a9c1d.tallylock.label.sigstore.json --github OWNER/REPO
 ```
 
-The job summary prints this command with the real names, the signer, the Rekor log entry and the commit binding. If the TallyLock version the action installs has an older Sigstore trust root than the one used to sign, the summary also says which TallyLock version, or `--tuf`, a reader needs.
+The job summary prints this command with the real names, the signer, the Rekor log entry and the commit binding. When the binding is `tag_declared` it adds `--allow-declared-tag`, which a reader needs for such a label because only the signer states where the tag points. If the TallyLock version the action installs has an older Sigstore trust root than the one used to sign, the summary also says which TallyLock version, or `--tuf`, a reader needs.
 
 A team that signs from a reusable workflow in another repository signs as that workflow; `--github` refuses it, and readers use `--identity` with that workflow's exact identity.
 

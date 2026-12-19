@@ -1740,24 +1740,24 @@ def sign_requirements_file(version):
 
 
 def peel_tag(tag, token):
-    """A-S4a: (tag object, commit) through the GitHub API, following tag objects at most 4 levels; None when it
-    cannot be read."""
+    """A-S4a: (tag object, commit) through the GitHub API, following tag objects at most 4 levels. None when the
+    tag peels to something that is not a commit; exit 5 when the API cannot be read or answers out of shape."""
     repo = env("GITHUB_REPOSITORY")
-    value = gh_json(["api", f"repos/{repo}/git/ref/tags/{tag}"], token)
-    target = value.get("object") if isinstance(value, dict) else None
-    if not isinstance(target, dict) or not COMMIT_RE.fullmatch(str(target.get("sha", ""))):
-        return None
+
+    def target_of(path):
+        value = gh_json(["api", path], token)
+        target = value.get("object") if isinstance(value, dict) else None
+        if not isinstance(target, dict) or not COMMIT_RE.fullmatch(str(target.get("sha", ""))) \
+                or target.get("type") not in ("commit", "tag", "tree", "blob"):
+            raise Stop(5, None, "The tag could not be read through the GitHub API, so nothing was signed.")
+        return target
+    target = target_of(f"repos/{repo}/git/ref/tags/{tag}")
     first = target["sha"]
     for _ in range(4):
-        if target.get("type") == "commit":
-            return first, target["sha"]
-        if target.get("type") != "tag":
-            return None
-        value = gh_json(["api", f"repos/{repo}/git/tags/{target['sha']}"], token)
-        target = value.get("object") if isinstance(value, dict) else None
-        if not isinstance(target, dict) or not COMMIT_RE.fullmatch(str(target.get("sha", ""))):
-            return None
-    return (first, target["sha"]) if target.get("type") == "commit" else None
+        if target["type"] != "tag":
+            break
+        target = target_of(f"repos/{repo}/git/tags/{target['sha']}")
+    return (first, target["sha"]) if target["type"] == "commit" else None
 
 
 def attach_sign(st):
@@ -1794,9 +1794,11 @@ def attach_sign(st):
         if signed.get("state") == "no_identity_token":
             raise Stop(2, "no_identity_token", SENTENCES["no_identity_token"])
         raise Stop(5, "sign_failed", SENTENCES["sign_failed"])
-    # A-S5: the reader's own check, against the current root through TUF.
+    # A-S5: the reader's own check, against the current root through TUF. A-S4a peeled the tag itself, so a
+    # declared tag is allowed here (spec r2.2).
     code, checked = tallylock_json(tallylock, ["label", "verify", receipt, label, "--github", repo,
-                                               "--repository-id", env("GITHUB_REPOSITORY_ID"), "--tuf"])
+                                               "--repository-id", env("GITHUB_REPOSITORY_ID"),
+                                               "--allow-declared-tag", "--tuf"])
     checked = checked if isinstance(checked, dict) and checked.get("format") == "tallylock.label-verify.v1" else {}
     github = (checked.get("signer") or {}).get("github") or {}
     # A-S4: the certificate's .1.13 must be the tag object or the plan's commit.
@@ -1867,7 +1869,8 @@ def attach_outputs(st):
             text += (f"\nSigned label {signed['label']}: signed by {who}, Rekor log entry "
                      f"{signed['log_index']}, commit binding {signed['commit_binding']}. A reader checks it with:\n\n"
                      f"    tallylock label verify {signed['receipt']} {signed['label']} --github "
-                     f"{env('GITHUB_REPOSITORY')}\n")
+                     f"{env('GITHUB_REPOSITORY')}"
+                     + (" --allow-declared-tag" if signed["commit_binding"] == "tag_declared" else "") + "\n")
             if signed.get("bundled_root_text"):
                 text += "\n" + signed["bundled_root_text"] + "\n"
         append_summary(text)
