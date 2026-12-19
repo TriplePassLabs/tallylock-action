@@ -1,0 +1,5 @@
+# Lint tools for the action's own tests (T-1), pinned with SHA-256 hashes.
+# CPython 3.12 on manylinux x86_64 (ubuntu-24.04 runner).
+# Install: pip install --require-hashes --only-binary :all: --no-deps -r THIS_FILE
+zizmor==1.33.1 \
+    --hash=sha256:49eb92a95347e7da58c3123e4d5b297dbb6fe8ecc328e9db68df14c08e25e151
