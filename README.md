@@ -146,13 +146,13 @@ Notes on the example:
 
 Each step is one composite step. Inputs reach the scripts only through `env:`, never written into a script.
 
-1. Preconditions: a Linux runner, not `pull_request_target`, Python 3.11 to 3.14 (add `actions/setup-python` first), and every input checked.
+1. Preconditions: a Linux runner, not `pull_request_target`, Python 3.11 to 3.14 (add `actions/setup-python` first), and every input checked. This step records the absolute paths of `python3`, `git` and `gh`, the SHA-256 of the interpreter and the `PATH`. Every later step runs that interpreter only after checking its SHA-256, and makes no new `PATH` lookup. With a release baseline, `gh release verify` must exist (`gh release verify --help`), so a failed verification is never mistaken for an old GitHub CLI.
 2. The candidate commit is `GITHUB_SHA` peeled to a commit (for an annotated tag, `GITHUB_SHA` names the tag object). `HEAD` must equal it, or exit 2 `checkout_mismatch`. A release baseline needs the full history, or exit 2 `shallow_clone`.
 3. Tracked files must be unchanged, or exit 3 `candidate_dirty` before anything runs.
 4. TallyLock is installed in a virtual environment with `pip install --require-hashes --only-binary :all: --no-deps` from this repository's requirements file, three tries.
 5. The baseline is resolved (see Baselines).
 6. The ledger store branch is fetched, its history is checked (each store commit may only add to the one before it, else `ledger_store_rewritten`), the store tip recorded with the baseline release must still be in its history (else `ledger_store_rewritten`), the baseline plan must be in the store (else `baseline_not_in_store`), and every stored plan is merged into the working tree with `tallylock merge-ledger`.
-7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command.
+7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. Every file in the folder of the runner's file command files is saved before the eval runs and put back after it; if the eval changed one, the check stops with an error. The steps after the eval also check that the TallyLock install is byte for byte the one installed before it ran.
 8. A missing RFC 3161 timestamp is requested again up to three times.
 9. The receipt file is exported, never with outputs.
 10. The receipt file is verified.
@@ -164,7 +164,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 
 `store` refuses pull request events, downloads `tallylock-<name>-ledger` (none: "Nothing to store."), checks the branch history again, merges append only (redacting per the content mode), adds the gate report under `gates/<run_id>-<run_attempt>-<name>.json`, commits as `github-actions[bot]` and pushes, with one retry. Its output `tip` is the store commit.
 
-`attach` downloads `tallylock-<name>`, verifies the receipt file, requires the gate report to say `pass` for this receipt file and for the tag's commit, writes `store_tip` into the gate report, refuses a tag whose release is already published (`release_already_published`), creates a draft (or uses an existing draft), uploads both files without `--clobber`, publishes, and runs `gh release verify` and `gh release verify-asset` when the release is immutable.
+`attach` downloads `tallylock-<name>`, refuses a tag whose release is already published, verifies the receipt file with a fresh hash-pinned install, and requires the gate report to say `pass` for this receipt file and for the tag's commit. Then it runs `tallylock gate` again in its own job: on the receipt file it is about to attach, against the baseline it resolves and downloads again (through the GitHub API, because it checks out no code), with its own policy inputs. That verdict must be `pass`, and its claim states, baseline file SHA-256 and policy must equal the check's report; else exit 3 and nothing is created. The store-only facts (earlier plans since the baseline, and the stored gate reports that first adoption reads) are left out of this second gate, and the summary says so. Then it writes `store_tip` into the gate report, refuses a tag whose release is already published (`release_already_published`), creates a draft (or uses an existing draft), uploads both files without `--clobber`, publishes, and runs `gh release verify` and `gh release verify-asset` when the release is immutable.
 
 ## Baselines
 
@@ -211,7 +211,7 @@ gh api -X POST repos/OWNER/REPO/environments/release/deployment-branch-policies 
 
 ## Pull requests
 
-The same check can run on `pull_request` to preview a release against the previous one. Never on `pull_request_target`: the action refuses it. A fork pull request gets a read-only token and no secrets, so an eval that needs an API key cannot run there; skip forks with `if: github.event.pull_request.head.repo.full_name == github.repository`. Use no `store` or `attach` job in pull request workflows. The summary says the run was not stored. A pull request check is advisory; the tag workflow gates the release.
+The same check can run on `pull_request` to preview a release against the previous one. Never on `pull_request_target`: the action refuses it. A fork pull request gets a read-only token and no secrets, so an eval that needs an API key cannot run there; skip forks with `if: github.event.pull_request.head.repo.full_name == github.repository`. Use no `store` or `attach` job in pull request workflows. The summary says the run was not stored. A pull request check is advisory; the tag workflow gates the release. Repository variables and secrets are not passed to fork pull request runs, so write the gate `name` and `ledger-branch` literally in the workflow, never from `vars`.
 
 ## Inputs and outputs
 
@@ -300,7 +300,21 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `prerelease` | `false` | `true` marks the release as a prerelease |
 | `publish` | `true` | `false` leaves the release as a draft |
 | `tallylock-version` | (empty) | As for the check |
+| `baseline` | `release:previous` | Same value as the check: attach re-runs the gate with it |
+| `baseline-prereleases` | `false` | Same value as the check |
+| `on-no-baseline` | `first-only` | Same value as the check |
+| `allow-unknown` | (empty) | Same value as the check |
+| `on-lock-change` | `block` | Same value as the check |
+| `on-tolerance-widen` | `block` | Same value as the check |
+| `max-failed-runs` | `0` | Same value as the check |
+| `on-identical` | `warn` | Same value as the check |
+| `require-timestamp` | `true` | Same value as the check |
+| `require-immutable-baseline` | `auto` | Same value as the check |
+| `anchor-baseline` | (empty) | Same value as the check |
+| `allow-dirty` | `false` | Same value as the check |
 | `token` | `${{ github.token }}` | Creates the release: the job needs `contents: write` |
+
+Pass attach the same policy inputs as the check (none, with the defaults): attach refuses a check report whose policy differs from its own.
 
 Outputs: `release-url`, and `immutable` (`true` or `false`).
 
@@ -334,6 +348,10 @@ tallylock-0.2.0b2.tar.gz            bfafdc059fc5d4635b6a5ce55ce7b307abb311203806
 
 Every new requirements file is checked the same way before it ships. The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers: only TallyLock carries an attestation that names this project.
 
+## Security
+
+The eval is code in the check job. It runs with the job's read-only token and the step's environment, and on GitHub-hosted runners it can run anything as the runner user, sudo included. The check removes the file command channels from its environment and undoes any write to the file command files, and the later steps check the interpreter and the TallyLock install. Those raise the cost of an attack; they cannot make a job trust code that ran inside it. The defence that holds is outside the job: `attach` runs in a separate job, which runs no repository code and nothing from the artifacts, and it decides again with its own `tallylock gate` on the receipt file it attaches and a baseline it downloads itself. A forged gate report or a forged verdict output in the check job therefore cannot create a release whose receipt is worse than the baseline under the locked rules. What remains: a check job taken over by its eval can still choose not to record, or forge the ledger artifact that `store` merges, which is why `store` accepts only a ledger that verifies and only appends to it.
+
 ## Limits
 
 - A green check is relative: "not worse than the baseline under the locked rules", never "good".
@@ -347,7 +365,7 @@ Every new requirements file is checked the same way before it ships. The trust t
 - The gate report and the summary are written by your own workflow. The two receipt files are the evidence.
 - The eval runs on the same runner as the check, so it could change files before they are uploaded. The store accepts only a ledger that verifies and only appends to it.
 - When a baseline release carries no gate report (for example, it was made by hand), store continuity is not checked, and the summary says so. Immutable releases keep the gate report from being removed later.
-- The history check reads every store commit on each run, so a store with many thousands of commits makes the check slower.
+- The history check reads every store commit on each run, so its cost grows with the store's history. Measured in the offline tests (2 CPU cores, a store of up to 4 small plans): 0.46 to 0.62 s per store commit, and each commit costs more as the store holds more plans, so a store of 1,000 commits adds roughly 10 minutes or more to every check. The check prints its own time per commit in the step log ("History check: N store commits in T s").
 - GitHub Enterprise Server is not supported in v1.
 
 ## Tests
