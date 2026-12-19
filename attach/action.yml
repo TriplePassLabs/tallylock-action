@@ -35,6 +35,54 @@ inputs:
     description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
     required: false
     default: ''
+  baseline:
+    description: 'release:previous, release:<tag>, file:<path> or none. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'release:previous'
+  baseline-prereleases:
+    description: 'Whether release:previous may pick a prerelease. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'false'
+  on-no-baseline:
+    description: 'block, first-only or pass: what a missing baseline does. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'first-only'
+  allow-unknown:
+    description: 'Comma list of claim types allowed to be unknown: pass_rate, cost, interventions. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: ''
+  on-lock-change:
+    description: 'block or accept. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'block'
+  on-tolerance-widen:
+    description: 'block or accept. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'block'
+  max-failed-runs:
+    description: 'Most failed attempts the candidate plan may hold. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: '0'
+  on-identical:
+    description: 'warn or block: candidate results identical to the baseline''s. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'warn'
+  require-timestamp:
+    description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'true'
+  require-immutable-baseline:
+    description: 'auto, true or false. auto requires an immutable baseline release when the repository has immutable releases on. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'auto'
+  anchor-baseline:
+    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: ''
+  allow-dirty:
+    description: 'Record even with changed tracked files; the gate then only warns. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'false'
   token:
     description: 'Token that creates the release (contents: write).'
     required: false
@@ -62,6 +110,18 @@ runs:
         TL_PRERELEASE: ${{ inputs.prerelease }}
         TL_PUBLISH: ${{ inputs.publish }}
         TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
+        TL_BASELINE: ${{ inputs.baseline }}
+        TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
+        TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}
+        TL_ALLOW_UNKNOWN: ${{ inputs.allow-unknown }}
+        TL_ON_LOCK_CHANGE: ${{ inputs.on-lock-change }}
+        TL_ON_TOLERANCE_WIDEN: ${{ inputs.on-tolerance-widen }}
+        TL_MAX_FAILED_RUNS: ${{ inputs.max-failed-runs }}
+        TL_ON_IDENTICAL: ${{ inputs.on-identical }}
+        TL_REQUIRE_TIMESTAMP: ${{ inputs.require-timestamp }}
+        TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
+        TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
+        TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach pre
