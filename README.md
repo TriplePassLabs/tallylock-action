@@ -1,0 +1,355 @@
+# TallyLock release check
+
+A GitHub Action that puts [TallyLock](https://github.com/TriplePassLabs/tallylock) in front of a release. When you push a tag, it runs your locked eval, records every attempt, writes the receipt file and compares it with the receipt attached to the previous release. If the pass rate, the cost per finished task or the human intervention rate got worse, the check fails, no release is created and nothing downstream publishes. If nothing got worse, the release is created with the receipt file attached.
+
+It is three composite actions in one repository:
+
+- `TriplePassLabs/tallylock-action`, the check. It runs the eval with a read-only token.
+- `TriplePassLabs/tallylock-action/store`, which keeps every attempt in a ledger store branch, so a re-run adds attempts instead of starting over.
+- `TriplePassLabs/tallylock-action/attach`, which creates the release as a draft, attaches the receipt file and the gate report, then publishes it.
+
+The logic lives in the TallyLock CLI (`tallylock gate` and `tallylock merge-ledger`, from 0.2.0b2). The action only resolves what needs git or GitHub and passes it to the CLI. So anyone can rerun the comparison on a laptop: download the two receipt files and run `tallylock gate` or `tallylock compare --claims`.
+
+The full design is the TallyLock step 3 spec, `docs/roadmap/V0.2_STEP3_RELEASE_CHECK.md` in the TallyLock repository.
+
+## What a passed check shows
+
+A passed check means "not worse than the baseline under the locked rules". It never means verified, certified, safe or good. The job summary says this for every gated release, in this order:
+
+1. "This check compared the claims in two receipt files under the locked rules: none of the gated claims of this release's recorded runs was worse than the baseline's, by the baseline's tolerance." (For a blocked release: "... at least one gated claim was worse than the baseline's, could not be compared, or the check did not complete.")
+2. "It used only the runs recorded in these files. It does not show that the runs were honest, that the eval tool's numbers are true, or that no other runs happened."
+3. "The baseline is the receipt attached to release <tag>. TallyLock checked that it is intact and that it names that release's commit as its plan head. It cannot know whether that baseline was a fair one."
+4. The trust sentences of the candidate's import plan, unchanged.
+
+What a green check shows: under the locked case set, pass rule, cost rule and intervention rule, the candidate's pass rate, cost per finished task and human intervention rate (each headline and each worst value) were not worse than the baseline's beyond the baseline's tolerance, computed exactly from the case results in the two files. The candidate was recorded at the tagged commit with a clean tracked tree. Every attempt of the candidate plan that reached the ledger store is in the file. With a timestamp, all of this existed by the stated time.
+
+What it does not show: that the eval ran honestly or ran the model named; that the tool's scores, costs or human records are true; that no runs happened outside TallyLock; that the lock was not chosen after private runs; that the baseline was not itself a weak run; that small steps, each within tolerance, have not added up to a large decline over many releases (see `anchor-baseline`).
+
+The gate report's `context` (repository, run ID, attempt, tag) is written by your own workflow and shown as declared. The receipt label the action writes (title, submitter, run link) is a label supplied by the file, not checked.
+
+## What the ledger store keeps
+
+The store is an orphan branch, `tallylock-ledger` by default, in your repository. In a public repository it is public too. So by default (`ledger-store-content: auto`):
+
+- In a public repository each attempt is stored redacted: its manifest, result, records and case results, without `stdout.log`, `stderr.log` or the export files. A file `attempts/<id>/redacted.json` lists what was left out.
+- In a private repository each attempt is stored in full.
+
+`ledger-store-content: full` stores in full anyway; `redacted` always redacts. GitHub masks secrets only in its own logs, not inside these files. The summary names the mode on every stored run.
+
+## Example workflow
+
+`evals/lock.json` was made with `tallylock lock new` and committed before the first release. Replace `REPLACE_WITH_V1_0_0_COMMIT` with the full commit of the action release you use, the same commit in all three places.
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions: {}
+
+concurrency:
+  group: tallylock-ledger
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.gate.outputs.verdict }}
+    steps:
+      - name: Check out the tagged commit with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install the eval's dependencies
+        run: python -m pip install --require-hashes -r evals/requirements.txt
+
+      - name: Run the locked tests and compare with the previous release
+        id: gate
+        uses: TriplePassLabs/tallylock-action@REPLACE_WITH_V1_0_0_COMMIT # v1.0.0
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          lock: evals/lock.json
+          command: '["deepeval", "test", "run", "evals/test_arith.py"]'
+          import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
+          repeat: '3'
+
+  store:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tip: ${{ steps.store.outputs.tip }}
+    steps:
+      - name: Keep every attempt in the ledger store
+        id: store
+        uses: TriplePassLabs/tallylock-action/store@REPLACE_WITH_V1_0_0_COMMIT # v1.0.0
+
+  release:
+    needs: [check, store]
+    if: ${{ needs.check.outputs.verdict == 'pass' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release with the receipt attached
+        uses: TriplePassLabs/tallylock-action/attach@REPLACE_WITH_V1_0_0_COMMIT # v1.0.0
+        with:
+          store-tip: ${{ needs.store.outputs.tip }}
+
+  publish:
+    needs: release
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - run: echo "Publish packages here. This job runs only after the check passed and the release exists."
+```
+
+Notes on the example:
+
+- The check job runs the eval with `contents: read`. The store and release jobs have `contents: write`, check out no code and run nothing from the artifacts.
+- `store` runs whatever the verdict, so a blocked attempt is kept. `release` needs the check to pass. Anything that publishes needs `release`.
+- Never gate on `release: published`: by then the release is public, and an immutable release cannot take the receipt as an asset afterwards.
+- A release created with `GITHUB_TOKEN` starts no other workflow, so publishing must be a job in this workflow, not a workflow on `release: published`.
+- One concurrency group for every workflow that writes the store, with `queue: max`, so two tag pushes never race on the store and a queued release is not dropped.
+- Push one tag at a time. GitHub creates no event when more than three tags are pushed at once.
+- Model API keys reach the eval through `env:` on the check step. The eval and the tools the action runs in that step share that environment. The action never logs it and never writes it to the ledger, the receipt, the gate report or an artifact. The store and release jobs never see it.
+
+## How the check runs
+
+Each step is one composite step. Inputs reach the scripts only through `env:`, never written into a script.
+
+1. Preconditions: a Linux runner, not `pull_request_target`, Python 3.11 to 3.14 (add `actions/setup-python` first), and every input checked.
+2. The candidate commit is `GITHUB_SHA` peeled to a commit (for an annotated tag, `GITHUB_SHA` names the tag object). `HEAD` must equal it, or exit 2 `checkout_mismatch`. A release baseline needs the full history, or exit 2 `shallow_clone`.
+3. Tracked files must be unchanged, or exit 3 `candidate_dirty` before anything runs.
+4. TallyLock is installed in a virtual environment with `pip install --require-hashes --only-binary :all: --no-deps` from this repository's requirements file, three tries.
+5. The baseline is resolved (see Baselines).
+6. The ledger store branch is fetched, its history is checked (each store commit may only add to the one before it, else `ledger_store_rewritten`), the store tip recorded with the baseline release must still be in its history (else `ledger_store_rewritten`), the baseline plan must be in the store (else `baseline_not_in_store`), and every stored plan is merged into the working tree with `tallylock merge-ledger`.
+7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command.
+8. A missing RFC 3161 timestamp is requested again up to three times.
+9. The receipt file is exported, never with outputs.
+10. The receipt file is verified.
+11. `tallylock gate` decides, with the baseline, the store and the earlier plans since the baseline.
+12. One error annotation per block reason, from a fixed table of sentences, never from a file.
+13. The summary goes to the job summary.
+14. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and the candidate plan as `tallylock-<name>-ledger` (not on pull requests).
+15. The outputs are set and the step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors.
+
+`store` refuses pull request events, downloads `tallylock-<name>-ledger` (none: "Nothing to store."), checks the branch history again, merges append only (redacting per the content mode), adds the gate report under `gates/<run_id>-<run_attempt>-<name>.json`, commits as `github-actions[bot]` and pushes, with one retry. Its output `tip` is the store commit.
+
+`attach` downloads `tallylock-<name>`, verifies the receipt file, requires the gate report to say `pass` for this receipt file and for the tag's commit, writes `store_tip` into the gate report, refuses a tag whose release is already published (`release_already_published`), creates a draft (or uses an existing draft), uploads both files without `--clobber`, publishes, and runs `gh release verify` and `gh release verify-asset` when the release is immutable.
+
+## Baselines
+
+| `baseline` | Baseline file | Bound to |
+|---|---|---|
+| `release:previous` (default) | the one asset `tallylock-<name>-<plan8>.tallylock.json` on the newest earlier published release whose tag commit is an ancestor of the candidate | that release's tag commit |
+| `release:<tag>` | the same asset on the named release | that tag's commit |
+| `file:<path>` | a receipt file committed in the repository, shown as chosen by the team | its plan head, which must be an ancestor of the candidate |
+| `none` | none; nothing is compared | |
+
+Prereleases count for `release:previous` only with `baseline-prereleases: true`. Two matching assets on the chosen release is exit 2 `baseline_ambiguous`. With no baseline, the first release of a gate passes with a warning (`first_adoption`) only when no release of any kind carries a receipt for this gate and no stored gate report for it passed; otherwise it is `not_found`, which blocks under the default `on-no-baseline: first-only`.
+
+With `require-immutable-baseline: auto` a mutable baseline release blocks when the repository has immutable releases on, and warns otherwise. When the token cannot read that setting, the action treats it as on when the baseline release itself is immutable, and the summary says so otherwise.
+
+## Repository settings
+
+None is required for the action to run. Each one closes a gap.
+
+| Setting | What it closes |
+|---|---|
+| Immutable releases on | A baseline asset cannot be replaced or deleted after publication, and its tag cannot move |
+| Tag ruleset on `v*`: restrict updates and deletions, block force pushes | A tag cannot be moved to a commit that was not checked |
+| Branch ruleset on `tallylock-ledger`: block force pushes, restrict deletions | The store cannot be rewritten by force push; the history check catches rewrites by new commits |
+| Environment `release` with a deployment tag rule `v*` | Release and publishing secrets exist only in the release job, after the check passed |
+| Default `GITHUB_TOKEN` permissions read-only | Every job states its own permissions |
+
+With the GitHub CLI and an admin token (`OWNER/REPO` is your repository):
+
+```sh
+gh api -X PUT repos/OWNER/REPO/immutable-releases
+gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow -f default_workflow_permissions=read
+printf '%s' '{"name": "release tags", "target": "tag", "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+  "rules": [{"type": "update"}, {"type": "deletion"}, {"type": "non_fast_forward"}]}' |
+  gh api -X POST repos/OWNER/REPO/rulesets --input -
+printf '%s' '{"name": "ledger store", "target": "branch", "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/heads/tallylock-ledger"], "exclude": []}},
+  "rules": [{"type": "deletion"}, {"type": "non_fast_forward"}]}' |
+  gh api -X POST repos/OWNER/REPO/rulesets --input -
+printf '%s' '{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}' |
+  gh api -X PUT repos/OWNER/REPO/environments/release --input -
+gh api -X POST repos/OWNER/REPO/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+```
+
+## Pull requests
+
+The same check can run on `pull_request` to preview a release against the previous one. Never on `pull_request_target`: the action refuses it. A fork pull request gets a read-only token and no secrets, so an eval that needs an API key cannot run there; skip forks with `if: github.event.pull_request.head.repo.full_name == github.repository`. Use no `store` or `attach` job in pull request workflows. The summary says the run was not stored. A pull request check is advisory; the tag workflow gates the release.
+
+## Inputs and outputs
+
+All inputs are strings.
+
+### Inputs of the check
+
+| Input | Default | Meaning |
+|---|---|---|
+| `mode` | `gate` | `gate` or `record`. `record` records, exports, verifies and uploads; it never compares or blocks, except for an invalid receipt or an error |
+| `name` | `release` | The gate's name, `[a-z0-9][a-z0-9-]{0,31}`. Names the artifacts and release assets, so one repository can run several gates |
+| `lock` | (empty) | Path of the `tallylock.lock.v1` file. Required in gate mode |
+| `command` | (empty) | The eval command as a JSON array of 1 to 256 nonempty strings, for example `["deepeval","test","run","evals/test_arith.py"]`. Never run through a shell. `{seed}` becomes the attempt number. Never put secrets here: the command is in the plan and in every receipt |
+| `import` | (empty) | `PROFILE:PATH[,PATH2]`, as `tallylock run --import` takes it |
+| `repeat` | `1` | Attempts per check, 1 to 20 |
+| `configs` | (empty) | Newline-separated config files, each passed as `--config` |
+| `setup` | (empty) | Path passed as `--setup` |
+| `max-attempts` | `100` | Passed as `--max-attempts` (part of the plan identity) |
+| `baseline` | `release:previous` | `release:previous`, `release:<tag>`, `file:<path>` or `none` |
+| `baseline-prereleases` | `false` | Whether `release:previous` may pick a prerelease |
+| `on-no-baseline` | `first-only` | `block`, `first-only` or `pass` |
+| `allow-unknown` | (empty) | Comma list of claim types allowed to be `unknown`: `pass_rate`, `cost`, `interventions` |
+| `on-lock-change` | `block` | `block` or `accept` |
+| `on-tolerance-widen` | `block` | `block` or `accept` |
+| `max-failed-runs` | `0` | Most failed attempts the candidate plan may hold |
+| `on-identical` | `warn` | `warn` or `block`: candidate results identical to the baseline's |
+| `require-timestamp` | `true` | The candidate's newest ledger head must carry a checked RFC 3161 token |
+| `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
+| `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
+| `on-earlier-blocked` | `warn` | `warn` or `block`: what earlier blocked plans since the baseline do |
+| `ledger-store-content` | `auto` | `auto`, `redacted` or `full`. `auto` is `redacted` in a public repository and `full` otherwise |
+| `tsa` | `true` | Request RFC 3161 timestamps; `false` passes `--no-tsa` |
+| `tsa-urls` | (empty) | Newline-separated `--tsa` URLs; empty uses TallyLock's defaults |
+| `anchor` | `false` | `true` requests OpenTimestamps anchoring |
+| `ledger-store` | `branch` | `branch` or `none` |
+| `ledger-branch` | `tallylock-ledger` | The store branch |
+| `allow-dirty` | `false` | Record even with changed tracked files; the gate then only warns |
+| `tallylock-version` | (empty) | A version this action ships a requirements file for; empty uses the newest. v1.0.0 ships `0.2.0b2` only |
+| `token` | `${{ github.token }}` | Used only for release reads, the repository's `private` flag and the store fetch |
+
+Modes: `command` and `import` runs the command under `tallylock run --lock --import` (recommended: the command is in the plan). `import` alone records an export made by earlier steps with `tallylock import` (weaker: the command is not in the plan; `repeat`, `configs` and `setup` then do not apply). `command` alone is a classic plan with a score line: `mode: record` only, because a plan without a lock has no comparison; `mode: gate` refuses it with exit 2.
+
+### Outputs of the check
+
+| Output | Value |
+|---|---|
+| `verdict` | `pass`, `blocked`, `recorded` or `error` |
+| `reasons` | Space-separated reason codes of severity `block`, in gate order (empty on pass) |
+| `pass-rate` | `worse`, `not_worse`, `unknown`, `not_comparable`, `not_compared` or `disabled` |
+| `cost` | The same states, for the cost per finished task |
+| `interventions` | The same states, for the human intervention rate |
+| `plan-id` | The candidate plan ID, 64 hex |
+| `receipt` | Absolute path of the candidate receipt file on the runner |
+| `receipt-sha256` | Its SHA-256 |
+| `claim-set` | The candidate's claim set line, up to 1000 characters |
+| `gate-report` | Absolute path of the `tallylock.release-gate.v1` file |
+| `baseline-tag` | The baseline release tag, or empty |
+| `baseline-sha256` | The baseline file's SHA-256, or empty |
+| `earlier-plans` | `N K`: plans of this gate since the baseline, and how many were blocked |
+
+Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when `ledger-store: branch` and the event is not a pull request. The release gets the same two files under the same names.
+
+Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous` (exit 2), `checkout_mismatch` and `shallow_clone` (exit 2), `candidate_dirty` before the eval runs (exit 3), `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store` and `ledger_store_missing` (exit 3), `replay_prior_unavailable` (exit 5).
+
+### Inputs of store
+
+| Input | Default | Meaning |
+|---|---|---|
+| `name` | `release` | The gate's name, as given to the check |
+| `ledger-branch` | `tallylock-ledger` | The store branch |
+| `ledger-store-content` | `auto` | `auto`, `redacted` or `full`, as for the check |
+| `tallylock-version` | (empty) | As for the check |
+| `token` | `${{ github.token }}` | Pushes to the store branch: the job needs `contents: write` |
+
+Output: `tip`, the store commit after this run. Pass it to `attach` as `store-tip`.
+
+### Inputs of attach
+
+| Input | Default | Meaning |
+|---|---|---|
+| `name` | `release` | The gate's name, as given to the check |
+| `store-tip` | (empty) | The store job's `tip` output, written into the gate report as `store_tip` |
+| `tag` | (empty) | The release tag; empty uses the pushed tag |
+| `title` | (empty) | The release title; empty uses the tag |
+| `notes-file` | (empty) | A file with the release notes |
+| `prerelease` | `false` | `true` marks the release as a prerelease |
+| `publish` | `true` | `false` leaves the release as a draft |
+| `tallylock-version` | (empty) | As for the check |
+| `token` | `${{ github.token }}` | Creates the release: the job needs `contents: write` |
+
+Outputs: `release-url`, and `immutable` (`true` or `false`).
+
+## Supply chain
+
+Every `uses:` in the actions and in the example is pinned to a full commit with the version in a comment. Each action release `v1.x.y` is an immutable GitHub release, so its tag cannot move. A moving `v1` tag exists for convenience only; pin the commit. A repository that uses GitHub's workflow lockfile may write `@v1` and let the lockfile pin it.
+
+TallyLock is installed only from `requirements/tallylock-0.2.0b2.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64, installed with `--require-hashes --only-binary :all: --no-deps`. It was generated with:
+
+```sh
+python tools/gen_requirements.py requirements 0.2.0b2 zizmor==1.33.1
+```
+
+The script resolves the dependencies with `pip download` for each Python version and architecture, takes the hashes from PyPI, and then checks that every target downloads with `--require-hashes` for the glibc of ubuntu-22.04 and ubuntu-24.04. `requirements/lint.txt` pins zizmor the same way for the action's own tests.
+
+The TallyLock hashes were checked against PyPI's attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`) with pypi-attestations 0.0.32 (sigstore 4.6.0) on 2026-12-19:
+
+```text
+$ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0b2-py3-none-any.whl
+OK: tallylock-0.2.0b2-py3-none-any.whl
+$ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0b2.tar.gz
+OK: tallylock-0.2.0b2.tar.gz
+```
+
+The same two files, downloaded and verified as local files, have these SHA-256 digests, which are the two TallyLock hashes in the requirements file:
+
+```text
+tallylock-0.2.0b2-py3-none-any.whl  93549e97854799391652d6df8d6b9949d5c3851ae6c332c658d28338a246fea7
+tallylock-0.2.0b2.tar.gz            bfafdc059fc5d4635b6a5ce55ce7b307abb31120380639831a07589b0bf88002
+```
+
+Every new requirements file is checked the same way before it ships. The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers: only TallyLock carries an attestation that names this project.
+
+## Limits
+
+- A green check is relative: "not worse than the baseline under the locked rules", never "good".
+- Runs outside TallyLock, exports never imported and private runs before tagging stay invisible.
+- Without the store, or after an administrator bypasses the rulesets and deletes both the store and the releases that recorded its tip, re-runs can start from a fresh ledger. The summary says when a run was not stored.
+- A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
+- Drift within tolerance adds up across releases unless `anchor-baseline` is set, and an anchor only bounds drift against that one release.
+- The attached receipt holds the attempts stored up to that check. Later re-runs at the same commit are in the store only.
+- Linux runners only. Self-hosted runners on public repositories are not recommended.
+- Cost blocks as `unknown` whenever the baseline has any case with unknown cost, until the data is fixed or `allow-unknown: cost` is set.
+- The gate report and the summary are written by your own workflow. The two receipt files are the evidence.
+- The eval runs on the same runner as the check, so it could change files before they are uploaded. The store accepts only a ledger that verifies and only appends to it.
+- When a baseline release carries no gate report (for example, it was made by hand), store continuity is not checked, and the summary says so. Immutable releases keep the gate report from being removed later.
+- The history check reads every store commit on each run, so a store with many thousands of commits makes the check slower.
+- GitHub Enterprise Server is not supported in v1.
+
+## Tests
+
+`.github/workflows/test.yml` runs the action's own tests: T-1 (actionlint, zizmor and static checks), T-2 (the hashed install on ubuntu-24.04 and ubuntu-22.04 with Python 3.11 to 3.14, and a copy with one hash changed that must fail), T-3 (offline scenarios on a fixture repository) and T-4 (the ledger store on a local bare remote), plus a run of `action.yml` itself on a runner. The live scenarios T-6 to T-15 run on `TriplePassLabs/tallylock-action-demo`. [TESTING.md](TESTING.md) lists every test with its run.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).
