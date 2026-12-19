@@ -36,6 +36,10 @@ The store is an orphan branch, `tallylock-ledger` by default, in your repository
 
 `ledger-store-content: full` stores in full anyway; `redacted` always redacts. GitHub masks secrets only in its own logs, not inside these files. The summary names the mode on every stored run.
 
+The same rule covers the artifact that carries the plan from the check job to the store job, `tallylock-<name>-ledger`. Anyone who can read a public repository can download its artifacts until they expire. So when the content mode is redacted, the check uploads the plan only after `tallylock merge-ledger --redact` has removed the outputs, and the artifact is kept for 1 day in every mode. Set `ledger-store-content` to the same value on the check and on `store`: a redacted plan is never merged over a full one.
+
+This was found in the first live run on the demo repository: the check uploaded the full plan, with `stdout.log` and the export files, as a public artifact while the store kept it redacted. The spec did not cover it: S-7 defines redaction for the store branch only, and 6.1 step 14 uploads "the candidate plan directory" as it is. The check now redacts the artifact (fixed after action commit 2b6277c), T-4 checks that a public repository's artifacts hold no outputs, and the live scenario checks every artifact of its runs.
+
 ## Example workflow
 
 `evals/lock.json` was made with `tallylock lock new` and committed before the first release. Replace `REPLACE_WITH_V1_0_0_COMMIT` with the full commit of the action release you use, the same commit in all three places.
@@ -155,7 +159,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 11. `tallylock gate` decides, with the baseline, the store and the earlier plans since the baseline.
 12. One error annotation per block reason, from a fixed table of sentences, never from a file.
 13. The summary goes to the job summary.
-14. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and the candidate plan as `tallylock-<name>-ledger` (not on pull requests).
+14. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and the candidate plan as `tallylock-<name>-ledger` (not on pull requests; redacted under the redacted content mode; kept 1 day).
 15. The outputs are set and the step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors.
 
 `store` refuses pull request events, downloads `tallylock-<name>-ledger` (none: "Nothing to store."), checks the branch history again, merges append only (redacting per the content mode), adds the gate report under `gates/<run_id>-<run_attempt>-<name>.json`, commits as `github-actions[bot]` and pushes, with one retry. Its output `tip` is the store commit.
