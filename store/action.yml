@@ -1,0 +1,68 @@
+name: TallyLock ledger store
+description: Keep every attempt of the release check in the ledger store branch, append only.
+author: TriplePassLabs
+
+inputs:
+  name:
+    description: 'The gate''s name, as given to the check.'
+    required: false
+    default: 'release'
+  ledger-branch:
+    description: 'The ledger store branch.'
+    required: false
+    default: 'tallylock-ledger'
+  ledger-store-content:
+    description: 'auto, redacted or full. auto is redacted in a public repository, full in a private one.'
+    required: false
+    default: 'auto'
+  tallylock-version:
+    description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
+    required: false
+    default: ''
+  token:
+    description: 'Token that pushes to the ledger store branch (contents: write).'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  tip:
+    description: 'The store commit after this run, for attach as store-tip'
+    value: ${{ steps.final.outputs.tip }}
+
+runs:
+  using: composite
+  steps:
+    - name: Preconditions and inputs
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_LEDGER_BRANCH: ${{ inputs.ledger-branch }}
+        TL_LEDGER_STORE_CONTENT: ${{ inputs.ledger-store-content }}
+        TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" store pre
+    - name: Download the candidate plan
+      id: download
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tallylock-${{ inputs.name }}-ledger
+        path: ${{ runner.temp }}/tallylock-store/${{ inputs.name }}/artifact
+    - name: Merge the plan into the ledger store and push
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" store merge
+    - name: Set the outputs
+      id: final
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" store outputs

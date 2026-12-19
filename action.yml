@@ -1,0 +1,328 @@
+name: TallyLock release check
+description: Run the locked eval under TallyLock, compare its receipt file with the previous release's and block the release when a claim is worse.
+author: TriplePassLabs
+branding:
+  icon: lock
+  color: green
+
+inputs:
+  mode:
+    description: 'gate or record. record records, exports and verifies, and never compares or blocks.'
+    required: false
+    default: 'gate'
+  name:
+    description: 'The gate''s name, [a-z0-9][a-z0-9-]{0,31}. Names the artifacts and release assets.'
+    required: false
+    default: 'release'
+  lock:
+    description: 'Path of the tallylock.lock.v1 file in the repository. Required in gate mode.'
+    required: false
+    default: ''
+  command:
+    description: 'The eval command as a JSON array of strings. Never run through a shell. {seed} becomes the attempt number.'
+    required: false
+    default: ''
+  import:
+    description: 'PROFILE:PATH[,PATH2], the export the eval writes, as tallylock run --import takes it.'
+    required: false
+    default: ''
+  repeat:
+    description: 'Attempts per check, 1 to 20.'
+    required: false
+    default: '1'
+  configs:
+    description: 'Newline-separated config files, each passed as --config.'
+    required: false
+    default: ''
+  setup:
+    description: 'Path passed as --setup.'
+    required: false
+    default: ''
+  max-attempts:
+    description: 'Passed as --max-attempts (part of the plan identity).'
+    required: false
+    default: '100'
+  baseline:
+    description: 'release:previous, release:<tag>, file:<path> or none.'
+    required: false
+    default: 'release:previous'
+  baseline-prereleases:
+    description: 'Whether release:previous may pick a prerelease.'
+    required: false
+    default: 'false'
+  on-no-baseline:
+    description: 'block, first-only or pass: what a missing baseline does.'
+    required: false
+    default: 'first-only'
+  allow-unknown:
+    description: 'Comma list of claim types allowed to be unknown: pass_rate, cost, interventions.'
+    required: false
+    default: ''
+  on-lock-change:
+    description: 'block or accept.'
+    required: false
+    default: 'block'
+  on-tolerance-widen:
+    description: 'block or accept.'
+    required: false
+    default: 'block'
+  max-failed-runs:
+    description: 'Most failed attempts the candidate plan may hold.'
+    required: false
+    default: '0'
+  on-identical:
+    description: 'warn or block: candidate results identical to the baseline''s.'
+    required: false
+    default: 'warn'
+  require-timestamp:
+    description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token.'
+    required: false
+    default: 'true'
+  require-immutable-baseline:
+    description: 'auto, true or false. auto requires an immutable baseline release when the repository has immutable releases on.'
+    required: false
+    default: 'auto'
+  anchor-baseline:
+    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass.'
+    required: false
+    default: ''
+  on-earlier-blocked:
+    description: 'warn or block: earlier blocked plans since the baseline.'
+    required: false
+    default: 'warn'
+  ledger-store-content:
+    description: 'auto, redacted or full. auto is redacted in a public repository, full in a private one.'
+    required: false
+    default: 'auto'
+  tsa:
+    description: 'Request RFC 3161 timestamps. false passes --no-tsa.'
+    required: false
+    default: 'true'
+  tsa-urls:
+    description: 'Newline-separated --tsa URLs; empty uses TallyLock''s defaults.'
+    required: false
+    default: ''
+  anchor:
+    description: 'true requests OpenTimestamps anchoring (drops --no-anchor).'
+    required: false
+    default: 'false'
+  ledger-store:
+    description: 'branch or none.'
+    required: false
+    default: 'branch'
+  ledger-branch:
+    description: 'The ledger store branch.'
+    required: false
+    default: 'tallylock-ledger'
+  allow-dirty:
+    description: 'Record even with changed tracked files; the gate then only warns.'
+    required: false
+    default: 'false'
+  tallylock-version:
+    description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
+    required: false
+    default: ''
+  token:
+    description: 'Token for gh release reads and the ledger store fetch.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  verdict:
+    description: 'pass, blocked, recorded or error'
+    value: ${{ steps.final.outputs.verdict }}
+  reasons:
+    description: 'Space-separated reason codes of severity block, in G order'
+    value: ${{ steps.final.outputs.reasons }}
+  pass-rate:
+    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    value: ${{ steps.final.outputs.pass-rate }}
+  cost:
+    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    value: ${{ steps.final.outputs.cost }}
+  interventions:
+    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    value: ${{ steps.final.outputs.interventions }}
+  plan-id:
+    description: 'The candidate plan ID, 64 hex'
+    value: ${{ steps.final.outputs.plan-id }}
+  receipt:
+    description: 'Absolute path of the candidate receipt file on the runner'
+    value: ${{ steps.final.outputs.receipt }}
+  receipt-sha256:
+    description: 'SHA-256 of the candidate receipt file'
+    value: ${{ steps.final.outputs.receipt-sha256 }}
+  claim-set:
+    description: 'The candidate''s claim set line, up to 1000 characters'
+    value: ${{ steps.final.outputs.claim-set }}
+  gate-report:
+    description: 'Absolute path of the tallylock.release-gate.v1 file'
+    value: ${{ steps.final.outputs.gate-report }}
+  baseline-tag:
+    description: 'The baseline release tag, or empty'
+    value: ${{ steps.final.outputs.baseline-tag }}
+  baseline-sha256:
+    description: 'The baseline file''s SHA-256, or empty'
+    value: ${{ steps.final.outputs.baseline-sha256 }}
+  earlier-plans:
+    description: 'N K: plans with this gate since the baseline, and how many were blocked'
+    value: ${{ steps.final.outputs.earlier-plans }}
+
+runs:
+  using: composite
+  steps:
+    - name: Preconditions and inputs
+      shell: bash
+      env:
+        TL_MODE: ${{ inputs.mode }}
+        TL_NAME: ${{ inputs.name }}
+        TL_LOCK: ${{ inputs.lock }}
+        TL_COMMAND: ${{ inputs.command }}
+        TL_IMPORT: ${{ inputs.import }}
+        TL_REPEAT: ${{ inputs.repeat }}
+        TL_CONFIGS: ${{ inputs.configs }}
+        TL_SETUP: ${{ inputs.setup }}
+        TL_MAX_ATTEMPTS: ${{ inputs.max-attempts }}
+        TL_BASELINE: ${{ inputs.baseline }}
+        TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
+        TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}
+        TL_ALLOW_UNKNOWN: ${{ inputs.allow-unknown }}
+        TL_ON_LOCK_CHANGE: ${{ inputs.on-lock-change }}
+        TL_ON_TOLERANCE_WIDEN: ${{ inputs.on-tolerance-widen }}
+        TL_MAX_FAILED_RUNS: ${{ inputs.max-failed-runs }}
+        TL_ON_IDENTICAL: ${{ inputs.on-identical }}
+        TL_REQUIRE_TIMESTAMP: ${{ inputs.require-timestamp }}
+        TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
+        TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
+        TL_ON_EARLIER_BLOCKED: ${{ inputs.on-earlier-blocked }}
+        TL_LEDGER_STORE_CONTENT: ${{ inputs.ledger-store-content }}
+        TL_TSA: ${{ inputs.tsa }}
+        TL_TSA_URLS: ${{ inputs.tsa-urls }}
+        TL_ANCHOR: ${{ inputs.anchor }}
+        TL_LEDGER_STORE: ${{ inputs.ledger-store }}
+        TL_LEDGER_BRANCH: ${{ inputs.ledger-branch }}
+        TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
+        TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check pre
+    - name: Check the checkout
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check checkout
+    - name: Check that tracked files are unchanged
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check clean
+    - name: Install TallyLock from hash-pinned requirements
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check install
+    - name: Resolve the baseline
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check baseline
+    - name: Restore the ledger store
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check restore
+    - name: Run the locked eval and record every attempt
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check record
+    - name: Retry the timestamp
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check timestamp
+    - name: Export the receipt file
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check export
+    - name: Verify the receipt file
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check verify
+    - name: Gate the release
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check gate
+    - name: Annotate block reasons
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check annotate
+    - name: Write the job summary
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check summary
+    - name: Prepare the artifacts
+      id: paths
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check paths
+    - name: Upload the receipt file and the gate report
+      if: always() && steps.paths.outputs.receipt == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.paths.outputs.artifact }}
+        path: ${{ steps.paths.outputs.files }}
+        if-no-files-found: error
+    - name: Upload the candidate plan for the ledger store
+      if: always() && steps.paths.outputs.ledger == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.paths.outputs.ledger-artifact }}
+        path: ${{ steps.paths.outputs.ledger-dir }}
+        if-no-files-found: error
+    - name: Set the outputs and exit with the gate's code
+      id: final
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check outputs

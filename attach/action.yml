@@ -1,0 +1,97 @@
+name: TallyLock attach
+description: Create the release as a draft, attach the receipt file and the gate report, then publish.
+author: TriplePassLabs
+
+inputs:
+  name:
+    description: 'The gate''s name, as given to the check.'
+    required: false
+    default: 'release'
+  store-tip:
+    description: 'The store job''s tip output; written into the gate report as store_tip.'
+    required: false
+    default: ''
+  tag:
+    description: 'The release tag. Defaults to the pushed tag.'
+    required: false
+    default: ''
+  title:
+    description: 'The release title. Defaults to the tag.'
+    required: false
+    default: ''
+  notes-file:
+    description: 'A file with the release notes.'
+    required: false
+    default: ''
+  prerelease:
+    description: 'true marks the release as a prerelease.'
+    required: false
+    default: 'false'
+  publish:
+    description: 'false leaves the release as a draft.'
+    required: false
+    default: 'true'
+  tallylock-version:
+    description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
+    required: false
+    default: ''
+  token:
+    description: 'Token that creates the release (contents: write).'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  release-url:
+    description: 'The release page'
+    value: ${{ steps.final.outputs.release-url }}
+  immutable:
+    description: 'true when the published release is immutable'
+    value: ${{ steps.final.outputs.immutable }}
+
+runs:
+  using: composite
+  steps:
+    - name: Preconditions and inputs
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_STORE_TIP: ${{ inputs.store-tip }}
+        TL_TAG: ${{ inputs.tag }}
+        TL_TITLE: ${{ inputs.title }}
+        TL_NOTES_FILE: ${{ inputs.notes-file }}
+        TL_PRERELEASE: ${{ inputs.prerelease }}
+        TL_PUBLISH: ${{ inputs.publish }}
+        TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach pre
+    - name: Download the receipt file and the gate report
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tallylock-${{ inputs.name }}
+        path: ${{ runner.temp }}/tallylock-attach/${{ inputs.name }}/artifact
+    - name: Re-check the receipt file and the gate report
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach recheck
+    - name: Create the draft release, attach, publish
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach release
+    - name: Set the outputs
+      id: final
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach outputs
