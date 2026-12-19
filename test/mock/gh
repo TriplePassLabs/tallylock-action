@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""A stand-in for the GitHub CLI, for the offline tests (T-4). It answers only the calls the action makes.
+
+State lives in MOCK_GH_DIR: releases.json and assets/<release id>/<file>. MOCK_GH_GITDIR is the repository
+whose tags the commits endpoint resolves. MOCK_GH_PRIVATE says whether the repository is private,
+MOCK_GH_IMMUTABLE_SETTING is "true", "false" or "" (the setting cannot be read: HTTP 403), and
+MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published.
+"""
+import fnmatch
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+STATE = Path(os.environ["MOCK_GH_DIR"])
+REPO = os.environ.get("GITHUB_REPOSITORY", "owner/demo")
+
+
+def load():
+    path = STATE/"releases.json"
+    return json.loads(path.read_text()) if path.exists() else []
+
+
+def save(releases):
+    STATE.mkdir(parents=True, exist_ok=True)
+    (STATE/"releases.json").write_text(json.dumps(releases, indent=1))
+
+
+def fail(message, code=1):
+    print(message, file=sys.stderr)
+    sys.exit(code)
+
+
+def out(value):
+    print(json.dumps(value))
+    sys.exit(0)
+
+
+def by_tag(releases, tag):
+    return next((item for item in releases if item["tag_name"] == tag), None)
+
+
+def tick():
+    path = STATE/"clock"
+    value = int(path.read_text()) + 1 if path.exists() else 1
+    path.write_text(str(value))
+    return f"2026-12-01T00:{value // 60:02d}:{value % 60:02d}Z"
+
+
+def api(args):
+    flags = [item for item in args if item.startswith("--")]
+    path = next(item for item in args if not item.startswith("--")).split("?")[0]
+    releases = load()
+    prefix = f"repos/{REPO}"
+    if path == prefix:
+        out({"full_name": REPO, "private": os.environ.get("MOCK_GH_PRIVATE", "true") == "true"})
+    if path == f"{prefix}/releases":
+        out([releases] if "--slurp" in flags else releases)
+    if path.startswith(f"{prefix}/releases/tags/"):
+        item = by_tag(releases, path[len(f"{prefix}/releases/tags/"):])
+        if item is None or item["draft"]:
+            fail("gh: Not Found (HTTP 404)")
+        out(item)
+    if path == f"{prefix}/immutable-releases":
+        setting = os.environ.get("MOCK_GH_IMMUTABLE_SETTING", "")
+        if not setting:
+            fail("gh: Resource not accessible by integration (HTTP 403)")
+        out({"enabled": setting == "true", "enforced_by_owner": False})
+    if path.startswith(f"{prefix}/commits/"):
+        ref = path[len(f"{prefix}/commits/"):]
+        result = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                                cwd=os.environ["MOCK_GH_GITDIR"], capture_output=True, text=True)
+        if result.returncode != 0:
+            fail("gh: No commit found for SHA (HTTP 422)")
+        out({"sha": result.stdout.strip()})
+    fail(f"mock gh: unknown api path {path}")
+
+
+def option(args, name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def release(args):
+    action, tag = args[0], args[1]
+    releases = load()
+    item = by_tag(releases, tag)
+    if action == "download":
+        if item is None:
+            fail("release not found")
+        dest = Path(option(args, "--dir") or ".")
+        dest.mkdir(parents=True, exist_ok=True)
+        names = [asset["name"] for asset in item["assets"] if fnmatch.fnmatch(asset["name"], option(args, "--pattern"))]
+        if not names:
+            fail("no assets match the file pattern")
+        for name in names:
+            shutil.copyfile(STATE/"assets"/str(item["id"])/name, dest/name)
+        sys.exit(0)
+    if action == "verify":
+        sys.exit(0 if item and item.get("immutable") else 1)
+    if action == "verify-asset":
+        path = Path(args[2])
+        asset = STATE/"assets"/str(item["id"])/path.name if item else None
+        sys.exit(0 if item and item.get("immutable") and asset.exists() and asset.read_bytes() == path.read_bytes()
+                 else 1)
+    if action == "create":
+        if item is not None:
+            fail("a release with the same tag name already exists")
+        check = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"],
+                               cwd=os.environ["MOCK_GH_GITDIR"], capture_output=True)
+        if "--verify-tag" in args and check.returncode != 0:
+            fail("tag does not exist in the remote repository")
+        number = max([entry["id"] for entry in releases] + [0]) + 1
+        releases.append({"id": number, "tag_name": tag, "name": option(args, "--title") or tag,
+                         "draft": "--draft" in args, "prerelease": "--prerelease" in args,
+                         "created_at": tick(), "published_at": None, "immutable": False,
+                         "html_url": f"https://example.invalid/{REPO}/releases/tag/{tag}", "assets": []})
+        save(releases)
+        sys.exit(0)
+    if action == "upload":
+        if item is None:
+            fail("release not found")
+        folder = STATE/"assets"/str(item["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in args[2:]:
+            path = Path(name)
+            if any(asset["name"] == path.name for asset in item["assets"]):
+                fail("asset under the same name already exists")
+            if item.get("immutable"):
+                fail("Cannot upload assets to an immutable release (HTTP 422)")
+            shutil.copyfile(path, folder/path.name)
+            item["assets"].append({"name": path.name})
+        save(releases)
+        sys.exit(0)
+    if action == "edit" and "--draft=false" in args:
+        item["draft"] = False
+        item["published_at"] = tick()
+        item["immutable"] = os.environ.get("MOCK_GH_IMMUTABLE_ON_PUBLISH", "false") == "true"
+        save(releases)
+        sys.exit(0)
+    fail(f"mock gh: unknown release call {action}")
+
+
+def main():
+    args = sys.argv[1:]
+    with open(STATE/"calls.log", "a") as log:
+        log.write(json.dumps(args) + "\n")
+    if args and args[0] == "api":
+        api(args[1:])
+    if args and args[0] == "release":
+        release(args[1:])
+    fail(f"mock gh: unknown call {args[:2]}")
+
+
+if __name__ == "__main__":
+    STATE.mkdir(parents=True, exist_ok=True)
+    main()

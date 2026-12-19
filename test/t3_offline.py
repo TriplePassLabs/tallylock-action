@@ -1,0 +1,141 @@
+"""T-3: offline scenarios of the check on a fixture repository made in RUNNER_TEMP.
+
+Timestamps off (tsa: false, require-timestamp: false), no ledger store, a committed file: baseline.
+Usage: python3 test/t3_offline.py [WORK_DIR]
+"""
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness as h  # noqa: E402
+
+WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"t3"
+BASE = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT, "tsa": "false",
+        "require-timestamp": "false", "ledger-store": "none", "repeat": "2"}
+CLASSIC = json.dumps(["python3", "evals/run_eval.py", "--seed", "{seed}", "--classic"])
+MASK = "::add-mask::"
+
+
+def main():
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    report = h.Report("T-3")
+    repo = h.make_fixture(WORK/"repo")
+    first = h.sh(["git", "rev-parse", "HEAD"], cwd=repo)
+    h.sh(["git", "tag", "v0.1.0"], cwd=repo)
+    venv = None
+
+    def job(case, tag=None, sha=None, event="push", inputs=None, cwd=None):
+        nonlocal venv
+        for name in (".tallylock", ".deepeval"):
+            shutil.rmtree((cwd or repo)/name, ignore_errors=True)
+        run = h.Job(WORK/f"job-{case}", WORK/f"artifacts-{case}", h.github_env(cwd or repo, tag=tag, sha=sha,
+                                                                             event=event), venv=venv)
+        result = run.run("action.yml", cwd or repo, {**BASE, **(inputs or {})})
+        if venv is None and (run.temp/"tallylock-venv"/"bin"/"tallylock").exists():
+            venv = run.temp/"tallylock-venv"
+        return result
+
+    # The baseline: the first release's receipt file, committed in the repository.
+    base = job("baseline", tag="v0.1.0", inputs={"baseline": "none"})
+    report.check("baseline run (baseline: none)", base.outputs.get("verdict") == "pass" and base.code == 0,
+                 repr(base))
+    receipt = Path(base.outputs.get("receipt", "/missing"))
+    (repo/"baselines").mkdir()
+    shutil.copyfile(receipt, repo/"baselines"/"v0.1.0.tallylock.json")
+    second = h.commit(repo, "commit the v0.1.0 receipt as the baseline")
+    h.sh(["git", "tag", "v0.2.0"], cwd=repo)
+    file_baseline = {"baseline": "file:baselines/v0.1.0.tallylock.json"}
+
+    result = job("pass", tag="v0.2.0", inputs=file_baseline)
+    ok = (result.code == 0 and result.outputs.get("verdict") == "pass"
+          and all(result.outputs.get(key) == "not_worse" for key in ("pass-rate", "cost", "interventions"))
+          and "TallyLock release check: passed." in result.summary)
+    report.check("pass", ok, repr(result))
+
+    h.sh(["git", "checkout", "-q", "-B", "worse", second], cwd=repo)
+    h.commit(repo, "break multiplication", h.break_multiply)
+    h.sh(["git", "tag", "v0.3.0-worse"], cwd=repo)
+    result = job("worse", tag="v0.3.0-worse", inputs=file_baseline)
+    ok = (result.code == 3 and result.outputs.get("verdict") == "blocked"
+          and "claim_worse" in result.outputs.get("reasons", "").split()
+          and result.outputs.get("pass-rate") == "worse"
+          and any(line.startswith("::error title=TallyLock release check::A gated claim is worse")
+                  for line in h.commands(result.log)))
+    report.check("worse", ok, repr(result))
+
+    h.sh(["git", "checkout", "-q", "-B", "lock-change", second], cwd=repo)
+    tallylock = venv/"bin"/"tallylock"
+    h.sh(["python3", "evals/run_eval.py", "--seed", "ref", "--out", WORK/"ref.json"], cwd=repo)
+    (repo/"evals"/"lock.json").unlink()
+    h.sh([tallylock, "lock", "new", "--profile", "deepeval-test-run-v1", "--cases-from", WORK/"ref.json",
+          "--name", "fixture arithmetic set, second lock", "--pass-rule", "evals/rules/pass-rule.json",
+          "--cost", "evals/rules/cost.json", "--interventions", "evals/rules/interventions.json",
+          "--out", "evals/lock.json"], cwd=repo)
+    h.commit(repo, "a new lock")
+    h.sh(["git", "tag", "v0.3.0-lock"], cwd=repo)
+    result = job("lock-change", tag="v0.3.0-lock", inputs=file_baseline)
+    ok = result.code == 3 and "lock_changed" in result.outputs.get("reasons", "").split()
+    report.check("lock change", ok, repr(result))
+
+    h.sh(["git", "checkout", "-q", "-B", "dirty", second], cwd=repo)
+    cases = repo/"evals"/"cases.json"
+    original = cases.read_text()
+    cases.write_text(original + "\n")
+    result = job("dirty", tag="v0.2.0", inputs=file_baseline)
+    cases.write_text(original)
+    ok = (result.code == 3 and result.outputs.get("reasons") == "candidate_dirty"
+          and result.outputs.get("receipt") == "")
+    report.check("dirty tree", ok, repr(result))
+
+    h.sh(["git", "checkout", "-q", "--detach", second], cwd=repo)
+    h.sh(["git", "tag", "-a", "v0.2.0-annotated", "-m", "an annotated tag"], cwd=repo)
+    tag_object = h.sh(["git", "rev-parse", "refs/tags/v0.2.0-annotated"], cwd=repo)
+    result = job("annotated-tag", tag="v0.2.0-annotated", sha=tag_object, inputs=file_baseline)
+    gate = json.loads(Path(result.outputs.get("gate-report", "/missing")).read_text()) \
+        if result.outputs.get("gate-report") else {}
+    ok = (tag_object != second and result.code == 0 and result.outputs.get("verdict") == "pass"
+          and gate.get("candidate", {}).get("head") == second)
+    report.check("annotated tag (GITHUB_SHA is the tag object)", ok, repr(result))
+
+    classic = {"mode": "record", "command": CLASSIC, "lock": "", "import": ""}
+    result = job("classic-record", tag="v0.2.0", inputs=classic)
+    report.check("classic plan in record mode", result.code == 0 and result.outputs.get("verdict") == "recorded",
+                 repr(result))
+
+    result = job("classic-gate", tag="v0.2.0", inputs={**classic, "mode": "gate"})
+    ok = (result.code == 2 and result.outputs.get("verdict") == "error"
+          and "A release check needs a lock" in result.log and not (WORK/"job-classic-gate"/"tallylock").joinpath(
+              "out").exists())
+    report.check("classic plan in gate mode (exit 2)", ok, repr(result))
+
+    shallow = WORK/"shallow"
+    h.sh(["git", "clone", "-q", "--depth", "1", "--branch", "v0.2.0", f"file://{repo}", shallow])
+    result = job("shallow", tag="v0.2.0", sha=second, cwd=shallow, inputs={"baseline": "release:previous"})
+    ok = result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
+    report.check("shallow clone (exit 2)", ok, repr(result))
+
+    result = job("pull-request-target", tag="v0.2.0", event="pull_request_target", inputs=file_baseline)
+    ok = result.code == 2 and "Never run an eval on pull_request_target" in result.log
+    report.check("pull_request_target (exit 2)", ok, repr(result))
+
+    hostile = json.dumps(h.COMMAND + ["--hostile"])
+    result = job("hostile-output", tag="v0.2.0", inputs={**file_baseline, "command": hostile})
+    acted = [line for line in h.commands(result.log) if not line.startswith(MASK)]
+    masks = [line for line in h.commands(result.log) if line.startswith(MASK)]
+    ok = (result.code == 0 and result.outputs.get("verdict") == "pass" and not acted
+          and "::set-env name=TALLYLOCK_HOSTILE::1" in result.log and "hostile" not in "".join(masks))
+    report.check("hostile command output makes no workflow command", ok, f"{result!r} acted={acted} masks={masks}")
+
+    result = job("checkout-mismatch", tag="v0.2.0", sha=first, inputs=file_baseline)
+    ok = result.code == 2 and result.outputs.get("reasons") == "checkout_mismatch"
+    report.check("checkout mismatch (exit 2)", ok, repr(result))
+    return report.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
