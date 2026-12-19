@@ -162,6 +162,17 @@ def main():
     ok = proc.returncode == 5 and "The Python interpreter changed after the first step" in proc.stdout
     report.check("a changed interpreter stops every later step", ok, proc.stdout + proc.stderr)
 
+    # Closure check of finding 1: a missing install record fails closed instead of skipping the check.
+    record.write_text("\n".join(lines) + "\n")
+    state = record.parent/"state.json"
+    value = json.loads(state.read_text())
+    value.pop("venv_digest", None)
+    state.write_text(json.dumps(value))
+    proc = h.subprocess.run(["bash", str(h.ROOT/"scripts"/"run.sh"), "check", "gate"], capture_output=True,
+                            text=True, env={**h.os.environ, "RUNNER_TEMP": str(WORK/"job-pass"), "TL_NAME": "release"})
+    ok = proc.returncode == 5 and "The TallyLock install changed after the eval ran" in proc.stdout
+    report.check("a missing install record stops a later step (fails closed)", ok, proc.stdout + proc.stderr)
+
     # Review finding 4: an explicit release baseline that does not exist is exit 2, not "no baseline".
     h.sh(["git", "checkout", "-q", "--detach", second], cwd=repo)
     result = job("missing-release", tag="v0.2.0", inputs={"baseline": "release:v9.9.9"}, extra=mock)

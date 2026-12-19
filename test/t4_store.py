@@ -134,7 +134,8 @@ def main():
     forged_dir = t.base/"artifacts-forged"/"tallylock-release"
     shutil.copytree(t.base/"artifacts-1002-1"/"tallylock-release", forged_dir)
     forged = json.loads((forged_dir/"tallylock-release-gate.json").read_text())
-    forged.update(verdict="pass", code=0, reasons=[], claims={key: "not_worse" for key in forged["claims"]})
+    forged.update(verdict="pass", code=0, reasons=[], claims={key: "not_worse" for key in forged["claims"]},
+                  action={"verdict": "pass", "gate_verdict": "pass", "reasons": []})
     (forged_dir/"tallylock-release-gate.json").write_text(json.dumps(forged))
     github = h.github_env(t.repo, tag="v0.2.0", run_id="1002", attempt="9", server=f"file://{t.server}")
     forged_job = h.Job(t.base/"attach-forged", t.base/"artifacts-forged", github, t.env, venv=t.venv)
@@ -211,6 +212,26 @@ def main():
           and f"plan {unseen_plan[:8]}" in blocked.summary and attach is None)
     report.check("an earlier plan with an unresolvable head blocks under on-earlier-blocked: block", ok,
                  f"{blocked!r} plan={unseen_plan[:8]}")
+    # Closure check of finding 3: the uploaded and the stored gate report say blocked, so B-1a and G-18 never
+    # read this run as a pass, and attach run under if: always() refuses it.
+    plan_c = blocked.outputs.get("plan-id", "")
+    stored = [json.loads(t.show(path)) for path in t.files()
+              if plan_c and path.startswith(f".tallylock/plans/{plan_c}/gates/")]
+    uploaded = json.loads((t.base/"artifacts-1008-1"/"tallylock-release"/"tallylock-release-gate.json").read_text())
+    reasons = [item["code"] for item in uploaded.get("reasons", []) if item.get("severity") == "block"]
+    always = t.job("attach", 1008, 1, "v0.2.3").run("attach/action.yml", t.base/"empty",
+                                                     {"store-tip": "", **ATTACH_POLICY})
+    ok = (len(stored) == 1 and all(item["verdict"] == "blocked" for item in stored)
+          and stored[0].get("action", {}).get("gate_verdict") == "pass" and uploaded["verdict"] == "blocked"
+          and uploaded["code"] == 3 and "earlier_plan_unknown_head" in reasons
+          and uploaded["action"] == {"verdict": "blocked", "gate_verdict": "pass",
+                                     "reasons": ["earlier_plan_unknown_head"]}
+          and "TallyLock release check: blocked." in blocked.summary
+          and "TallyLock release check: passed." not in blocked.summary
+          and always.code == 3 and "does not say pass" in always.log
+          and not any(item["tag_name"] == "v0.2.3" for item in t.releases()))
+    report.check("that block is in the uploaded and stored gate report, and attach under if: always() refuses it",
+                 ok, f"stored={[item['verdict'] for item in stored]} uploaded={uploaded.get('verdict')} {always!r}")
     warned, _, attach = t.cycle("v0.2.3", 1009)
     ok = (warned.code == 0 and "unknown ancestry (is a warning)" in warned.summary and attach is not None
           and attach.code == 0)

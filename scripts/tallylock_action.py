@@ -35,6 +35,13 @@ BOT_NAME, BOT_EMAIL = "github-actions[bot]", "41898282+github-actions[bot]@users
 ROOT = Path(__file__).resolve().parent.parent
 RUN_FORMAT = "tallylock.run.v1"
 GATE_FORMAT = "tallylock.release-gate.v1"
+# tallylock gate's own verdict heading and first trust sentence, for a report the action blocks after a pass.
+PASS_HEADING = "## TallyLock release check: passed."
+BLOCKED_HEADING = "## TallyLock release check: blocked."
+PASS_TRUST = ("This check compared the claims in two receipt files under the locked rules: none of the gated claims "
+              "of this release's recorded runs was worse than the baseline's, by the baseline's tolerance.")
+BLOCKED_TRUST = ("This check compared the claims in two receipt files under the locked rules: at least one gated "
+                 "claim was worse than the baseline's, could not be compared, or the check did not complete.")
 STAMPED = ("stamped", "partial")
 
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
@@ -1241,14 +1248,49 @@ def check_gate(st):
     if code not in (0, 3):
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
     report_path = out_dir()/f"tallylock-{name}-gate.json"
-    canonical(data["tallylock"], result.stdout.strip(), report_path)
-    st.update(gate_code=code, gate_report=str(report_path))
+    blocks = []
     unknown = [item for item in data.get("earlier_unknown", []) if item != data["plan_id"]]
     if unknown:
         # Finding 3: an earlier plan whose head this repository cannot resolve counts as earlier and unknown.
         st.update(unknown_plans=[item[:8] for item in unknown])
         if inp["on_earlier_blocked"] == "block":
-            st.fail(3, "earlier_plan_unknown_head")
+            blocks.append("earlier_plan_unknown_head")
+    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"))
+    canonical(data["tallylock"], raw, report_path)
+    st.update(gate_code=code, gate_report=str(report_path))
+    for reason in blocks:
+        st.fail(3, reason)
+
+
+def action_verdict(raw, blocks, summary):
+    """Write the action's own verdict into the gate report before anything uploads or stores it.
+
+    B-1a and G-18 read only the verdict of a stored report, and attach reads the uploaded one, so a block the
+    action adds after tallylock gate (earlier_plan_unknown_head) must change the verdict itself: the report then
+    says blocked, lists the reason with severity block, and keeps tallylock's own verdict under action."""
+    try:
+        report = json.loads(raw)
+    except ValueError:
+        raise Stop(5, None, "Could not read the gate report.") from None
+    if not isinstance(report, dict) or report.get("format") != GATE_FORMAT:
+        raise Stop(5, None, "Could not read the gate report.")
+    gate = report.get("verdict")
+    report["action"] = {"verdict": "blocked" if blocks else gate, "gate_verdict": gate, "reasons": blocks}
+    if not blocks:
+        return json.dumps(report).encode("utf-8")
+    report["verdict"], report["code"] = "blocked", 3
+    report["reasons"] = list(report.get("reasons") or []) + [
+        {"code": code, "severity": "block", "claim": None, "detail": SENTENCES[code]} for code in blocks]
+    trust = report.get("trust")
+    if gate == "pass" and isinstance(trust, list) and trust and trust[0] == PASS_TRUST:
+        trust[0] = BLOCKED_TRUST
+    if summary.is_file():
+        text = summary.read_text(encoding="utf-8")
+        lines = "".join(f"- Blocked: `{code}`. {SENTENCES[code]}\n" for code in blocks)
+        text = text.replace(PASS_HEADING, f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", 1).replace(
+            PASS_TRUST, BLOCKED_TRUST, 1)
+        summary.write_text(text, encoding="utf-8")
+    return json.dumps(report).encode("utf-8")
 
 
 def gate_policy_args(st, policy, name, baseline, anchor, candidate, record=False):
@@ -1363,6 +1405,9 @@ def check_summary(st):
 
 def check_paths(st):
     data = st.load()
+    report = load_report(data)
+    if report is not None and data.get("code") == 3 and report.get("verdict") == "pass":
+        raise Stop(5, None, "The check blocked but its gate report says pass, so nothing was uploaded.")
     inp = data.get("inputs") or {}
     name = inp.get("name") or "release"
     files = [path for path in (data.get("receipt"), data.get("gate_report")) if path and Path(path).is_file()]
@@ -1609,6 +1654,8 @@ def attach_recheck(st):
     if not (isinstance(report, dict) and report.get("format") == GATE_FORMAT and report.get("verdict") == "pass"
             and isinstance(candidate, dict)):
         raise Stop(3, None, "The gate report does not say pass, so no release was created.")
+    if (report.get("action") or {}).get("verdict") != "pass":
+        raise Stop(3, None, "The check did not pass (its action verdict is not pass), so no release was created.")
     if candidate.get("file_sha256") != sha256_file(receipt):
         raise Stop(3, None, "The gate report is not about this receipt file, so no release was created.")
     value = gh_json(["api", f"repos/{env('GITHUB_REPOSITORY')}/commits/{inp['tag']}"], token)
@@ -1758,8 +1805,11 @@ def main(argv):
         QUIET.begin()
     try:
         data = st.load()
-        if kind == "check" and phase in AFTER_EVAL and data.get("venv_digest"):
-            if tree_digest(Path(data["tallylock"]).parent.parent) != data["venv_digest"]:
+        if kind == "check" and phase in AFTER_EVAL and (phase != "paths" or any(
+                key in data for key in ("tallylock", "venv_digest", "plan_id"))):
+            # Fail closed: a missing record is treated as a changed install, never as nothing to check.
+            if not (data.get("venv_digest") and data.get("tallylock")) or tree_digest(
+                    Path(data["tallylock"]).parent.parent) != data["venv_digest"]:
                 raise Stop(5, None, "The TallyLock install changed after the eval ran, so the check stopped.")
         code = PHASES[kind][phase](st)
         return code if isinstance(code, int) else 0
