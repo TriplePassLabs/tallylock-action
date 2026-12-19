@@ -1,0 +1,187 @@
+name: Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  lint:
+    name: T-1 actionlint, zizmor and static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Set up Go for actionlint
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install zizmor from hash-pinned requirements
+        run: |
+          python -m pip install --disable-pip-version-check --require-hashes --only-binary :all: --no-deps -r requirements/lint.txt
+
+      - name: Install actionlint v1.7.12 (checked against the Go checksum database)
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: actionlint
+        run: |
+          "$(go env GOPATH)/bin/actionlint" -version
+          "$(go env GOPATH)/bin/actionlint" -color
+
+      - name: zizmor
+        run: |
+          zizmor --version
+          zizmor --offline --format plain .
+
+      - name: Static checks and shellcheck
+        run: |
+          shellcheck scripts/run.sh test/t2_install.sh
+          python3 test/static_check.py
+
+  install:
+    name: T-2 hashed install (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - ubuntu-22.04
+        python:
+          - '3.11'
+          - '3.12'
+          - '3.13'
+          - '3.14'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install with hashes, then with one hash changed
+        run: bash test/t2_install.sh
+
+  offline:
+    name: T-3 offline scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run T-3
+        run: python3 test/t3_offline.py "$RUNNER_TEMP"
+
+  store:
+    name: T-4 ledger store scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run T-4
+        run: python3 test/t4_store.py "$RUNNER_TEMP"
+
+  wiring:
+    name: action.yml on a runner (timestamps on)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Gate the fixture eval through action.yml
+        id: gate
+        uses: ./ # zizmor: ignore[self-repository] actionlint checks inputs of local actions given as ./
+        with:
+          name: wiring
+          lock: test/fixture/evals/lock.json
+          command: '["python3", "test/fixture/evals/run_eval.py", "--seed", "{seed}"]'
+          import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
+          repeat: '2'
+          baseline: none
+          ledger-store: none
+
+      - name: Record a hostile eval through action.yml
+        id: record
+        uses: ./ # zizmor: ignore[self-repository] actionlint checks inputs of local actions given as ./
+        with:
+          name: wiring-record
+          mode: record
+          command: '["python3", "test/fixture/evals/run_eval.py", "--seed", "{seed}", "--classic", "--hostile"]'
+          tsa: 'false'
+          require-timestamp: 'false'
+          ledger-store: none
+
+      - name: Check the outputs
+        env:
+          VERDICT: ${{ steps.gate.outputs.verdict }}
+          PLAN: ${{ steps.gate.outputs.plan-id }}
+          RECEIPT: ${{ steps.gate.outputs.receipt }}
+          RECEIPT_SHA256: ${{ steps.gate.outputs.receipt-sha256 }}
+          REPORT: ${{ steps.gate.outputs.gate-report }}
+          RECORDED: ${{ steps.record.outputs.verdict }}
+          HOSTILE: ${{ env.TALLYLOCK_HOSTILE }}
+        run: |
+          set -euo pipefail
+          test "$VERDICT" = pass
+          [[ "$PLAN" =~ ^[0-9a-f]{64}$ ]]
+          test "$(sha256sum "$RECEIPT" | cut -d' ' -f1)" = "$RECEIPT_SHA256"
+          grep -q '"verdict":"pass"' "$REPORT"
+          grep -q '"time":"checked"' "$REPORT"
+          test "$RECORDED" = recorded
+          test -z "$HOSTILE"
+          echo "The gate passed with a checked timestamp, and the hostile eval set no variable."
