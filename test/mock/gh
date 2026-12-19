@@ -58,7 +58,27 @@ def api(args):
     releases = load()
     prefix = f"repos/{REPO}"
     if path == prefix:
-        out({"full_name": REPO, "private": os.environ.get("MOCK_GH_PRIVATE", "true") == "true"})
+        private = os.environ.get("MOCK_GH_PRIVATE", "true") == "true"
+        out({"full_name": REPO, "private": private,
+             "visibility": os.environ.get("MOCK_GH_VISIBILITY") or ("private" if private else "public")})
+    if path.startswith(f"{prefix}/git/ref/tags/"):
+        tag = path[len(f"{prefix}/git/ref/tags/"):]
+        if os.environ.get("MOCK_GH_REF_OVERRIDE"):
+            out({"ref": f"refs/tags/{tag}", "object": {"type": "commit", "sha": os.environ["MOCK_GH_REF_OVERRIDE"]}})
+        git_dir = os.environ["MOCK_GH_GITDIR"]
+        sha = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=git_dir,
+                             capture_output=True, text=True).stdout.strip()
+        if not sha:
+            fail("gh: Not Found (HTTP 404)")
+        kind = subprocess.run(["git", "cat-file", "-t", sha], cwd=git_dir, capture_output=True, text=True).stdout.strip()
+        out({"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}})
+    if path.startswith(f"{prefix}/git/tags/"):
+        result = subprocess.run(["git", "cat-file", "-p", path[len(f"{prefix}/git/tags/"):]],
+                                cwd=os.environ["MOCK_GH_GITDIR"], capture_output=True, text=True)
+        fields = dict(line.split(" ", 1) for line in result.stdout.splitlines()[:2] if " " in line)
+        if result.returncode != 0 or "object" not in fields:
+            fail("gh: Not Found (HTTP 404)")
+        out({"object": {"type": fields.get("type"), "sha": fields["object"]}})
     if path == f"{prefix}/releases":
         out([releases] if "--slurp" in flags else releases)
     if path.startswith(f"{prefix}/releases/tags/"):

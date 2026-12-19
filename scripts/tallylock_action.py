@@ -67,7 +67,8 @@ COMPARED_POLICY = ("mode", "name", "baseline", "candidate_commit", "baseline_com
 STORE_INPUTS = {"name": "release", "ledger-branch": "tallylock-ledger", "ledger-store-content": "auto",
                 "tallylock-version": ""}
 ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "", "prerelease": "false",
-                 "publish": "true", "tallylock-version": "", **POLICY_INPUTS}
+                 "publish": "true", "tallylock-version": "", **POLICY_INPUTS, "sign": "false",
+                 "sign-private-repository": "false"}
 
 # One fixed sentence per reason code, for annotations and the fallback summary. Never text from a file.
 SENTENCES = {
@@ -109,6 +110,19 @@ SENTENCES = {
     "release_already_published": "A release for this tag is already published, so nothing was attached.",
     "earlier_plan_unknown_head": "An earlier plan's head commit cannot be resolved in this repository, so it is "
                                  "counted as an earlier plan of unknown ancestry.",
+    "sign_needs_tag_push": "sign: true needs a tag push: the event must be push and the ref a tag, the tag being "
+                           "released.",
+    "sign_private_repository": "Signing writes this repository's name, the workflow path, the tag and the commit to "
+                               "Sigstore's public log, where they stay forever. Set sign-private-repository: true to "
+                               "allow it.",
+    "sign_not_shipped": "This action ships no signing requirements file for that TallyLock version, so sign: true "
+                        "cannot install it.",
+    "sign_tag_not_plan_head": "The tag does not peel to the candidate plan's commit through the GitHub API, so "
+                              "nothing was signed.",
+    "no_identity_token": "No identity token for signing: the release job needs permissions: id-token: write.",
+    "sign_failed": "Signing the receipt file failed, so no release was created. A re-run of the release job "
+                   "retries.",
+    "label_check_failed": "The new signed label did not pass the reader's check, so no release was created.",
 }
 
 NOTES = {
@@ -1621,10 +1635,18 @@ def attach_pre(st):
     if notes and not Path(notes).is_file():
         raise Stop(2, None, "The file named by notes-file does not exist.")
     version, requirements = requirements_file(values["tallylock-version"])
+    sign, sign_private = boolean(values, "sign"), boolean(values, "sign-private-repository")
+    sign_requirements = None
+    if sign:
+        # A-S1: a tag push of the tag being released. A-S3: a signing requirements file for this version.
+        if env("GITHUB_EVENT_NAME") != "push" or env("GITHUB_REF") != f"refs/tags/{tag}":
+            raise Stop(2, "sign_needs_tag_push", SENTENCES["sign_needs_tag_push"])
+        sign_requirements = sign_requirements_file(version)
     st.update(inputs={"name": values["name"], "tag": tag, "store_tip": tip or None,
                       "title": values["title"] or tag, "notes": notes,
                       "prerelease": boolean(values, "prerelease"), "publish": boolean(values, "publish"),
-                      "version": version, "requirements": requirements, "policy": parse_policy(values)})
+                      "version": version, "requirements": requirements, "policy": parse_policy(values),
+                      "sign": sign, "sign_private_repository": sign_private, "sign_requirements": sign_requirements})
     probe_gh_verify()
 
 
@@ -1669,7 +1691,7 @@ def attach_recheck(st):
     shutil.copyfile(receipt, assets/receipt.name)
     report["store_tip"] = inp["store_tip"]
     canonical(tallylock, json.dumps(report).encode("utf-8"), assets/report_path.name)
-    st.update(files=[str(assets/receipt.name), str(assets/report_path.name)])
+    st.update(files=[str(assets/receipt.name), str(assets/report_path.name)], head=commit)
 
 
 def regate(st, inp, token, tallylock, receipt, commit, report):
@@ -1708,6 +1730,88 @@ def regate(st, inp, token, tallylock, receipt, commit, report):
                             + ", ".join(problems) + "), so no release was created.")
 
 
+def sign_requirements_file(version):
+    """A-S3: requirements/sign/tallylock-<version>.txt. requirements_file() reads only the files directly in
+    requirements/, so these never count as versions."""
+    path = ROOT/"requirements"/"sign"/f"tallylock-{version}.txt"
+    if not path.is_file():
+        raise Stop(2, "sign_not_shipped", SENTENCES["sign_not_shipped"])
+    return str(path)
+
+
+def peel_tag(tag, token):
+    """A-S4a: (tag object, commit) through the GitHub API, following tag objects at most 4 levels; None when it
+    cannot be read."""
+    repo = env("GITHUB_REPOSITORY")
+    value = gh_json(["api", f"repos/{repo}/git/ref/tags/{tag}"], token)
+    target = value.get("object") if isinstance(value, dict) else None
+    if not isinstance(target, dict) or not COMMIT_RE.fullmatch(str(target.get("sha", ""))):
+        return None
+    first = target["sha"]
+    for _ in range(4):
+        if target.get("type") == "commit":
+            return first, target["sha"]
+        if target.get("type") != "tag":
+            return None
+        value = gh_json(["api", f"repos/{repo}/git/tags/{target['sha']}"], token)
+        target = value.get("object") if isinstance(value, dict) else None
+        if not isinstance(target, dict) or not COMMIT_RE.fullmatch(str(target.get("sha", ""))):
+            return None
+    return (first, target["sha"]) if target.get("type") == "commit" else None
+
+
+def attach_sign(st):
+    """6.2 with sign: true, after the re-gate and before the draft exists. Any failure stops the job here, so the
+    release is never published without its label (A-S6)."""
+    data = st.load()
+    inp = data["inputs"]
+    if not inp.get("sign"):
+        return 0
+    token = env("TL_TOKEN")
+    repo = env("GITHUB_REPOSITORY")
+    # A-S2: the repository's visibility; signing writes its name to a public log.
+    value = gh_json(["api", f"repos/{repo}"], token)
+    visibility = value.get("visibility") if isinstance(value, dict) else None
+    if visibility not in ("public", "private", "internal"):
+        raise Stop(5, None, "The repository's visibility could not be read, so nothing was signed.")
+    if visibility != "public" and not inp["sign_private_repository"]:
+        raise Stop(2, "sign_private_repository", SENTENCES["sign_private_repository"])
+    # A-S4a: the tag must peel to the candidate plan's commit.
+    peeled = peel_tag(inp["tag"], token)
+    head = data.get("head")
+    if peeled is None or peeled[1] != head:
+        raise Stop(3, "sign_tag_not_plan_head", SENTENCES["sign_tag_not_plan_head"])
+    tag_object = peeled[0]
+    # A-S3: the hash-pinned install with the sign extra.
+    tallylock = install(inp["sign_requirements"], inp["version"], folder="tallylock-sign-venv")
+    receipt = next(Path(path) for path in data["files"] if asset_re(inp["name"]).fullmatch(Path(path).name))
+    label = receipt.with_name(receipt.name[:-len(".json")] + ".label.sigstore.json")
+    # A-S4: sign with the job's own workflow identity (the ambient token).
+    code, signed = tallylock_json(tallylock, ["label", "sign", receipt, "--git-tag-ref", f"refs/tags/{inp['tag']}",
+                                              "--git-tag-object", tag_object, "--public-log-ok"])
+    signed = signed if isinstance(signed, dict) and signed.get("format") == "tallylock.label-sign.v1" else {}
+    if code != 0 or signed.get("code") != 0 or not label.is_file():
+        if signed.get("state") == "no_identity_token":
+            raise Stop(2, "no_identity_token", SENTENCES["no_identity_token"])
+        raise Stop(5, "sign_failed", SENTENCES["sign_failed"])
+    # A-S5: the reader's own check, against the current root through TUF.
+    code, checked = tallylock_json(tallylock, ["label", "verify", receipt, label, "--github", repo,
+                                               "--repository-id", env("GITHUB_REPOSITORY_ID"), "--tuf"])
+    checked = checked if isinstance(checked, dict) and checked.get("format") == "tallylock.label-verify.v1" else {}
+    github = (checked.get("signer") or {}).get("github") or {}
+    # A-S4: the certificate's .1.13 must be the tag object or the plan's commit.
+    if github.get("digest") not in (tag_object, head):
+        raise Stop(5, "label_check_failed", SENTENCES["label_check_failed"])
+    if code != 0 or checked.get("state") != "signed" or github.get("commit_binding") not in ("matched",
+                                                                                              "tag_declared"):
+        raise Stop(5, "label_check_failed", SENTENCES["label_check_failed"])
+    problem = signed.get("bundled_root_problem")
+    st.update(files=[*data["files"], str(label)],
+              signed={"label": label.name, "receipt": receipt.name, "identity": checked["signer"]["identity"],
+                      "log_index": checked["log"]["log_index"], "commit_binding": github["commit_binding"],
+                      "bundled_root_text": problem.get("text") if isinstance(problem, dict) else None})
+
+
 def find_release(tag, token):
     return next((item for item in list_releases(token) if item["tag_name"] == tag), None)
 
@@ -1728,7 +1832,7 @@ def attach_release(st):
         if gh(args, token, read=False).returncode != 0:
             raise Stop(5, None, "Could not create the draft release.")
     if gh(["release", "upload", tag, *data["files"]], token, read=False).returncode != 0:
-        raise Stop(5, None, "Could not attach the receipt file and the gate report to the draft release.")
+        raise Stop(5, None, "Could not attach the files to the draft release.")
     immutable, url, checks = "false", "", []
     if inp["publish"]:
         if gh(["release", "edit", tag, "--draft=false"], token, read=False).returncode != 0:
@@ -1757,6 +1861,15 @@ def attach_outputs(st):
         for label, ok in data.get("checks", []):
             text += f"- gh release verify{'' if label == 'release' else '-asset'} {label}: " \
                     f"{'passed' if ok else 'FAILED'}\n"
+        signed = data.get("signed")
+        if signed:
+            who = re.sub(r"[^A-Za-z0-9._/@:+-]", "?", signed["identity"])
+            text += (f"\nSigned label {signed['label']}: signed by {who}, Rekor log entry "
+                     f"{signed['log_index']}, commit binding {signed['commit_binding']}. A reader checks it with:\n\n"
+                     f"    tallylock label verify {signed['receipt']} {signed['label']} --github "
+                     f"{env('GITHUB_REPOSITORY')}\n")
+            if signed.get("bundled_root_text"):
+                text += "\n" + signed["bundled_root_text"] + "\n"
         append_summary(text)
     if (data.get("regate") or {}).get("problems") == []:
         append_summary("\nAttach re-ran tallylock gate in its own job, with a fresh install, the baseline downloaded "
@@ -1774,12 +1887,13 @@ PHASES = {
               "annotate": check_annotate, "summary": check_summary, "paths": check_paths,
               "outputs": check_outputs},
     "store": {"pre": store_pre, "merge": store_merge, "outputs": store_outputs},
-    "attach": {"pre": attach_pre, "recheck": attach_recheck, "release": attach_release, "outputs": attach_outputs},
+    "attach": {"pre": attach_pre, "recheck": attach_recheck, "sign": attach_sign, "release": attach_release,
+               "outputs": attach_outputs},
 }
 # Phases that print annotations or must see the token mask before commands pause.
 LOUD = {"annotate"}
 TOKEN_PHASES = {("check", "baseline"), ("check", "restore"), ("store", "merge"), ("attach", "recheck"),
-                ("attach", "release")}
+                ("attach", "sign"), ("attach", "release")}
 # Check phases after the eval: the TallyLock install must be the one recorded before it ran.
 AFTER_EVAL = {"timestamp", "export", "verify", "gate", "paths"}
 

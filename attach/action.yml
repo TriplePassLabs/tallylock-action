@@ -1,5 +1,5 @@
 name: TallyLock attach
-description: Create the release as a draft, attach the receipt file and the gate report, then publish.
+description: Create the release as a draft, attach the receipt file, the gate report and optionally a signed label, then publish.
 author: TriplePassLabs
 
 inputs:
@@ -83,6 +83,14 @@ inputs:
     description: 'Record even with changed tracked files; the gate then only warns. Same value as the check: attach re-runs the gate with it.'
     required: false
     default: 'false'
+  sign:
+    description: 'true signs the receipt file with this job''s workflow identity (keyless Sigstore) and attaches the signed label. Needs a tag push and permissions: id-token: write on this job.'
+    required: false
+    default: 'false'
+  sign-private-repository:
+    description: 'true allows sign in a private or internal repository: signing writes the repository name, workflow path, tag and commit to Sigstore''s public log.'
+    required: false
+    default: 'false'
   token:
     description: 'Token that creates the release (contents: write).'
     required: false
@@ -122,6 +130,8 @@ runs:
         TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
         TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
         TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
+        TL_SIGN: ${{ inputs.sign }}
+        TL_SIGN_PRIVATE_REPOSITORY: ${{ inputs.sign-private-repository }}
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach pre
@@ -138,6 +148,14 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach recheck
+    - name: Sign the receipt file when sign is true
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach sign
     - name: Create the draft release, attach, publish
       shell: bash
       env:

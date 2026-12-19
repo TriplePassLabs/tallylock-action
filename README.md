@@ -142,6 +142,71 @@ Notes on the example:
 - Push one tag at a time. GitHub creates no event when more than three tags are pushed at once.
 - Model API keys reach the eval through `env:` on the check step. The eval and the tools the action runs in that step share that environment. The action never logs it and never writes it to the ledger, the receipt, the gate report or an artifact. The store and release jobs never see it.
 
+## Signed labels (`sign: true`)
+
+From v1.1.0, `attach` can sign the receipt file with the release job's own workflow identity and attach the signed label as a third asset, `tallylock-<name>-<plan8>.tallylock.label.sigstore.json`. A signed label is a Sigstore bundle: a keyless signature over the receipt file's exact bytes, with the statement "tested by the builder", recorded in Sigstore's public transparency log. It needs TallyLock 0.2.0b3 or later, with its signing extra; see [Sign a receipt](https://github.com/TriplePassLabs/tallylock#sign-a-receipt).
+
+The release job of the example becomes:
+
+```yaml
+  release:
+    needs: [check, store]
+    if: ${{ needs.check.outputs.verdict == 'pass' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Create the release with the receipt and a signed label attached
+        uses: TriplePassLabs/tallylock-action/attach@<40-hex commit of v1.1.0> # v1.1.0
+        with:
+          store-tip: ${{ needs.store.outputs.tip }}
+          sign: 'true'
+```
+
+What `sign: 'true'` does, after the re-gate passed and before the draft exists:
+
+1. It runs only on a tag push of the tag being released (`sign_needs_tag_push`, exit 2 otherwise).
+2. In a private or internal repository it stops with exit 2 (`sign_private_repository`) unless `sign-private-repository: 'true'`: signing writes the repository's name, the workflow path, the tag and the commit to a public log, where they stay forever.
+3. It installs TallyLock with the signing extra from `requirements/sign/tallylock-<version>.txt`, hash-pinned like the base install. A version with no signing file is exit 2 (`sign_not_shipped`).
+4. It peels the tag through the GitHub API, up to four tag objects deep, and requires the commit to be the candidate plan's commit (exit 3 otherwise).
+5. It runs `tallylock label sign` with the job's OIDC token and the tag statement, then the reader's own check, `tallylock label verify ... --github OWNER/REPO --repository-id N --tuf`. Both must pass, with the commit binding `matched` or `tag_declared`, or the job stops with exit 5.
+6. It uploads the receipt file, the gate report and the label, never with `--clobber`, and runs `gh release verify-asset` on all three when the release is immutable.
+
+Any signing failure (Sigstore unreachable, no token, a failed check) fails the release job before the draft is created. Nothing is published, and a re-run of the release job retries. The release is never published without its label: an immutable release cannot take one afterwards. Without `permissions: id-token: write` the job stops with `no_identity_token`.
+
+Only the release job needs `id-token: write`. The check job, which runs your eval, must never have it; the action also removes the token request variables from the eval's environment. The gate never reads a label, and the baseline finder never takes a label for a receipt.
+
+The certificate names `https://github.com/OWNER/REPO/.github/workflows/<file>@refs/tags/<tag>` under the issuer `https://token.actions.githubusercontent.com`. A reader checks the label with:
+
+```sh
+pipx install 'tallylock[sign]'
+tallylock label verify tallylock-release-3f2a9c1d.tallylock.json tallylock-release-3f2a9c1d.tallylock.label.sigstore.json --github OWNER/REPO
+```
+
+The job summary prints this command with the real names, the signer, the Rekor log entry and the commit binding. If the TallyLock version the action installs has an older Sigstore trust root than the one used to sign, the summary also says which TallyLock version, or `--tuf`, a reader needs.
+
+A team that signs from a reusable workflow in another repository signs as that workflow; `--github` refuses it, and readers use `--identity` with that workflow's exact identity.
+
+### Checking a label with GitHub's tools
+
+The label has the same format as a GitHub artifact attestation: a Sigstore bundle with an in-toto statement over the receipt file's digest. `gh` checks it directly:
+
+```sh
+gh attestation verify tallylock-release-3f2a9c1d.tallylock.json --bundle tallylock-release-3f2a9c1d.tallylock.label.sigstore.json \
+  --repo OWNER/REPO --predicate-type https://triplepasslabs.com/tallylock/label/v1
+```
+
+`attach` does not store the label in GitHub's attestation store in v1.1.0. A public repository can add it by hand, so that `gh attestation verify` finds it without `--bundle`, with the REST endpoint that `actions/attest` uses, from a job with `permissions: attestations: write`:
+
+```sh
+jq -n --slurpfile bundle LABEL '{bundle: $bundle[0]}' | gh api -X POST repos/OWNER/REPO/attestations --input -
+```
+
+In a private repository, GitHub's own attestations are signed by GitHub's Sigstore instance, which has no public log and a different trust root; a label from `attach` is always signed on Sigstore's public instance.
+
 ## How the check runs
 
 Each step is one composite step. Inputs reach the scripts only through `env:`, never written into a script.
@@ -312,6 +377,8 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `require-immutable-baseline` | `auto` | Same value as the check |
 | `anchor-baseline` | (empty) | Same value as the check |
 | `allow-dirty` | `false` | Same value as the check |
+| `sign` | `false` | `true` signs the receipt file with this job's workflow identity and attaches the signed label; needs a tag push and `id-token: write` (see [Signed labels](#signed-labels-sign-true)) |
+| `sign-private-repository` | `false` | `true` allows `sign` in a private or internal repository |
 | `token` | `${{ github.token }}` | Creates the release: the job needs `contents: write` |
 
 Pass attach the same policy inputs as the check (none, with the defaults): attach refuses a check report whose policy differs from its own.
@@ -328,7 +395,9 @@ TallyLock is installed only from `requirements/tallylock-0.2.0b2.txt`: TallyLock
 python tools/gen_requirements.py requirements 0.2.0b2 zizmor==1.33.1
 ```
 
-The script resolves the dependencies with `pip download` for each Python version and architecture, takes the hashes from PyPI, and then checks that every target downloads with `--require-hashes` for the glibc of ubuntu-22.04 and ubuntu-24.04. `requirements/lint.txt` pins zizmor the same way for the action's own tests.
+The script resolves the dependencies with `pip download` for each Python version and architecture, takes the hashes from PyPI, and then checks that every target downloads with `--require-hashes` for the glibc of ubuntu-22.04 and ubuntu-24.04.
+
+With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra (sigstore and its dependencies), pinned and hashed the same way. That file pins the TallyLock wheel's own hash, so it is made after the wheel is built. `tallylock-version` reads only the files directly in `requirements/`, so a signing file is never taken for a version. `requirements/lint.txt` pins zizmor the same way for the action's own tests.
 
 The TallyLock hashes were checked against PyPI's attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`) with pypi-attestations 0.0.32 (sigstore 4.6.0) on 2026-12-19:
 
@@ -370,7 +439,7 @@ The eval is code in the check job. It runs with the job's read-only token and th
 
 ## Tests
 
-`.github/workflows/test.yml` runs the action's own tests: T-1 (actionlint, zizmor and static checks), T-2 (the hashed install on ubuntu-24.04 and ubuntu-22.04 with Python 3.11 to 3.14, and a copy with one hash changed that must fail), T-3 (offline scenarios on a fixture repository) and T-4 (the ledger store on a local bare remote), plus a run of `action.yml` itself on a runner. The live scenarios T-6 to T-15 run on `TriplePassLabs/tallylock-action-demo`. [TESTING.md](TESTING.md) lists every test with its run.
+`.github/workflows/test.yml` runs the action's own tests: T-1 (actionlint, zizmor and static checks), T-2 (the hashed install on ubuntu-24.04 and ubuntu-22.04 with Python 3.11 to 3.14, and a copy with one hash changed that must fail), T-3 (offline scenarios on a fixture repository), T-4 (the ledger store on a local bare remote) and T-S (`attach` with `sign: true`, a stand-in `gh` and a fake `tallylock label`), plus a run of `action.yml` itself on a runner. The live scenarios T-6 to T-15 run on `TriplePassLabs/tallylock-action-demo`. [TESTING.md](TESTING.md) lists every test with its run.
 
 ## License
 
