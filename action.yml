@@ -275,7 +275,6 @@ runs:
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}
-        TL_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check gate

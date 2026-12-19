@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import urllib.parse
 import traceback
 from pathlib import Path
 
@@ -46,10 +47,20 @@ CHECK_INPUTS = {
     "ledger-store-content": "auto", "tsa": "true", "tsa-urls": "", "anchor": "false", "ledger-store": "branch",
     "ledger-branch": "tallylock-ledger", "allow-dirty": "false", "tallylock-version": "",
 }
+# The gate policy: inputs of the check that attach takes too, so it can re-run the gate itself (finding 2).
+POLICY_INPUTS = {name: CHECK_INPUTS[name] for name in (
+    "baseline", "baseline-prereleases", "on-no-baseline", "allow-unknown", "on-lock-change", "on-tolerance-widen",
+    "max-failed-runs", "on-identical", "require-timestamp", "require-immutable-baseline", "anchor-baseline",
+    "allow-dirty")}
+# Report policy fields attach requires to be equal; the store-only ones (store, earlier plans) are left out.
+COMPARED_POLICY = ("mode", "name", "baseline", "candidate_commit", "baseline_commit", "baseline_ancestor",
+                   "require_immutable_baseline", "anchor", "anchor_commit", "anchor_ancestor", "allow_unknown",
+                   "on_lock_change", "on_tolerance_widen", "max_failed_runs", "on_identical", "on_no_baseline",
+                   "require_timestamp", "allow_dirty", "record_only")
 STORE_INPUTS = {"name": "release", "ledger-branch": "tallylock-ledger", "ledger-store-content": "auto",
                 "tallylock-version": ""}
 ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "", "prerelease": "false",
-                 "publish": "true", "tallylock-version": ""}
+                 "publish": "true", "tallylock-version": "", **POLICY_INPUTS}
 
 # One fixed sentence per reason code, for annotations and the fallback summary. Never text from a file.
 SENTENCES = {
@@ -89,6 +100,8 @@ SENTENCES = {
     "shallow_clone": "The checkout is shallow. Check out with fetch-depth: 0.",
     "claim_too_long": "The candidate claim set is too long to export.",
     "release_already_published": "A release for this tag is already published, so nothing was attached.",
+    "earlier_plan_unknown_head": "An earlier plan's head commit cannot be resolved in this repository, so it is "
+                                 "counted as an earlier plan of unknown ancestry.",
 }
 
 NOTES = {
@@ -205,17 +218,83 @@ def run(cmd, *, cwd=None, extra=None, capture=True, data=None):
 
 def git(*args, cwd=None, extra=None):
     """stdout of a git command, stripped, or None when it fails."""
-    result = run(["git", *args], cwd=cwd, extra=extra)
+    result = run([tool("git"), *args], cwd=cwd, extra=extra)
     return result.stdout.decode("utf-8", "replace").strip() if result.returncode == 0 else None
 
 
 def is_ancestor(older, newer, cwd=None):
-    return run(["git", "merge-base", "--is-ancestor", older, newer], cwd=cwd).returncode == 0
+    return run([tool("git"), "merge-base", "--is-ancestor", older, newer], cwd=cwd).returncode == 0
 
 
 def commit_of(ref, cwd=None):
     value = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd)
     return value if value and COMMIT_RE.fullmatch(value) else None
+
+
+# Tools are resolved once, in each action's first step, and used by absolute path afterwards (review finding 1).
+TOOLS = {"git": None, "gh": None}
+# File command channels and runtime tokens that never reach the eval.
+EVAL_HIDDEN = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "GITHUB_STATE",
+               "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_URL",
+               "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL")
+FILE_COMMANDS = EVAL_HIDDEN[:5]
+
+
+def tool(name):
+    path = TOOLS.get(name)
+    if not path:
+        raise Stop(2 if name == "gh" else 5, None, f"{name} is not installed on this runner.")
+    return path
+
+
+def prepare_state(st):
+    """The first step of each action: a clean state folder, the interpreter with its SHA-256 (scripts/run.sh
+    checks it before every later step), and absolute paths of git and gh with the PATH they came from."""
+    st.dir.mkdir(parents=True, exist_ok=True)
+    for item in st.dir.iterdir():
+        if item.is_dir() and not item.is_symlink():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+    python = os.path.realpath(sys.executable)
+    st.path("interpreter").write_text(f"{python}\n{sha256_file(python)}\n", encoding="utf-8")
+    tools = {}
+    for name in ("git", "gh"):
+        found = shutil.which(name)
+        tools[name] = os.path.realpath(found) if found else None
+    st.path("tools.json").write_text(json.dumps({"tools": tools, "path": env("PATH")}), encoding="utf-8")
+    TOOLS.update(tools)
+    st.save({})
+
+
+def load_tools(st):
+    """Later steps: the tools and PATH recorded by the first step, never a fresh PATH lookup."""
+    path = st.path("tools.json")
+    if path.is_file():
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        TOOLS.update(saved["tools"])
+        os.environ["PATH"] = saved["path"]
+
+
+def tree_digest(folder):
+    """SHA-256 over every file of a folder (the TallyLock install), with relative paths."""
+    digest = hashlib.sha256()
+    for root, dirs, files in os.walk(folder):
+        dirs.sort()
+        for name in sorted(files):
+            path = Path(root)/name
+            digest.update(path.relative_to(folder).as_posix().encode("utf-8") + b"\0")
+            digest.update((sha256_file(path) if path.exists() else "dangling").encode("ascii") + b"\n")
+    return digest.hexdigest()
+
+
+def probe_gh_verify():
+    """gh release verify must exist, so a failed verification is never mistaken for an old gh (finding 6)."""
+    version = run([tool("gh"), "--version"])
+    sys.stdout.buffer.write(version.stdout[:200])
+    if run([tool("gh"), "release", "verify", "--help"]).returncode != 0:
+        raise Stop(2, None, "The gh on this runner has no gh release verify, so release immutability cannot be "
+                            "checked. Use a runner image with a newer GitHub CLI.")
 
 
 def sha256_file(path):
@@ -233,7 +312,7 @@ def gh(args, token, *, read=True):
              "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
     waits = (5, 15) if read else ()
     for attempt in range(len(waits) + 1):
-        result = run(["gh", *args], extra=extra)
+        result = run([tool("gh"), *args], extra=extra)
         if result.returncode == 0:
             return result
         text = result.stderr.decode("utf-8", "replace")
@@ -409,38 +488,7 @@ def check_inputs():
     if not re.fullmatch(r"[1-9][0-9]{0,5}", values["max-attempts"]):
         raise bad("max-attempts")
     out["max_attempts"] = int(values["max-attempts"])
-    baseline = values["baseline"]
-    if baseline in ("none", "release:previous"):
-        pass
-    elif baseline.startswith("release:"):
-        if not TAG_RE.fullmatch(baseline[len("release:"):]):
-            raise bad("baseline")
-    elif baseline.startswith("file:"):
-        safe_path(baseline[len("file:"):], "baseline")
-    else:
-        raise Stop(2, None, "Input baseline must be release:previous, release:<tag>, file:<path> or none.")
-    out["baseline"] = baseline
-    out["baseline_prereleases"] = boolean(values, "baseline-prereleases")
-    out["on_no_baseline"] = choice(values, "on-no-baseline", ("block", "first-only", "pass"))
-    allowed = [item.strip() for item in values["allow-unknown"].split(",") if item.strip()]
-    if any(item not in CLAIMS for item in allowed) or len(set(allowed)) != len(allowed):
-        raise Stop(2, None, "Input allow-unknown takes a comma list of pass_rate, cost and interventions.")
-    out["allow_unknown"] = allowed
-    out["on_lock_change"] = choice(values, "on-lock-change", ("block", "accept"))
-    out["on_tolerance_widen"] = choice(values, "on-tolerance-widen", ("block", "accept"))
-    if not re.fullmatch(r"[0-9]{1,6}", values["max-failed-runs"]):
-        raise bad("max-failed-runs")
-    out["max_failed_runs"] = int(values["max-failed-runs"])
-    out["on_identical"] = choice(values, "on-identical", ("warn", "block"))
-    out["require_timestamp"] = boolean(values, "require-timestamp")
-    out["require_immutable_baseline"] = choice(values, "require-immutable-baseline", ("auto", "true", "false"))
-    anchor = values["anchor-baseline"].strip()
-    if anchor:
-        if not anchor.startswith("release:") or not TAG_RE.fullmatch(anchor[len("release:"):]):
-            raise Stop(2, None, "Input anchor-baseline must be release:<tag>.")
-        if baseline == "none":
-            raise Stop(2, None, "Input anchor-baseline needs a baseline: the anchor is a second comparison.")
-    out["anchor_baseline"] = anchor or None
+    out.update(parse_policy(values))
     out["on_earlier_blocked"] = choice(values, "on-earlier-blocked", ("warn", "block"))
     out["ledger_store_content"] = choice(values, "ledger-store-content", ("auto", "redacted", "full"))
     out["tsa"] = boolean(values, "tsa")
@@ -451,23 +499,61 @@ def check_inputs():
     out["anchor"] = boolean(values, "anchor")
     out["ledger_store"] = choice(values, "ledger-store", ("branch", "none"))
     out["ledger_branch"] = branch_name(values["ledger-branch"])
-    out["allow_dirty"] = boolean(values, "allow-dirty")
     out["version"], out["requirements"] = requirements_file(values["tallylock-version"])
     return out
 
 
+def parse_policy(values):
+    """The gate policy inputs (POLICY_INPUTS), as the check and attach read them."""
+    policy = {}
+    baseline = values["baseline"]
+    if baseline in ("none", "release:previous"):
+        pass
+    elif baseline.startswith("release:"):
+        if not TAG_RE.fullmatch(baseline[len("release:"):]):
+            raise bad("baseline")
+    elif baseline.startswith("file:"):
+        safe_path(baseline[len("file:"):], "baseline")
+    else:
+        raise Stop(2, None, "Input baseline must be release:previous, release:<tag>, file:<path> or none.")
+    policy["baseline"] = baseline
+    policy["baseline_prereleases"] = boolean(values, "baseline-prereleases")
+    policy["on_no_baseline"] = choice(values, "on-no-baseline", ("block", "first-only", "pass"))
+    allowed = [item.strip() for item in values["allow-unknown"].split(",") if item.strip()]
+    if any(item not in CLAIMS for item in allowed) or len(set(allowed)) != len(allowed):
+        raise Stop(2, None, "Input allow-unknown takes a comma list of pass_rate, cost and interventions.")
+    policy["allow_unknown"] = allowed
+    policy["on_lock_change"] = choice(values, "on-lock-change", ("block", "accept"))
+    policy["on_tolerance_widen"] = choice(values, "on-tolerance-widen", ("block", "accept"))
+    if not re.fullmatch(r"[0-9]{1,6}", values["max-failed-runs"]):
+        raise bad("max-failed-runs")
+    policy["max_failed_runs"] = int(values["max-failed-runs"])
+    policy["on_identical"] = choice(values, "on-identical", ("warn", "block"))
+    policy["require_timestamp"] = boolean(values, "require-timestamp")
+    policy["require_immutable_baseline"] = choice(values, "require-immutable-baseline", ("auto", "true", "false"))
+    anchor = values["anchor-baseline"].strip()
+    if anchor:
+        if not anchor.startswith("release:") or not TAG_RE.fullmatch(anchor[len("release:"):]):
+            raise Stop(2, None, "Input anchor-baseline must be release:<tag>.")
+        if baseline == "none":
+            raise Stop(2, None, "Input anchor-baseline needs a baseline: the anchor is a second comparison.")
+    policy["anchor_baseline"] = anchor or None
+    policy["allow_dirty"] = boolean(values, "allow-dirty")
+    return policy
+
+
 def branch_name(value):
-    if not BRANCH_RE.fullmatch(value) or run(["git", "check-ref-format", f"refs/heads/{value}"]).returncode != 0:
+    if not BRANCH_RE.fullmatch(value) or run([tool("git"), "check-ref-format", f"refs/heads/{value}"]).returncode != 0:
         raise Stop(2, None, "Input ledger-branch is not a valid branch name.")
     return value
 
 
 # Install (6.1 step 4).
 
-def install(requirements, version):
-    venv = temp_root()/"tallylock-venv"
+def install(requirements, version, folder="tallylock-venv", fresh=False):
+    venv = temp_root()/folder
     tallylock = venv/"bin"/"tallylock"
-    if tallylock.exists() and installed_version(tallylock) == version:
+    if not fresh and tallylock.exists() and installed_version(tallylock) == version:
         return str(tallylock)
     shutil.rmtree(venv, ignore_errors=True)
     if run([sys.executable, "-m", "venv", venv], capture=False).returncode != 0:
@@ -516,18 +602,18 @@ def asset_re(name):
 
 
 def check_pre(st):
-    st.dir.mkdir(parents=True, exist_ok=True)
-    for item in st.dir.iterdir():
-        if item.is_dir() and not item.is_symlink():
-            shutil.rmtree(item)
-        else:
-            item.unlink()
-    st.save({})
     if env("RUNNER_OS") != "Linux":
         raise Stop(2, None, "TallyLock runs on Linux runners only.")
     if env("GITHUB_EVENT_NAME") == "pull_request_target":
         raise Stop(2, None, "Never run an eval on pull_request_target.")
-    st.update(inputs=check_inputs())
+    inp = check_inputs()
+    st.update(inputs=inp)
+    tool("git")
+    releases = inp["mode"] == "gate" and (inp["baseline"].startswith("release:") or inp["anchor_baseline"])
+    if releases or (inp["ledger_store"] == "branch" and inp["ledger_store_content"] == "auto"):
+        tool("gh")
+    if releases:
+        probe_gh_verify()
 
 
 def check_checkout(st):
@@ -548,7 +634,7 @@ def check_clean(st):
     inp = st.load()["inputs"]
     if inp["mode"] != "gate" or inp["allow_dirty"]:
         return
-    status = run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).tallylock"])
+    status = run([tool("git"), "status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).tallylock"])
     if status.returncode != 0 or status.stdout.strip():
         # Diagnostics for the log only (commands are paused): which tracked paths changed, or why git failed.
         print(f"git status exit code {status.returncode}; changed tracked files (first 50):", flush=True)
@@ -560,7 +646,8 @@ def check_clean(st):
 
 def check_install(st):
     inp = st.load()["inputs"]
-    st.update(tallylock=install(inp["requirements"], inp["version"]))
+    tallylock = install(inp["requirements"], inp["version"])
+    st.update(tallylock=tallylock, venv_digest=tree_digest(Path(tallylock).parent.parent))
 
 
 def list_releases(token):
@@ -589,6 +676,29 @@ def tag_commit(tag, token):
     return None
 
 
+class Commits:
+    """Tag commits and ancestry from the local clone (the check), or from the GitHub API (attach, which checks out
+    no code)."""
+
+    def __init__(self, local, token):
+        self.local, self.token = local, token
+
+    def tag(self, tag):
+        if not TAG_RE.fullmatch(tag):
+            return None
+        if self.local:
+            return tag_commit(tag, self.token)
+        value = gh_json(["api", f"repos/{env('GITHUB_REPOSITORY')}/commits/{tag}"], self.token)
+        sha = value.get("sha") if isinstance(value, dict) else None
+        return sha if isinstance(sha, str) and COMMIT_RE.fullmatch(sha) else None
+
+    def ancestor(self, older, newer):
+        if self.local:
+            return bool(commit_of(older)) and is_ancestor(older, newer)
+        value = gh_json(["api", f"repos/{env('GITHUB_REPOSITORY')}/compare/{older}...{newer}"], self.token)
+        return isinstance(value, dict) and value.get("status") in ("ahead", "identical")
+
+
 def download_asset(tag, asset, folder, token):
     folder.mkdir(parents=True, exist_ok=True)
     result = gh(["release", "download", tag, "--pattern", asset, "--dir", str(folder)], token)
@@ -609,9 +719,8 @@ def file_facts(tallylock, path):
     return report.get("candidate") or {}, intact
 
 
-def release_baseline(st, data, token, spec, name, candidate, current_tag):
+def release_baseline(st, inp, token, spec, name, candidate, current_tag, commits):
     """Part 3 for release:previous and release:<tag>: (baseline dict or None, the B-1 release list)."""
-    inp = data["inputs"]
     pattern = asset_re(name)
     releases = list_releases(token)
     facts = []
@@ -619,9 +728,9 @@ def release_baseline(st, data, token, spec, name, candidate, current_tag):
         tag = rel["tag_name"]
         assets = [item.get("name") for item in rel.get("assets") or [] if isinstance(item, dict)]
         matching = sorted(item for item in assets if isinstance(item, str) and pattern.fullmatch(item))
-        commit = None if rel.get("draft") else tag_commit(tag, token)
+        commit = None if rel.get("draft") else commits.tag(tag)
         facts.append({"rel": rel, "tag": tag, "matching": matching, "commit": commit,
-                      "ancestor": bool(commit) and is_ancestor(commit, candidate)})
+                      "ancestor": bool(commit) and commits.ancestor(commit, candidate)})
     if spec == "release:previous":
         pool = [item for item in facts if not item["rel"].get("draft")
                 and (inp["baseline_prereleases"] or not item["rel"].get("prerelease"))
@@ -630,7 +739,14 @@ def release_baseline(st, data, token, spec, name, candidate, current_tag):
         chosen = pool[0] if pool else None
     else:
         wanted = spec[len("release:"):]
-        chosen = next((item for item in facts if item["tag"] == wanted and not item["rel"].get("draft")), None)
+        chosen = next((item for item in facts if item["tag"] == wanted), None)
+        # A release the team named must exist, be published and still have its tag (finding 4).
+        if chosen is None or chosen["rel"].get("draft"):
+            raise Stop(2, None, "The baseline release named by input baseline was not found among the published "
+                                "releases.")
+        if chosen["commit"] is None:
+            raise Stop(2, None, "The tag of the baseline release named by input baseline no longer resolves to a "
+                                "commit.")
     if chosen is not None and len(chosen["matching"]) > 1:
         raise Stop(2, "baseline_ambiguous", SENTENCES["baseline_ambiguous"])
     if chosen is None or not chosen["matching"] or chosen["commit"] is None:
@@ -691,42 +807,68 @@ def check_baseline(st):
     if inp["mode"] != "gate":
         st.update(baseline={"kind": "record"}, anchor=None)
         return
-    token, name, candidate = env("TL_TOKEN"), inp["name"], data["candidate"]
     current = env("GITHUB_REF_NAME") if env("GITHUB_REF").startswith("refs/tags/") else None
-    spec = inp["baseline"]
-    releases = None
+    baseline, anchor = resolve_baseline(st, inp, inp["name"], env("TL_TOKEN"), data["candidate"], current,
+                                        data["tallylock"], Commits(True, env("TL_TOKEN")))
+    st.update(baseline=baseline, anchor=anchor)
+
+
+def resolve_baseline(st, policy, name, token, candidate, current, tallylock, commits):
+    """Part 3: the baseline and the anchor of a policy, for the check (local clone) and attach (API)."""
+    spec = policy["baseline"]
     if spec == "none":
         baseline = {"kind": "not_requested"}
     elif spec.startswith("file:"):
-        path = Path(spec[len("file:"):])
-        if not path.is_file() or path.is_symlink():
-            raise Stop(2, None, "The baseline file named by input baseline does not exist.")
-        facts, intact = file_facts(data["tallylock"], path)
+        relative = spec[len("file:"):]
+        if commits.local:
+            path = Path(relative)
+            if not path.is_file() or path.is_symlink():
+                raise Stop(2, None, "The baseline file named by input baseline does not exist.")
+        else:
+            path = remote_file(relative, candidate, st.path("baseline"), token)
+        facts, intact = file_facts(tallylock, path)
         head = (facts or {}).get("head")
         ancestor = False
         if intact:
             if not (isinstance(head, str) and COMMIT_RE.fullmatch(head)):
                 raise Stop(2, None, "The baseline file names no commit as its plan head.")
-            if not (commit_of(head) and is_ancestor(head, candidate)):
+            if commits.local and not commit_of(head) and git("rev-parse", "--is-shallow-repository") == "true":
+                raise Stop(2, "shallow_clone", "Check out with fetch-depth: 0. The baseline file's plan head is "
+                                               "not in this shallow clone, so its ancestry cannot be checked.")
+            if not commits.ancestor(head, candidate):
                 raise Stop(2, None, "The baseline file's plan head is not an ancestor of the candidate commit.")
             ancestor = True
         baseline = {"kind": "file", "file": str(path.resolve()), "sha256": sha256_file(path), "ancestor": ancestor,
                     "commit": head if ancestor else None}
     else:
-        baseline, releases = release_baseline(st, data, token, spec, name, candidate, current)
+        baseline, releases = release_baseline(st, policy, token, spec, name, candidate, current, commits)
         if baseline is None:
             baseline = {"kind": "releases"}
             st.path("releases.json").write_text(json.dumps(releases), encoding="utf-8")
     anchor = None
-    if inp["anchor_baseline"]:
+    if policy["anchor_baseline"]:
         if baseline["kind"] not in ("file", "release"):
             st.note("anchor_skipped")
         else:
-            anchor = anchor_release(st, inp["anchor_baseline"][len("release:"):], name, candidate, token)
-    st.update(baseline=baseline, anchor=anchor)
+            anchor = anchor_release(st, policy["anchor_baseline"][len("release:"):], name, candidate, token,
+                                    commits)
+    return baseline, anchor
 
 
-def anchor_release(st, tag, name, candidate, token):
+def remote_file(relative, ref, folder, token):
+    """A file of the repository at a commit, through the contents API (attach checks out no code)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    quoted = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
+    result = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{env('GITHUB_REPOSITORY')}/contents/"
+                 f"{quoted}?ref={ref}"], token)
+    if result.returncode != 0:
+        raise Stop(2, None, "The baseline file named by input baseline does not exist at the tagged commit.")
+    path = folder/"baseline.tallylock.json"
+    path.write_bytes(result.stdout)
+    return path
+
+
+def anchor_release(st, tag, name, candidate, token, commits):
     """G-17: resolve the anchor like a release:<tag> baseline; the gate checks ancestry through --anchor-ancestor."""
     rel = next((item for item in list_releases(token) if item["tag_name"] == tag and not item.get("draft")), None)
     if rel is None:
@@ -738,11 +880,11 @@ def anchor_release(st, tag, name, candidate, token):
         raise Stop(2, "baseline_ambiguous" if matching else None,
                    SENTENCES["baseline_ambiguous"] if matching else "The anchor release carries no receipt file "
                                                                      "for this gate.")
-    commit = tag_commit(tag, token)
+    commit = commits.tag(tag)
     if commit is None:
         raise Stop(2, None, "The anchor release's tag could not be resolved to a commit.")
     path = download_asset(tag, matching[0], st.path("anchor"), token)
-    return {"file": str(path), "tag": tag, "commit": commit, "ancestor": is_ancestor(commit, candidate)}
+    return {"file": str(path), "tag": tag, "commit": commit, "ancestor": commits.ancestor(commit, candidate)}
 
 
 def extract_commit(gitdir, commit, dest):
@@ -750,7 +892,7 @@ def extract_commit(gitdir, commit, dest):
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
-    result = run(["git", "archive", "--format=tar", commit], cwd=gitdir)
+    result = run([tool("git"), "archive", "--format=tar", commit], cwd=gitdir)
     if result.returncode != 0:
         raise Stop(5, None, "Could not read a commit of the ledger store branch.")
     with tarfile.open(fileobj=io.BytesIO(result.stdout)) as archive:
@@ -770,14 +912,14 @@ def fetch_store(gitdir, branch, token):
     if gitdir.exists():
         shutil.rmtree(gitdir)
     gitdir.mkdir(parents=True)
-    if run(["git", "init", "-q", "-b", "store"], cwd=gitdir).returncode != 0:
+    if run([tool("git"), "init", "-q", "-b", "store"], cwd=gitdir).returncode != 0:
         raise Stop(5, None, "Could not start a git folder for the ledger store.")
-    listing = run(["git", "ls-remote", "--heads", repo_url(), f"refs/heads/{branch}"], cwd=gitdir, extra=extra)
+    listing = run([tool("git"), "ls-remote", "--heads", repo_url(), f"refs/heads/{branch}"], cwd=gitdir, extra=extra)
     if listing.returncode != 0:
         raise Stop(5, None, "Could not reach the ledger store branch.")
     if not listing.stdout.strip():
         return None
-    fetched = run(["git", "fetch", "-q", "--no-tags", repo_url(), f"+refs/heads/{branch}:refs/remotes/store/tip"],
+    fetched = run([tool("git"), "fetch", "-q", "--no-tags", repo_url(), f"+refs/heads/{branch}:refs/remotes/store/tip"],
                   cwd=gitdir, extra=extra)
     if fetched.returncode != 0:
         raise Stop(5, None, "Could not fetch the ledger store branch.")
@@ -790,6 +932,7 @@ def history_check(tallylock, gitdir, tip, work):
     older = work/"older"
     shutil.rmtree(older, ignore_errors=True)
     older.mkdir(parents=True)
+    started = time.monotonic()
     for commit in commits:
         newer = work/"newer"
         extract_commit(gitdir, commit, newer)
@@ -800,6 +943,9 @@ def history_check(tallylock, gitdir, tip, work):
             raise Stop(5, None, "Could not check the history of the ledger store branch.")
         shutil.rmtree(older)
         newer.rename(older)
+    elapsed = time.monotonic() - started
+    print(f"History check: {len(commits)} store commits in {elapsed:.2f} s "
+          f"({elapsed / max(len(commits), 1):.2f} s per commit).", flush=True)
     return older
 
 
@@ -873,7 +1019,7 @@ def check_restore(st):
     if code != 0:
         raise Stop(5, None, "Could not restore the ledger store into the working tree.")
     # G-18 (6.1 step 6): stored plans with a gate report for this name, recorded after the baseline commit.
-    earlier = []
+    earlier, unknown = [], []
     base_commit = baseline.get("commit")
     plans = tree/".tallylock"/"plans"
     gate_name = re.compile(rf"[0-9]{{1,20}}-[0-9]{{1,10}}-{re.escape(inp['name'])}\.json\Z")
@@ -885,9 +1031,17 @@ def check_restore(st):
             if not any(gate_name.fullmatch(item.name) for item in gates.iterdir()):
                 continue
             head = read_head(plan/"manifest.json")
-            if head and head != base_commit and commit_of(head) and is_ancestor(base_commit, head):
+            if not head or head == base_commit:
+                continue
+            if not commit_of(head):
+                run([tool("git"), "fetch", "-q", "--no-tags", repo_url(), head], extra=auth_env(token))
+            if not commit_of(head):
+                # A head this repository cannot resolve is counted as an earlier plan of unknown ancestry.
                 earlier.append({"plan_id": plan.name, "head": head})
-    st.update(store={"state": "restored", "tip": tip, "tree": str(tree)}, earlier=earlier)
+                unknown.append(plan.name)
+            elif is_ancestor(base_commit, head):
+                earlier.append({"plan_id": plan.name, "head": head})
+    st.update(store={"state": "restored", "tip": tip, "tree": str(tree)}, earlier=earlier, earlier_unknown=unknown)
 
 
 def check_record(st):
@@ -913,15 +1067,19 @@ def check_record(st):
     else:
         profile, _, paths = inp["import"].partition(":")
         args = ["import", profile, paths, "--lock", inp["lock"], *flags, "--json"]
-    # The eval's output reaches the log only while workflow commands are paused (7: ::stop-commands::).
+    # The eval's output reaches the log only while workflow commands are paused (7: ::stop-commands::). It gets
+    # no file command channel and no runtime token, and every file command file it could reach is put back.
+    snapshot = file_command_snapshot()
+    child = {key: value for key, value in os.environ.items() if key not in EVAL_HIDDEN}
     sys.stdout.flush()
-    process = subprocess.Popen([tallylock, *args], stdout=subprocess.PIPE)
+    process = subprocess.Popen([tallylock, *args], stdout=subprocess.PIPE, env=child)
     captured = []
     for line in process.stdout:
         captured.append(line)
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
     code = process.wait()
+    tampered = file_command_restore(snapshot)
     report = None
     for line in reversed(captured):
         try:
@@ -941,6 +1099,39 @@ def check_record(st):
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
     instant = report.get("instant") if isinstance(report.get("instant"), dict) else {}
     st.update(plan_id=plan_id, run_code=code, instant=instant.get("state"))
+    if tampered:
+        raise Stop(5, None, "The eval wrote to the runner's workflow command files. The writes were undone and "
+                            "the check stopped.")
+
+
+def file_command_snapshot():
+    """Bytes of every file in the folders of this step's file command files, before the eval runs."""
+    folders = {Path(env(key)).parent for key in FILE_COMMANDS if env(key)}
+    files = {}
+    for folder in folders:
+        for path in folder.iterdir() if folder.is_dir() else ():
+            if path.is_file() and not path.is_symlink():
+                files[path] = path.read_bytes()
+    return folders, files
+
+
+def file_command_restore(snapshot):
+    """Put back any file command file the eval changed and remove any it added; True when something changed."""
+    folders, files = snapshot
+    changed = False
+    for path, data in files.items():
+        if not path.is_file() or path.read_bytes() != data:
+            path.write_bytes(data)
+            changed = True
+    for folder in folders:
+        for path in folder.iterdir() if folder.is_dir() else ():
+            if path not in files:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink()
+                changed = True
+    return changed
 
 
 def check_timestamp(st):
@@ -1000,10 +1191,12 @@ def check_verify(st):
     st.update(verify_code=code)
 
 
-def store_description(inp, token, content=None):
+def store_description(inp, content):
     if inp["ledger_store"] == "none":
         return "none"
-    mode, why = content or content_mode(inp["ledger_store_content"], token)
+    if not content:
+        return f"branch {inp['ledger_branch']}, content mode not decided (the store was not restored)"
+    mode, why = content
     return f"branch {inp['ledger_branch']}, {mode} content ({why})"
 
 
@@ -1028,24 +1221,51 @@ def check_gate(st):
                "run_attempt": env("GITHUB_RUN_ATTEMPT") or None, "run_url": run_url(),
                "event": env("GITHUB_EVENT_NAME") or None, "baseline_tag": baseline.get("tag"),
                "baseline_immutable": baseline.get("immutable"),
-               "ledger_store": store_description(inp, env("TL_TOKEN"), data.get("content")),
+               "ledger_store": store_description(inp, data.get("content")),
                "anchor_tag": anchor["tag"] if anchor else None}
     st.path("context.json").write_text(json.dumps(context), encoding="utf-8")
-    args = ["gate", data["receipt"], "--name", name, "--context", st.path("context.json"),
-            "--summary-md", st.path("summary.md"), "--candidate-commit", data["candidate"],
-            "--on-lock-change", inp["on_lock_change"], "--on-tolerance-widen", inp["on_tolerance_widen"],
-            "--max-failed-runs", str(inp["max_failed_runs"]), "--on-identical", inp["on_identical"],
-            "--on-no-baseline", inp["on_no_baseline"], "--on-earlier-blocked", inp["on_earlier_blocked"]]
-    if inp["allow_unknown"]:
-        args += ["--allow-unknown", ",".join(inp["allow_unknown"])]
-    if not inp["require_timestamp"]:
+    args = ["gate", data["receipt"], "--context", st.path("context.json"), "--summary-md", st.path("summary.md"),
+            "--on-earlier-blocked", inp["on_earlier_blocked"]]
+    args += gate_policy_args(st, inp, name, baseline, anchor if inp["mode"] == "gate" else None, data["candidate"],
+                             record=inp["mode"] == "record")
+    kind = baseline["kind"]
+    if inp["mode"] == "gate" and store.get("state") == "restored":
+        args += ["--store", store["tree"]]
+        if kind in ("file", "release"):
+            earlier = [item for item in data.get("earlier", []) if item["plan_id"] != data["plan_id"]]
+            st.path("earlier.json").write_text(json.dumps(earlier), encoding="utf-8")
+            args += ["--earlier-plans", st.path("earlier.json")]
+    result = run([data["tallylock"], *args, "--json"])
+    sys.stderr.buffer.write(result.stderr[-20000:])
+    code = result.returncode
+    if code not in (0, 3):
+        raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
+    report_path = out_dir()/f"tallylock-{name}-gate.json"
+    canonical(data["tallylock"], result.stdout.strip(), report_path)
+    st.update(gate_code=code, gate_report=str(report_path))
+    unknown = [item for item in data.get("earlier_unknown", []) if item != data["plan_id"]]
+    if unknown:
+        # Finding 3: an earlier plan whose head this repository cannot resolve counts as earlier and unknown.
+        st.update(unknown_plans=[item[:8] for item in unknown])
+        if inp["on_earlier_blocked"] == "block":
+            st.fail(3, "earlier_plan_unknown_head")
+
+
+def gate_policy_args(st, policy, name, baseline, anchor, candidate, record=False):
+    """The tallylock gate options of a policy and a resolved baseline, shared by the check and attach."""
+    args = ["--name", name, "--candidate-commit", candidate, "--on-lock-change", policy["on_lock_change"],
+            "--on-tolerance-widen", policy["on_tolerance_widen"], "--max-failed-runs", str(policy["max_failed_runs"]),
+            "--on-identical", policy["on_identical"], "--on-no-baseline", policy["on_no_baseline"]]
+    if policy["allow_unknown"]:
+        args += ["--allow-unknown", ",".join(policy["allow_unknown"])]
+    if not policy["require_timestamp"]:
         args.append("--no-require-timestamp")
-    if inp["allow_dirty"]:
+    if policy["allow_dirty"]:
         args.append("--allow-dirty")
     kind = baseline["kind"]
-    if inp["mode"] == "record":
-        args.append("--record-only")
-    elif kind == "not_requested":
+    if record:
+        return args + ["--record-only"]
+    if kind == "not_requested":
         args += ["--no-baseline", "not_requested"]
     elif kind == "releases":
         args += ["--releases", st.path("releases.json")]
@@ -1057,24 +1277,11 @@ def check_gate(st):
         args += ["--baseline", baseline["file"], "--baseline-commit", baseline["commit"]]
         if baseline["require_immutable"]:
             args.append("--require-immutable-baseline")
-    if inp["mode"] == "gate" and store.get("state") == "restored":
-        args += ["--store", store["tree"]]
-        if kind in ("file", "release"):
-            earlier = [item for item in data.get("earlier", []) if item["plan_id"] != data["plan_id"]]
-            st.path("earlier.json").write_text(json.dumps(earlier), encoding="utf-8")
-            args += ["--earlier-plans", st.path("earlier.json")]
-    if inp["mode"] == "gate" and anchor and kind in ("file", "release"):
+    if anchor and kind in ("file", "release"):
         args += ["--anchor", anchor["file"], "--anchor-commit", anchor["commit"]]
         if anchor["ancestor"]:
             args.append("--anchor-ancestor")
-    result = run([data["tallylock"], *args, "--json"])
-    sys.stderr.buffer.write(result.stderr[-20000:])
-    code = result.returncode
-    if code not in (0, 3):
-        raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
-    report_path = out_dir()/f"tallylock-{name}-gate.json"
-    canonical(data["tallylock"], result.stdout.strip(), report_path)
-    st.update(gate_code=code, gate_report=str(report_path))
+    return args
 
 
 def load_report(data):
@@ -1114,9 +1321,11 @@ def check_annotate(st):
 
 
 def verdict_of(data, report):
+    if data.get("code") == 3:
+        return "blocked"
     if report is not None and report.get("verdict") in ("pass", "blocked", "recorded"):
         return report["verdict"]
-    return "blocked" if data.get("code") == 3 else "error"
+    return "error"
 
 
 def check_summary(st):
@@ -1140,6 +1349,10 @@ def check_summary(st):
             text += f"- The check stopped with exit code {int(data.get('code', 5))}. See the step log.\n"
         text += "\n"
     notes = [NOTES[key] for key in data.get("notes", []) if key in NOTES]
+    if data.get("unknown_plans"):
+        effect = "blocks" if data.get("code") == 3 else "is a warning"
+        notes.append("Earlier plans whose head commit this repository cannot resolve, counted as earlier plans of "
+                     f"unknown ancestry ({effect}): plan " + ", plan ".join(data["unknown_plans"]) + ".")
     if env("GITHUB_EVENT_NAME") == "pull_request" and "pr_not_stored" not in data.get("notes", []):
         if report is None:
             notes.append(NOTES["pr_not_stored"])
@@ -1207,6 +1420,8 @@ def check_outputs(st):
         "earlier-plans": f"{int(earlier.get('count', 0))} {int(earlier.get('blocked', 0))}",
     }
     set_outputs(values)
+    if data.get("code") == 3:
+        return 3
     if report is not None and data.get("gate_code") in (0, 3):
         return data["gate_code"]
     return int(data.get("code", 5))
@@ -1215,8 +1430,6 @@ def check_outputs(st):
 # Store (6.2).
 
 def store_pre(st):
-    st.dir.mkdir(parents=True, exist_ok=True)
-    st.save({})
     if env("GITHUB_EVENT_NAME") in ("pull_request", "pull_request_target"):
         raise Stop(2, None, "The store never runs on pull request events: a pull request check is not stored.")
     values = raw_inputs(STORE_INPUTS)
@@ -1226,6 +1439,9 @@ def store_pre(st):
     st.update(inputs={"name": values["name"], "ledger_branch": branch_name(values["ledger-branch"]),
                       "content": choice(values, "ledger-store-content", ("auto", "redacted", "full")),
                       "version": version, "requirements": requirements})
+    tool("git")
+    if values["ledger-store-content"] == "auto":
+        tool("gh")
 
 
 def store_layout(artifact, name):
@@ -1291,7 +1507,7 @@ def store_once(st, tallylock, work, source, plan_id, mode, token, inp):
     tip = fetch_store(gitdir, inp["ledger_branch"], token)
     if tip is not None:
         history_check(tallylock, gitdir, tip, work)
-        if run(["git", "checkout", "-q", "-B", "store", tip], cwd=gitdir).returncode != 0:
+        if run([tool("git"), "checkout", "-q", "-B", "store", tip], cwd=gitdir).returncode != 0:
             raise Stop(5, None, "Could not check out the ledger store branch.")
     before = work/"before"
     shutil.rmtree(before, ignore_errors=True)
@@ -1311,17 +1527,17 @@ def store_once(st, tallylock, work, source, plan_id, mode, token, inp):
     ledger = gitdir/".tallylock"/"plans"/plan_id/"ledger.jsonl"
     total = len(ledger.read_bytes().splitlines()) if ledger.is_file() else 0
     seq = f"{total - added + 1}-{total}" if added else "none"
-    run(["git", "add", "-A", "--", ".tallylock"], cwd=gitdir)
-    if run(["git", "diff", "--cached", "--quiet"], cwd=gitdir).returncode == 0:
+    run([tool("git"), "add", "-A", "--", ".tallylock"], cwd=gitdir)
+    if run([tool("git"), "diff", "--cached", "--quiet"], cwd=gitdir).returncode == 0:
         return tip or "", added, seq
     message = (f"tallylock store: plan {plan_id[:8]} seq {seq} run {env('GITHUB_RUN_ID')} "
                f"attempt {env('GITHUB_RUN_ATTEMPT')}")
     identity = {"GIT_AUTHOR_NAME": BOT_NAME, "GIT_AUTHOR_EMAIL": BOT_EMAIL, "GIT_COMMITTER_NAME": BOT_NAME,
                 "GIT_COMMITTER_EMAIL": BOT_EMAIL}
-    if run(["git", "commit", "-q", "--no-verify", "-m", message], cwd=gitdir, extra=identity).returncode != 0:
+    if run([tool("git"), "commit", "-q", "--no-verify", "-m", message], cwd=gitdir, extra=identity).returncode != 0:
         raise Stop(5, None, "Could not commit to the ledger store.")
     new_tip = commit_of("HEAD", cwd=gitdir)
-    pushed = run(["git", "push", "-q", repo_url(), f"HEAD:refs/heads/{inp['ledger_branch']}"], cwd=gitdir,
+    pushed = run([tool("git"), "push", "-q", repo_url(), f"HEAD:refs/heads/{inp['ledger_branch']}"], cwd=gitdir,
                  extra=auth_env(token))
     if pushed.returncode != 0:
         return None
@@ -1343,8 +1559,6 @@ def store_outputs(st):
 # Attach (6.3).
 
 def attach_pre(st):
-    st.dir.mkdir(parents=True, exist_ok=True)
-    st.save({})
     if env("GITHUB_EVENT_NAME") in ("pull_request", "pull_request_target"):
         raise Stop(2, None, "attach never runs on pull request events.")
     values = raw_inputs(ATTACH_INPUTS)
@@ -1365,7 +1579,8 @@ def attach_pre(st):
     st.update(inputs={"name": values["name"], "tag": tag, "store_tip": tip or None,
                       "title": values["title"] or tag, "notes": notes,
                       "prerelease": boolean(values, "prerelease"), "publish": boolean(values, "publish"),
-                      "version": version, "requirements": requirements})
+                      "version": version, "requirements": requirements, "policy": parse_policy(values)})
+    probe_gh_verify()
 
 
 def attach_recheck(st):
@@ -1379,7 +1594,10 @@ def attach_recheck(st):
     if len(receipts) != 1 or not report_path.is_file() or receipts[0].is_symlink() or report_path.is_symlink():
         raise Stop(3, None, "The check artifact must hold one receipt file and the gate report.")
     receipt = receipts[0]
-    tallylock = install(inp["requirements"], inp["version"])
+    published = find_release(inp["tag"], token)
+    if published is not None and not published.get("draft"):
+        raise Stop(3, "release_already_published", SENTENCES["release_already_published"])
+    tallylock = install(inp["requirements"], inp["version"], folder="tallylock-attach-venv", fresh=True)
     code, _ = tallylock_json(tallylock, ["verify", receipt])
     if code != 0:
         raise Stop(3, None, "The receipt file did not verify, so no release was created.")
@@ -1397,6 +1615,7 @@ def attach_recheck(st):
     commit = value.get("sha") if isinstance(value, dict) else None
     if not (isinstance(commit, str) and COMMIT_RE.fullmatch(commit)) or candidate.get("head") != commit:
         raise Stop(3, None, "The candidate plan was not recorded at the tag's commit, so no release was created.")
+    regate(st, inp, token, tallylock, receipt, commit, report)
     assets = st.path("assets")
     shutil.rmtree(assets, ignore_errors=True)
     assets.mkdir(parents=True)
@@ -1404,6 +1623,42 @@ def attach_recheck(st):
     report["store_tip"] = inp["store_tip"]
     canonical(tallylock, json.dumps(report).encode("utf-8"), assets/report_path.name)
     st.update(files=[str(assets/receipt.name), str(assets/report_path.name)])
+
+
+def regate(st, inp, token, tallylock, receipt, commit, report):
+    """Finding 2: attach re-runs tallylock gate in its own job, from the receipt it attaches, the baseline it
+    downloads again from the baseline release, and its own policy inputs. It leaves out the store-only facts
+    (earlier plans, stored gate reports) and requires the verdict, claims, baseline file and policy to match."""
+    policy = inp["policy"]
+    baseline, anchor = resolve_baseline(st, policy, inp["name"], token, commit, inp["tag"], tallylock,
+                                        Commits(False, token))
+    context = {"baseline_tag": baseline.get("tag"), "baseline_immutable": baseline.get("immutable"),
+               "anchor_tag": anchor["tag"] if anchor else None}
+    st.path("context.json").write_text(json.dumps(context), encoding="utf-8")
+    args = ["gate", receipt, "--context", st.path("context.json")]
+    args += gate_policy_args(st, policy, inp["name"], baseline, anchor, commit)
+    result = run([tallylock, *args, "--json"])
+    sys.stderr.buffer.write(result.stderr[-20000:])
+    if result.returncode not in (0, 3):
+        raise Stop(5, None, "Attach could not re-run the gate. See the step log.")
+    try:
+        again = json.loads(result.stdout.decode("utf-8"))
+    except ValueError:
+        raise Stop(5, None, "Attach could not read its own gate report.") from None
+    st.path("regate.json").write_bytes(result.stdout)
+    problems = []
+    if again.get("verdict") != "pass":
+        problems.append("verdict " + str(again.get("verdict")))
+    if again.get("claims") != report.get("claims"):
+        problems.append("claims")
+    if (again.get("baseline") or {}).get("file_sha256") != (report.get("baseline") or {}).get("file_sha256"):
+        problems.append("baseline file")
+    mine, theirs = again.get("policy") or {}, report.get("policy") or {}
+    problems += [f"policy {key}" for key in COMPARED_POLICY if mine.get(key) != theirs.get(key)]
+    st.update(regate={"verdict": again.get("verdict"), "problems": problems})
+    if problems:
+        raise Stop(3, None, "Attach re-ran the gate in its own job and it did not confirm the check's report ("
+                            + ", ".join(problems) + "), so no release was created.")
 
 
 def find_release(tag, token):
@@ -1456,6 +1711,11 @@ def attach_outputs(st):
             text += f"- gh release verify{'' if label == 'release' else '-asset'} {label}: " \
                     f"{'passed' if ok else 'FAILED'}\n"
         append_summary(text)
+    if (data.get("regate") or {}).get("problems") == []:
+        append_summary("\nAttach re-ran tallylock gate in its own job, with a fresh install, the baseline downloaded "
+                       "again and its own policy inputs, and got the same verdict, claims and baseline file. It left "
+                       "out the store-only facts: the earlier plans since the baseline (G-18) and the stored gate "
+                       "reports that first adoption reads (B-1a).\n")
     set_outputs({"release-url": data.get("url", ""), "immutable": data.get("immutable", "false")})
     return int(data.get("code", 0))
 
@@ -1471,8 +1731,10 @@ PHASES = {
 }
 # Phases that print annotations or must see the token mask before commands pause.
 LOUD = {"annotate"}
-TOKEN_PHASES = {("check", "baseline"), ("check", "restore"), ("check", "gate"), ("store", "merge"),
-                ("attach", "recheck"), ("attach", "release")}
+TOKEN_PHASES = {("check", "baseline"), ("check", "restore"), ("store", "merge"), ("attach", "recheck"),
+                ("attach", "release")}
+# Check phases after the eval: the TallyLock install must be the one recorded before it ran.
+AFTER_EVAL = {"timestamp", "export", "verify", "gate", "paths"}
 
 
 def main(argv):
@@ -1480,8 +1742,13 @@ def main(argv):
         print("usage: tallylock_action.py check|store|attach PHASE", file=sys.stderr)
         return 2
     kind, phase = argv[1], argv[2]
+    os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     try:
         st = State(kind)
+        if phase == "pre":
+            prepare_state(st)
+        else:
+            load_tools(st)
     except Stop as stop:
         annotate("error", stop.message)
         return stop.code
@@ -1490,6 +1757,10 @@ def main(argv):
     if phase not in LOUD:
         QUIET.begin()
     try:
+        data = st.load()
+        if kind == "check" and phase in AFTER_EVAL and data.get("venv_digest"):
+            if tree_digest(Path(data["tallylock"]).parent.parent) != data["venv_digest"]:
+                raise Stop(5, None, "The TallyLock install changed after the eval ran, so the check stopped.")
         code = PHASES[kind][phase](st)
         return code if isinstance(code, int) else 0
     except Stop as stop:
