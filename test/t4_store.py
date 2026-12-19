@@ -188,6 +188,12 @@ def main():
           and len(redacted) == 2 and "redacted content (public repository)" in store.summary)
     report.check("public repository stores a redacted plan (no stdout.log in the branch)", ok,
                  f"{check!r} {store!r} {files}")
+    uploaded = [path.relative_to(p.base).as_posix() for path in (p.base/"artifacts-2001-1").rglob("*")
+                 if path.is_file()]
+    ok = (bool(uploaded) and any(path.endswith("/redacted.json") for path in uploaded)
+          and not any(path.endswith(("stdout.log", "stderr.log")) or "/import/" in path for path in uploaded))
+    report.check("public repository uploads a redacted ledger artifact (no outputs in any artifact)", ok,
+                 f"{uploaded}")
     rerun, store2, _ = p.cycle("v0.1.0", 2001, attempt=2)
     third, store3, _ = p.cycle("v0.1.0", 2001, attempt=3)
     redacted = [path for path in p.files() if path.endswith("/redacted.json")]

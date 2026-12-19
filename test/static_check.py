@@ -72,6 +72,11 @@ for path in [ROOT/"action.yml", ROOT/"store"/"action.yml", ROOT/"attach"/"action
         check(bool(re.fullmatch(r"[0-9a-f]{40}", ref)) and bool(re.match(r"\s*# v\d+\.\d+\.\d+$", rest)),
               f"{rel}: {target} pinned by commit with a version comment")
 
+_, check_steps = harness.parse_action(ROOT/"action.yml")
+ledger_upload = [step for step in check_steps if "ledger-artifact" in step["with"].get("name", "")]
+check(len(ledger_upload) == 1 and ledger_upload[0]["with"].get("retention-days") == "1",
+      "action.yml: the ledger artifact is kept for 1 day")
+
 outputs = re.findall(r"^  ([a-z-]+):\n    description: .*\n    value: \$\{\{ steps\.final\.outputs\.([a-z-]+) \}\}",
                      (ROOT/"action.yml").read_text(), re.M)
 source = (ROOT/"scripts"/"tallylock_action.py").read_text()

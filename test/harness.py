@@ -69,7 +69,7 @@ def parse_action(path):
                 current["env"].append((stripped.split(":")[0], re.search(r"inputs\.([a-z-]+)", stripped).group(1)))
             elif "run.sh" in stripped:
                 current["kind"], current["phase"] = stripped.split()[-2:]
-            elif re.match(r"^(name|path|if-no-files-found): ", stripped) and "uses" in current:
+            elif re.match(r"^(name|path|if-no-files-found|retention-days): ", stripped) and "uses" in current:
                 key, value = stripped.split(": ", 1)
                 current["with"][key] = value
     return inputs, steps

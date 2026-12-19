@@ -831,6 +831,9 @@ def check_restore(st):
         st.note("store_none")
         st.update(store={"state": "none"})
         return
+    # S-7: the content mode decides what this run may upload as the ledger artifact too (6.1 step 14).
+    mode, why = content_mode(inp["ledger_store_content"], token)
+    st.update(content=[mode, why])
     work = st.path("store")
     tip = fetch_store(work/"git", inp["ledger_branch"], token)
     from_release = baseline.get("kind") == "release"
@@ -997,10 +1000,10 @@ def check_verify(st):
     st.update(verify_code=code)
 
 
-def store_description(inp, token):
+def store_description(inp, token, content=None):
     if inp["ledger_store"] == "none":
         return "none"
-    mode, why = content_mode(inp["ledger_store_content"], token)
+    mode, why = content or content_mode(inp["ledger_store_content"], token)
     return f"branch {inp['ledger_branch']}, {mode} content ({why})"
 
 
@@ -1025,7 +1028,7 @@ def check_gate(st):
                "run_attempt": env("GITHUB_RUN_ATTEMPT") or None, "run_url": run_url(),
                "event": env("GITHUB_EVENT_NAME") or None, "baseline_tag": baseline.get("tag"),
                "baseline_immutable": baseline.get("immutable"),
-               "ledger_store": store_description(inp, env("TL_TOKEN")),
+               "ledger_store": store_description(inp, env("TL_TOKEN"), data.get("content")),
                "anchor_tag": anchor["tag"] if anchor else None}
     st.path("context.json").write_text(json.dumps(context), encoding="utf-8")
     args = ["gate", data["receipt"], "--name", name, "--context", st.path("context.json"),
@@ -1161,8 +1164,24 @@ def check_paths(st):
         staging = temp_root()/"tallylock"/f"ledger-upload-{name}"
         shutil.rmtree(staging, ignore_errors=True)
         # Hidden files and folders (an attempt's .prove/) and run.lock are local state and never stored.
-        shutil.copytree(plan_dir, staging/"plans"/plan_id, symlinks=True,
-                        ignore=lambda _, names: [item for item in names if item.startswith(".") or item == "run.lock"])
+        skip = lambda _, names: [item for item in names if item.startswith(".") or item == "run.lock"]  # noqa: E731
+        mode = (data.get("content") or ["full"])[0]
+        if mode == "redacted":
+            # The artifact is downloadable by anyone who can read a public repository, so it carries no more than
+            # the redacted store: merge the plan with --redact into an empty folder and upload only that.
+            work = temp_root()/"tallylock"/f"ledger-redact-{name}"
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.copytree(plan_dir, work/"from"/".tallylock"/"plans"/plan_id, symlinks=True, ignore=skip)
+            (work/"into").mkdir()
+            code, _ = tallylock_json(data["tallylock"], ["merge-ledger", "--from", work/"from", "--into",
+                                                         work/"into", "--redact"])
+            redacted = work/"into"/".tallylock"/"plans"/plan_id
+            if code != 0 or not redacted.is_dir():
+                set_outputs(values)
+                raise Stop(5, None, "Could not redact the plan for the ledger artifact, so it was not uploaded.")
+            shutil.copytree(redacted, staging/"plans"/plan_id, symlinks=True, ignore=skip)
+        else:
+            shutil.copytree(plan_dir, staging/"plans"/plan_id, symlinks=True, ignore=skip)
         if data.get("gate_report") and Path(data["gate_report"]).is_file():
             (staging/"gate").mkdir()
             shutil.copyfile(data["gate_report"], staging/"gate"/f"tallylock-{name}-gate.json")

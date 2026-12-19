@@ -317,6 +317,7 @@ runs:
         name: ${{ steps.paths.outputs.ledger-artifact }}
         path: ${{ steps.paths.outputs.ledger-dir }}
         if-no-files-found: error
+        retention-days: 1
     - name: Set the outputs and exit with the gate's code
       id: final
       if: always()
