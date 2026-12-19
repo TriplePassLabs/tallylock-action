@@ -50,6 +50,9 @@ def tick():
 
 
 def api(args):
+    if "-H" in args:
+        index = args.index("-H")
+        args = args[:index] + args[index + 2:]
     flags = [item for item in args if item.startswith("--")]
     path = next(item for item in args if not item.startswith("--")).split("?")[0]
     releases = load()
@@ -68,6 +71,22 @@ def api(args):
         if not setting:
             fail("gh: Resource not accessible by integration (HTTP 403)")
         out({"enabled": setting == "true", "enforced_by_owner": False})
+    if path.startswith(f"{prefix}/compare/"):
+        older, _, newer = path[len(f"{prefix}/compare/"):].partition("...")
+        def ancestor(a, b):
+            return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=os.environ["MOCK_GH_GITDIR"],
+                                  capture_output=True).returncode == 0
+        if older == newer:
+            out({"status": "identical"})
+        out({"status": "ahead" if ancestor(older, newer) else "behind" if ancestor(newer, older) else "diverged"})
+    if path.startswith(f"{prefix}/contents/"):
+        ref = next(item for item in args if not item.startswith("--") and "/contents/" in item).split("ref=")[-1]
+        result = subprocess.run(["git", "show", f"{ref}:{path[len(f'{prefix}/contents/'):]}"],
+                                cwd=os.environ["MOCK_GH_GITDIR"], capture_output=True)
+        if result.returncode != 0:
+            fail("gh: Not Found (HTTP 404)")
+        sys.stdout.buffer.write(result.stdout)
+        sys.exit(0)
     if path.startswith(f"{prefix}/commits/"):
         ref = path[len(f"{prefix}/commits/"):]
         result = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
@@ -83,6 +102,8 @@ def option(args, name):
 
 
 def release(args):
+    if args[1:2] == ["--help"]:
+        sys.exit(0 if args[0] in ("verify", "verify-asset", "create", "upload", "edit", "download") else 1)
     action, tag = args[0], args[1]
     releases = load()
     item = by_tag(releases, tag)
@@ -146,6 +167,9 @@ def main():
     args = sys.argv[1:]
     with open(STATE/"calls.log", "a") as log:
         log.write(json.dumps(args) + "\n")
+    if args == ["--version"]:
+        print("gh version 2.106.0 (mock)")
+        sys.exit(0)
     if args and args[0] == "api":
         api(args[1:])
     if args and args[0] == "release":

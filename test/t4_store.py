@@ -15,6 +15,8 @@ WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", 
 BASE = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT, "tsa": "false",
         "require-timestamp": "false", "repeat": "2"}
 BRANCH = "tallylock-ledger"
+# attach re-runs the gate with the same policy inputs as the check.
+ATTACH_POLICY = {"require-timestamp": "false"}
 
 
 class Timeline:
@@ -33,19 +35,20 @@ class Timeline:
         (self.base/"gh").mkdir()
         self.venv = None
 
-    def job(self, label, run_id, attempt, tag):
-        github = h.github_env(self.repo, tag=tag, run_id=str(run_id), attempt=str(attempt),
+    def job(self, label, run_id, attempt, tag, repo=None):
+        github = h.github_env(repo or self.repo, tag=tag, run_id=str(run_id), attempt=str(attempt),
                               server=f"file://{self.server}")
         job = h.Job(self.base/f"run-{run_id}-{attempt}-{label}", self.base/f"artifacts-{run_id}-{attempt}", github,
                     self.env, venv=self.venv)
         return job
 
-    def cycle(self, tag, run_id, attempt=1, inputs=None):
+    def cycle(self, tag, run_id, attempt=1, inputs=None, repo=None):
         """The 7.2 workflow: check, store (always), attach when the check passed."""
+        repo = repo or self.repo
         for name in (".tallylock", ".deepeval"):
-            shutil.rmtree(self.repo/name, ignore_errors=True)
-        job = self.job("check", run_id, attempt, tag)
-        check = job.run("action.yml", self.repo, {**BASE, **(inputs or {})})
+            shutil.rmtree(repo/name, ignore_errors=True)
+        job = self.job("check", run_id, attempt, tag, repo)
+        check = job.run("action.yml", repo, {**BASE, **(inputs or {})})
         if self.venv is None and (job.temp/"tallylock-venv"/"bin"/"tallylock").exists():
             self.venv = job.temp/"tallylock-venv"
         empty = self.base/"empty"
@@ -54,7 +57,7 @@ class Timeline:
         attach = None
         if check.outputs.get("verdict") == "pass" and not check.failed and not store.failed:
             attach = self.job("attach", run_id, attempt, tag).run(
-                "attach/action.yml", empty, {"store-tip": store.outputs.get("tip", "")})
+                "attach/action.yml", empty, {"store-tip": store.outputs.get("tip", ""), **ATTACH_POLICY})
         return check, store, attach
 
     def tip(self):
@@ -114,7 +117,8 @@ def main():
           and stored_report.get("store_tip") == tip1)
     report.check("attach: draft, two assets, publish, store_tip recorded", ok, f"{attach!r} {release}")
 
-    again = t.job("attach-again", 1001, 1, "v0.1.0").run("attach/action.yml", t.base/"empty", {"store-tip": tip1})
+    again = t.job("attach-again", 1001, 1, "v0.1.0").run("attach/action.yml", t.base/"empty",
+                                                         {"store-tip": tip1, **ATTACH_POLICY})
     state = t.base/"run-1001-1-attach-again"/"tallylock"/"attach-release"/"state.json"
     reasons = json.loads(state.read_text()).get("reasons", []) if state.exists() else []
     report.check("attach refuses a release that is already published", again.code == 3
@@ -126,6 +130,20 @@ def main():
     plan_b = check.outputs.get("plan-id", "")
     first_blocked = (check.code == 3 and "claim_worse" in check.outputs.get("reasons", "").split()
                      and check.outputs.get("baseline-tag") == "v0.1.0" and attach is None and not store.failed)
+    # Review finding 2: a forged pass report for this worse candidate is refused by attach's own gate.
+    forged_dir = t.base/"artifacts-forged"/"tallylock-release"
+    shutil.copytree(t.base/"artifacts-1002-1"/"tallylock-release", forged_dir)
+    forged = json.loads((forged_dir/"tallylock-release-gate.json").read_text())
+    forged.update(verdict="pass", code=0, reasons=[], claims={key: "not_worse" for key in forged["claims"]})
+    (forged_dir/"tallylock-release-gate.json").write_text(json.dumps(forged))
+    github = h.github_env(t.repo, tag="v0.2.0", run_id="1002", attempt="9", server=f"file://{t.server}")
+    forged_job = h.Job(t.base/"attach-forged", t.base/"artifacts-forged", github, t.env, venv=t.venv)
+    refused = forged_job.run("attach/action.yml", t.base/"empty", {"store-tip": "", **ATTACH_POLICY})
+    ok = (refused.code == 3 and "did not confirm the check's report (verdict blocked" in refused.log
+          and not any(item["tag_name"] == "v0.2.0" for item in t.releases()))
+    report.check("attach refuses a forged pass report for a worse candidate (its own gate blocks)", ok,
+                 repr(refused))
+
     rerun, store2, attach2 = t.cycle("v0.2.0", 1002, attempt=2)
     ledger_b = t.show(f".tallylock/plans/{plan_b}/ledger.jsonl").splitlines() if plan_b else []
     history = h.sh(["git", "rev-list", "--first-parent", t.tip()], cwd=t.bare).split()
@@ -177,6 +195,26 @@ def main():
     check, store, attach = t.cycle("v0.2.2", 1007)
     ok = check.code == 0 and attach is not None and attach.code == 0
     report.check("after the branch is put back, the next tag passes", ok, repr(check))
+
+    # Review finding 3: a stored plan whose head this repository cannot resolve still counts as an earlier plan.
+    other = t.base/"other"
+    h.sh(["git", "clone", "-q", f"file://{t.repo}", other])
+    h.commit(other, "a commit the main repository never sees")
+    unseen = h.sh(["git", "rev-parse", "HEAD"], cwd=other)
+    t.cycle(None, 3001, repo=other, inputs={"baseline": "none"})
+    h.commit(t.repo, "after the unseen plan")
+    h.sh(["git", "tag", "v0.2.3"], cwd=t.repo)
+    blocked, _, attach = t.cycle("v0.2.3", 1008, inputs={"on-earlier-blocked": "block"})
+    unseen_plan = next((name for name in plans(t) if t.show(f".tallylock/plans/{name}/manifest.json").count(unseen)),
+                       "")
+    ok = (bool(unseen_plan) and blocked.code == 3 and "earlier_plan_unknown_head" in blocked.outputs.get("reasons", "")
+          and f"plan {unseen_plan[:8]}" in blocked.summary and attach is None)
+    report.check("an earlier plan with an unresolvable head blocks under on-earlier-blocked: block", ok,
+                 f"{blocked!r} plan={unseen_plan[:8]}")
+    warned, _, attach = t.cycle("v0.2.3", 1009)
+    ok = (warned.code == 0 and "unknown ancestry (is a warning)" in warned.summary and attach is not None
+          and attach.code == 0)
+    report.check("the same plan only warns under on-earlier-blocked: warn", ok, repr(warned))
 
     p = Timeline("public", private=False)
     h.sh(["git", "tag", "v0.1.0"], cwd=p.repo)

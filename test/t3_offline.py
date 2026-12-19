@@ -28,13 +28,18 @@ def main():
     first = h.sh(["git", "rev-parse", "HEAD"], cwd=repo)
     h.sh(["git", "tag", "v0.1.0"], cwd=repo)
     venv = None
+    # A stand-in gh with no releases, for the cases whose baseline is a release.
+    gh_dir = WORK/"gh"
+    gh_dir.mkdir(exist_ok=True)
+    mock = {"PATH": f"{h.ROOT/'test'/'mock'}:{h.os.environ['PATH']}", "MOCK_GH_DIR": str(gh_dir),
+            "MOCK_GH_GITDIR": str(repo)}
 
-    def job(case, tag=None, sha=None, event="push", inputs=None, cwd=None):
+    def job(case, tag=None, sha=None, event="push", inputs=None, cwd=None, extra=None):
         nonlocal venv
         for name in (".tallylock", ".deepeval"):
             shutil.rmtree((cwd or repo)/name, ignore_errors=True)
         run = h.Job(WORK/f"job-{case}", WORK/f"artifacts-{case}", h.github_env(cwd or repo, tag=tag, sha=sha,
-                                                                             event=event), venv=venv)
+                                                                             event=event), extra, venv=venv)
         result = run.run("action.yml", cwd or repo, {**BASE, **(inputs or {})})
         if venv is None and (run.temp/"tallylock-venv"/"bin"/"tallylock").exists():
             venv = run.temp/"tallylock-venv"
@@ -115,7 +120,8 @@ def main():
 
     shallow = WORK/"shallow"
     h.sh(["git", "clone", "-q", "--depth", "1", "--branch", "v0.2.0", f"file://{repo}", shallow])
-    result = job("shallow", tag="v0.2.0", sha=second, cwd=shallow, inputs={"baseline": "release:previous"})
+    result = job("shallow", tag="v0.2.0", sha=second, cwd=shallow, inputs={"baseline": "release:previous"},
+                 extra=mock)
     ok = result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
     report.check("shallow clone (exit 2)", ok, repr(result))
 
@@ -134,6 +140,40 @@ def main():
     result = job("checkout-mismatch", tag="v0.2.0", sha=first, inputs=file_baseline)
     ok = result.code == 2 and result.outputs.get("reasons") == "checkout_mismatch"
     report.check("checkout mismatch (exit 2)", ok, repr(result))
+
+    # Review finding 1: the eval gets no file command channel, and what it writes to those files is undone.
+    command = json.dumps(h.COMMAND + ["--file-commands"])
+    result = job("file-commands", tag="v0.2.0", inputs={**file_baseline, "command": command})
+    commands = WORK/"job-file-commands"/"_runner_file_commands"
+    leaked = [path.name for path in commands.iterdir() if "TALLYLOCK_HOSTILE" in path.read_text()]
+    ok = (result.code == 5 and result.outputs.get("verdict") == "error" and not leaked
+          and "file command variables seen by the eval: none" in result.log
+          and "The eval wrote to the runner's workflow command files" in result.log
+          and not (commands/"add_path_planted").exists())
+    report.check("the eval cannot write GITHUB_ENV, GITHUB_PATH, GITHUB_STEP_SUMMARY or the file command files", ok,
+                 f"{result!r} leaked={leaked}")
+
+    # Review finding 1: a later step refuses to run when the recorded interpreter changed.
+    record = WORK/"job-pass"/"tallylock"/"check-release"/"interpreter"
+    lines = record.read_text().splitlines()
+    record.write_text(lines[0] + "\n" + "0" * 64 + "\n")
+    proc = h.subprocess.run(["bash", str(h.ROOT/"scripts"/"run.sh"), "check", "summary"], capture_output=True,
+                            text=True, env={**h.os.environ, "RUNNER_TEMP": str(WORK/"job-pass"), "TL_NAME": "release"})
+    ok = proc.returncode == 5 and "The Python interpreter changed after the first step" in proc.stdout
+    report.check("a changed interpreter stops every later step", ok, proc.stdout + proc.stderr)
+
+    # Review finding 4: an explicit release baseline that does not exist is exit 2, not "no baseline".
+    h.sh(["git", "checkout", "-q", "--detach", second], cwd=repo)
+    result = job("missing-release", tag="v0.2.0", inputs={"baseline": "release:v9.9.9"}, extra=mock)
+    ok = (result.code == 2 and result.outputs.get("verdict") == "error"
+          and "The baseline release named by input baseline was not found" in result.log)
+    report.check("release:<tag> naming a missing release (exit 2)", ok, repr(result))
+
+    # Review finding 8: a shallow clone with a file: baseline names the shallow clone, not the ancestry.
+    result = job("shallow-file", tag="v0.2.0", sha=second, cwd=shallow, inputs=file_baseline)
+    ok = (result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
+          and "not in this shallow clone" in result.log)
+    report.check("shallow clone with a file: baseline (exit 2, shallow_clone)", ok, repr(result))
     return report.finish()
 
 

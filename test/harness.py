@@ -144,14 +144,19 @@ class Job:
             match = re.search(r"steps\.([a-z]+)\.outputs\.([a-z-]+) == 'true'", condition)
             if match and outputs.get(match.group(1), {}).get(match.group(2)) != "true":
                 continue
-            out_file, summary = self.temp/f"out-{kind}-{index}", self.temp/f"summary-{kind}-{index}"
-            for path in (out_file, summary):
+            commands = self.temp/"_runner_file_commands"
+            commands.mkdir(exist_ok=True)
+            out_file, summary = commands/f"set_output_{kind}_{index}", commands/f"step_summary_{kind}_{index}"
+            set_env, add_path, state = (commands/f"set_env_{kind}_{index}", commands/f"add_path_{kind}_{index}",
+                                        commands/f"save_state_{kind}_{index}")
+            for path in (out_file, summary, set_env, add_path, state):
                 path.write_text("")
             environ = dict(os.environ)
             environ.update(self.github)
             environ.update(self.extra)
             environ.update({"RUNNER_TEMP": str(self.temp), "RUNNER_OS": "Linux", "GITHUB_OUTPUT": str(out_file),
-                            "GITHUB_STEP_SUMMARY": str(summary),
+                            "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_ENV": str(set_env),
+                            "GITHUB_PATH": str(add_path), "GITHUB_STATE": str(state),
                             "GITHUB_ACTION_PATH": str(ROOT if kind == "check" else ROOT/kind)})
             for key in [key for key in environ if key.startswith("TL_")]:
                 del environ[key]

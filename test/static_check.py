@@ -32,7 +32,7 @@ def check(ok, message):
 
 TABLES = {"action.yml": action.CHECK_INPUTS, "store/action.yml": action.STORE_INPUTS,
           "attach/action.yml": action.ATTACH_INPUTS}
-TOKEN_STEPS = {"check": {"baseline", "restore", "gate"}, "store": {"merge"}, "attach": {"recheck", "release"}}
+TOKEN_STEPS = {"check": {"baseline", "restore"}, "store": {"merge"}, "attach": {"recheck", "release"}}
 for name, table in TABLES.items():
     inputs, steps = harness.parse_action(ROOT/name)
     check({key: value for key, value in inputs.items() if key != "token"} == table and inputs.get("token", 1) is None,
