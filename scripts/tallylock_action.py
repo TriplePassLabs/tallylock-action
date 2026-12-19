@@ -550,6 +550,11 @@ def check_clean(st):
         return
     status = run(["git", "status", "--porcelain", "--untracked-files=no", "--", ".", ":(exclude).tallylock"])
     if status.returncode != 0 or status.stdout.strip():
+        # Diagnostics for the log only (commands are paused): which tracked paths changed, or why git failed.
+        print(f"git status exit code {status.returncode}; changed tracked files (first 50):", flush=True)
+        sys.stdout.buffer.write(b"\n".join(status.stdout.splitlines()[:50]) + b"\n")
+        sys.stdout.buffer.write(status.stderr[-4000:])
+        sys.stdout.flush()
         raise Stop(3, "candidate_dirty", SENTENCES["candidate_dirty"])
 
 

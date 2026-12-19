@@ -207,7 +207,7 @@ def make_fixture(path):
     if path.exists():
         shutil.rmtree(path)
     shutil.copytree(FIXTURE, path)
-    (path/".gitignore").write_text(".deepeval/\n.tallylock/\n")
+    (path/".gitignore").write_text(".deepeval/\n.tallylock/\n__pycache__/\n")
     sh(["git", "init", "-q", "-b", "main"], cwd=path)
     sh(["git", "add", "-A"], cwd=path)
     sh(["git", "commit", "-q", "-m", "fixture"], cwd=path)
