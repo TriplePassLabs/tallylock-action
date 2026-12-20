@@ -42,7 +42,7 @@ This was found in the first live run on the demo repository: the check uploaded 
 
 ## Example workflow
 
-`evals/lock.json` was made with `tallylock lock new` and committed before the first release. The example pins v1.0.0 by its full commit. Use the same commit in all three places.
+`evals/lock.json` was made with `tallylock lock new` and committed before the first release. The example pins v1.1.0 by its full commit. Use the same commit in all three places.
 
 ```yaml
 name: Release
@@ -84,7 +84,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
+        uses: TriplePassLabs/tallylock-action@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.1.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -105,7 +105,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
+        uses: TriplePassLabs/tallylock-action/store@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.1.0
 
   release:
     needs: [check, store]
@@ -117,7 +117,7 @@ jobs:
       contents: write
     steps:
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@6232b032e9db992141f7f6ef3a231f445df15c3f # v1.0.0
+        uses: TriplePassLabs/tallylock-action/attach@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.1.0
         with:
           store-tip: ${{ needs.store.outputs.tip }}
 
@@ -160,7 +160,7 @@ The release job of the example becomes:
       id-token: write
     steps:
       - name: Create the release with the receipt and a signed label attached
-        uses: TriplePassLabs/tallylock-action/attach@<40-hex commit of v1.1.0> # v1.1.0
+        uses: TriplePassLabs/tallylock-action/attach@a7fb3537903763b52cbbb2a2d7f0ac64e5dbddd7 # v1.1.0
         with:
           store-tip: ${{ needs.store.outputs.tip }}
           sign: 'true'
