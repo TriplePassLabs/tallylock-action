@@ -1,5 +1,5 @@
 name: TallyLock release check
-description: Run the locked eval under TallyLock, compare its receipt file with the previous release's and block the release when a claim is worse.
+description: Run the locked eval under TallyLock and block the release when a claim is worse than in the last release.
 author: TriplePassLabs
 branding:
   icon: lock
