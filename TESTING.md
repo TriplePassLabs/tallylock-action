@@ -1,6 +1,6 @@
 # Testing
 
-The tests of the TallyLock release check (spec Part 9.2 and 9.3). T-1 to T-4 run in this repository's `.github/workflows/test.yml`. T-5 is local iteration only. T-6 to T-15 run on the public demo repository `TriplePassLabs/tallylock-action-demo` with `scenario/run.sh`. A test counts only with the run URL of a GitHub-hosted run in the last column. The links are the runs at the v1.0.0 commit `6232b03`: the Test workflow for T-1 to T-4, and live series 3 on the demo repository for T-6 to T-15.
+The tests of the TallyLock release check (spec Part 9.2 and 9.3). T-1 to T-4 run in this repository's `.github/workflows/test.yml`. T-5 is local iteration only. T-6 to T-15, and T-L1 to T-L7 except T-L6, run on the public demo repository `TriplePassLabs/tallylock-action-demo` with `scenario/run.sh`. A test counts only with the run URL of a GitHub-hosted run in the last column. The links are the runs at the v1.0.0 commit `6232b03`: the Test workflow for T-1 to T-4, and live series 3 on the demo repository for T-6 to T-15.
 
 | Test | What it shows | Where | Run URL |
 |---|---|---|---|
@@ -20,6 +20,14 @@ The tests of the TallyLock release check (spec Part 9.2 and 9.3). T-1 to T-4 run
 | T-13 | A second gate `beta` whose only receipt is on the prerelease `beta/v0.4.0-rc1`; then the stable tag `beta/v0.4.0`: blocked with `no_baseline` `not_found`, not a first adoption | demo, `scenario/run.sh T-13` | [run](https://github.com/TriplePassLabs/tallylock-action-demo/actions/runs/50515257787) |
 | T-14 | After T-7, a new commit from `v0.2.0` tagged `v0.2.2`: with `on-earlier-blocked: block` it is blocked; re-run with `warn`, it passes and the summary counts the earlier blocked plans | demo, `scenario/run.sh T-14` | [run](https://github.com/TriplePassLabs/tallylock-action-demo/actions/runs/50515665831) |
 | T-15 | A force-pushed rebuild of the store branch that keeps every plan, then a new tag: blocked with `ledger_store_rewritten` (S-8) | demo, `scenario/run.sh T-15` | [run](https://github.com/TriplePassLabs/tallylock-action-demo/actions/runs/50516116263) |
+| T-L1 | `sign: true`, a lightweight tag push that passes: the release has three assets (receipt file, gate report, signed label); `gh release verify-asset` passes on each; `tallylock label verify ... --github TriplePassLabs/tallylock-action-demo` exits 0 and names the tag and the commit | demo, `scenario/run.sh T-L1` |  |
+| T-L2 | The same with the release job lacking `id-token: write`: the job fails with `no_identity_token`, and no release or draft exists | demo, `scenario/run.sh T-L2` |  |
+| T-L3 | `sign: true`, a tag push that the gate blocks: no release, no label, and the run has no signing step | demo, `scenario/run.sh T-L3` |  |
+| T-L4 | `sign: true`, an annotated tag: the label verifies with `commit_binding` `matched` (or `tag_declared`), and `git cat-file -p` of the certificate's `.1.13` in a clone is the plan head | demo, `scenario/run.sh T-L4` |  |
+| T-L5 | The release job maps `fulcio.sigstore.dev` and `rekor.sigstore.dev` to 127.0.0.1 in `/etc/hosts` before signing: the job fails and no draft exists; a re-run without that step publishes with the label | demo, `scenario/run.sh T-L5` |  |
+| T-L6 | Needs the owner: a private test repository with `sign: true` and no `sign-private-repository`: exit 2, `sign_private_repository`, nothing in the public log | private repository (owner) |  |
+| T-L7 | A fork pull request with `sign: true` in the workflow: the check runs; no store, no attach, no label | demo, `scenario/run.sh T-L7` |  |
+| T-L8 | The hashed install of `requirements/sign/tallylock-0.2.0b3.txt` on Python 3.11 and 3.14; `tallylock label verify` of a production label (`test/fixture/label`, from TallyLock's vector `prod-github-builder`) exits 0; `tallylock-version` lists only the base files | `test.yml` job `sign-install`, `test/tl8_sign_install.sh` |  |
 
 ## Running T-3 and T-4 outside GitHub
 
