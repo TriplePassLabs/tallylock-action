@@ -52,7 +52,7 @@ jobs:
 
       - name: Static checks and shellcheck
         run: |
-          shellcheck scripts/run.sh test/t2_install.sh
+          shellcheck scripts/run.sh test/t2_install.sh test/tl8_sign_install.sh
           python3 test/static_check.py
 
   install:
@@ -145,6 +145,32 @@ jobs:
 
       - name: Run T-S
         run: python3 test/ts_sign.py "$RUNNER_TEMP"
+
+  sign-install:
+    name: T-L8 hashed install of the sign file (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python:
+          - '3.11'
+          - '3.14'
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install the sign file with hashes, verify a production label, list the versions
+        run: bash test/tl8_sign_install.sh
 
   wiring:
     name: action.yml on a runner (timestamps on)
