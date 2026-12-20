@@ -1,0 +1,956 @@
+check	Set up job	﻿2026-12-20T23:11:37.5104985Z Current runner version: '2.338.2'
+check	Set up job	2026-12-20T23:11:37.5136113Z ##[group]Runner Image Provisioner
+check	Set up job	2026-12-20T23:11:37.5137498Z Hosted Compute Agent
+check	Set up job	2026-12-20T23:11:37.5138249Z Version: 20261111.635
+check	Set up job	2026-12-20T23:11:37.5139059Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+check	Set up job	2026-12-20T23:11:37.5140038Z Build Date: 2026-11-11T01:49:01Z
+check	Set up job	2026-12-20T23:11:37.5140875Z Worker ID: {f1fea4e7-fc9d-420b-a683-3ad3e44a0f90}
+check	Set up job	2026-12-20T23:11:37.5141838Z Region: eastus2
+check	Set up job	2026-12-20T23:11:37.5142504Z Cloud: Azure
+check	Set up job	2026-12-20T23:11:37.5143201Z ##[endgroup]
+check	Set up job	2026-12-20T23:11:37.5144969Z ##[group]Operating System
+check	Set up job	2026-12-20T23:11:37.5145740Z Ubuntu
+check	Set up job	2026-12-20T23:11:37.5146894Z 24.04.5
+check	Set up job	2026-12-20T23:11:37.5147774Z LTS
+check	Set up job	2026-12-20T23:11:37.5148440Z ##[endgroup]
+check	Set up job	2026-12-20T23:11:37.5149155Z ##[group]Runner Image
+check	Set up job	2026-12-20T23:11:37.5149870Z Image: ubuntu-24.04
+check	Set up job	2026-12-20T23:11:37.5150775Z Version: 20261129.29.1
+check	Set up job	2026-12-20T23:11:37.5152125Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+check	Set up job	2026-12-20T23:11:37.5154489Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+check	Set up job	2026-12-20T23:11:37.5155729Z ##[endgroup]
+check	Set up job	2026-12-20T23:11:37.5157292Z ##[group]GITHUB_TOKEN Permissions
+check	Set up job	2026-12-20T23:11:37.5159724Z Contents: read
+check	Set up job	2026-12-20T23:11:37.5160461Z Metadata: read
+check	Set up job	2026-12-20T23:11:37.5161171Z ##[endgroup]
+check	Set up job	2026-12-20T23:11:37.5163711Z Secret source: Actions
+check	Set up job	2026-12-20T23:11:37.5164914Z Cache mode: write
+check	Set up job	2026-12-20T23:11:37.5165991Z Prepare workflow directory
+check	Set up job	2026-12-20T23:11:37.5538528Z Prepare all required actions
+check	Set up job	2026-12-20T23:11:37.5620190Z Getting action download info
+check	Set up job	2026-12-20T23:11:37.8916172Z Download action repository 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+check	Set up job	2026-12-20T23:11:38.1063273Z Download action repository 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0' (SHA:6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)
+check	Set up job	2026-12-20T23:11:38.2693395Z Download action repository 'TriplePassLabs/tallylock-action@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e' (SHA:f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e)
+check	Set up job	2026-12-20T23:11:38.5174495Z Getting action download info
+check	Set up job	2026-12-20T23:11:38.7381471Z Download action repository 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9' (SHA:cf430e030ddbb5b0abf93d22962f4752f3646cd9)
+check	Set up job	2026-12-20T23:11:38.9786237Z Complete job name: check
+check	Check out the tagged commit with full history	﻿2026-12-20T23:11:39.0606202Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0607758Z with:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0608384Z   fetch-depth: 0
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0609049Z   persist-credentials: false
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0609894Z   repository: TriplePassLabs/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0616189Z   token: ***
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0616815Z   ssh-strict: true
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0617591Z   ssh-user: git
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0618211Z   clean: true
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0618871Z   sparse-checkout-cone-mode: true
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0619631Z   fetch-tags: false
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0620331Z   show-progress: true
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0620982Z   lfs: false
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0621598Z   submodules: false
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0622268Z   set-safe-directory: true
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0623028Z   allow-unsafe-pr-checkout: false
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.0624023Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.4909462Z Syncing repository: TriplePassLabs/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.4912931Z ##[group]Getting Git version info
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.4913845Z Working directory is '/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6'
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.4934054Z [command]/usr/bin/git version
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6129317Z git version 2.56.1
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6133269Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6139714Z Temporarily overriding HOME='/home/runner/work/_temp/84f62c82-799b-43ee-a611-9e15c5728b25' before making global git config changes
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6141293Z Adding repository directory to the temporary git global config as a safe directory
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6142853Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6145901Z Deleting the contents of '/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6'
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6147608Z ##[group]Determining repository object format
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6149577Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6150945Z ##[group]Initializing the repository
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6152288Z [command]/usr/bin/git init /home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6154391Z hint: Using 'master' as the name for the initial branch. This default branch name
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6155636Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6156591Z hint: to use in all of your new repositories, which will suppress this warning,
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6157411Z hint: call:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6157801Z hint:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6158257Z hint: 	git config --global init.defaultBranch <name>
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6158758Z hint:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6159236Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6159859Z hint: 'development'. The just-created branch can be renamed via this command:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6160365Z hint:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6160704Z hint: 	git branch -m <name>
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6161066Z hint:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6161521Z hint: Disable this message with "git config set advice.defaultBranchName false"
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6162281Z Initialized empty Git repository in /home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git/
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6163642Z [command]/usr/bin/git remote add origin https://github.com/TriplePassLabs/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6164818Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6165452Z ##[group]Disabling automatic garbage collection
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6165980Z [command]/usr/bin/git config --local gc.auto 0
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6180752Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6181940Z ##[group]Setting up auth
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6182541Z Removing SSH command configuration
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6183317Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.6185373Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7166671Z Removing HTTP extra header
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7170364Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7220607Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7446559Z Removing includeIf entries pointing to credentials config files
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7459523Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7526359Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7743242Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7792748Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git.path /home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7835942Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7888847Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7942077Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7983550Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7984832Z ##[group]Fetching the repository
+check	Check out the tagged commit with full history	2026-12-20T23:11:39.7990716Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1019355Z From https://github.com/TriplePassLabs/tallylock-action-t-l6
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1076586Z  * [new branch]      main       -> origin/main
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1078192Z  * [new tag]         v0.1.0     -> v0.1.0
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1230066Z [command]/usr/bin/git tag --list v0.1.0
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1230668Z v0.1.0
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1231831Z [command]/usr/bin/git rev-parse refs/tags/v0.1.0^{commit}
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1232373Z 2d09fc150b39dd18944c91db17f7efb78779a98b
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1233563Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1234138Z ##[group]Determining the checkout info
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1234736Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1235136Z [command]/usr/bin/git sparse-checkout disable
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1428158Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1468611Z ##[group]Checking out the ref
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1469276Z [command]/usr/bin/git checkout --progress --force refs/tags/v0.1.0
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1469892Z Note: switching to 'refs/tags/v0.1.0'.
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1470230Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1470525Z You are in 'detached HEAD' state. You can look around, make experimental
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1471202Z changes and commit them, and you can discard any commits you make in this
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1471885Z state without impacting any branches by switching back to a branch.
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1472314Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1472624Z If you want to create a new branch to retain commits you create, you may
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1473324Z do so (now or later) by using -c with the switch command. Example:
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1473672Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1473852Z   git switch -c <new-branch-name>
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1474096Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1474265Z Or undo this operation with:
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1474491Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1474630Z   git switch -
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1474800Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1475105Z Turn off this advice by setting config variable advice.detachedHead to false
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1488115Z 
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1488625Z HEAD is now at 2d09fc1 T-L6: private copy of the demo, sign: true without sign-private-repository, action v1.1.1
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1491842Z ##[endgroup]
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1552436Z [command]/usr/bin/git log -1 --format=%H
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1609465Z 2d09fc150b39dd18944c91db17f7efb78779a98b
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1613250Z ##[group]Removing auth
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1613662Z Removing SSH command configuration
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1616749Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.1773414Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2175369Z Removing HTTP extra header
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2176224Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2179681Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2433348Z Removing includeIf entries pointing to credentials config files
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2434256Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2436682Z includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2438544Z includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git/worktrees/*.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2440954Z includeif.gitdir:/github/workspace/.git.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2441429Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2450559Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2487877Z /home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2498365Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-12fa319d\-ea0c\-410a\-8107\-d7dab7cec784\.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2554326Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git/worktrees/*.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2588413Z /home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2601141Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-12fa319d\-ea0c\-410a\-8107\-d7dab7cec784\.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2652222Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2688559Z /github/runner_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2696620Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-12fa319d\-ea0c\-410a\-8107\-d7dab7cec784\.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2740289Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2774505Z /github/runner_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2781126Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-12fa319d\-ea0c\-410a\-8107\-d7dab7cec784\.config
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.2825386Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.3066380Z Removing credentials config '/home/runner/work/_temp/git-credentials-12fa319d-ea0c-410a-8107-d7dab7cec784.config'
+check	Check out the tagged commit with full history	2026-12-20T23:11:40.3073839Z ##[endgroup]
+check	Set up Python	﻿2026-12-20T23:11:40.3324610Z ##[group]Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+check	Set up Python	2026-12-20T23:11:40.3324997Z with:
+check	Set up Python	2026-12-20T23:11:40.3325164Z   python-version: 3.12
+check	Set up Python	2026-12-20T23:11:40.3325347Z   check-latest: false
+check	Set up Python	2026-12-20T23:11:40.3327333Z   token: ***
+check	Set up Python	2026-12-20T23:11:40.3327602Z   mirror: https://raw.githubusercontent.com/actions/python-versions/main
+check	Set up Python	2026-12-20T23:11:40.3327914Z   update-environment: true
+check	Set up Python	2026-12-20T23:11:40.3328131Z   allow-prereleases: false
+check	Set up Python	2026-12-20T23:11:40.3328312Z   freethreaded: false
+check	Set up Python	2026-12-20T23:11:40.3328490Z ##[endgroup]
+check	Set up Python	2026-12-20T23:11:40.4353405Z ##[group]Installed versions
+check	Set up Python	2026-12-20T23:11:40.4424987Z Successfully set up CPython (3.12.16)
+check	Set up Python	2026-12-20T23:11:40.4426452Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	﻿2026-12-20T23:11:40.5067613Z ##[group]Run TriplePassLabs/tallylock-action@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5068042Z with:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5068211Z   lock: evals/lock.json
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5068451Z   command: ["python3", "evals/run_eval.py", "--seed", "{seed}"]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5068774Z   import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069040Z   repeat: 3
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069211Z   on-earlier-blocked: warn
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069396Z   name: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069574Z   ledger-branch: tallylock-ledger
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069774Z   mode: gate
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5069949Z   max-attempts: 100
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5070300Z   baseline: release:previous
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5070509Z   baseline-prereleases: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5070710Z   on-no-baseline: first-only
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5070898Z   on-lock-change: block
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5071093Z   on-tolerance-widen: block
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5071283Z   max-failed-runs: 0
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5071458Z   on-identical: warn
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5071679Z   require-timestamp: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5071879Z   require-immutable-baseline: auto
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5072095Z   ledger-store-content: auto
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5072284Z   tsa: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5072436Z   anchor: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5072601Z   ledger-store: branch
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5072773Z   allow-dirty: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5074592Z   token: ***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5074767Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5074986Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5075354Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5075694Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5076001Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5076298Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5076588Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5076852Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5077025Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5138165Z ##[start-action display=Preconditions and inputs;id=gate.__run]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5173485Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5173842Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5174115Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check pre^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5236195Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5236547Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5236782Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5237287Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5237668Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5237980Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5238281Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5238579Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5238852Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5239020Z   TL_MODE: gate
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5239184Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5239354Z   TL_LOCK: evals/lock.json
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5239608Z   TL_COMMAND: ["python3", "evals/run_eval.py", "--seed", "{seed}"]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5239964Z   TL_IMPORT: deepeval-test-run-v1:.deepeval/.latest_run_full.json
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5240237Z   TL_REPEAT: 3
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5240406Z   TL_CONFIGS: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5240565Z   TL_SETUP: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5240735Z   TL_MAX_ATTEMPTS: 100
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5240923Z   TL_BASELINE: release:previous
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5241134Z   TL_BASELINE_PRERELEASES: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5241345Z   TL_ON_NO_BASELINE: first-only
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5241538Z   TL_ALLOW_UNKNOWN: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5241717Z   TL_ON_LOCK_CHANGE: block
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5241921Z   TL_ON_TOLERANCE_WIDEN: block
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5242117Z   TL_MAX_FAILED_RUNS: 0
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5242299Z   TL_ON_IDENTICAL: warn
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5242799Z   TL_REQUIRE_TIMESTAMP: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243008Z   TL_REQUIRE_IMMUTABLE_BASELINE: auto
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243220Z   TL_ANCHOR_BASELINE: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243402Z   TL_ON_EARLIER_BLOCKED: warn
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243600Z   TL_LEDGER_STORE_CONTENT: auto
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243795Z   TL_TSA: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5243952Z   TL_TSA_URLS: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5244115Z   TL_ANCHOR: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5244285Z   TL_LEDGER_STORE: branch
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5244483Z   TL_LEDGER_BRANCH: tallylock-ledger
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5268016Z   TL_ALLOW_DIRTY: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5268346Z   TL_TALLYLOCK_VERSION: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.5268886Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.6595179Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8308793Z gh version 2.106.0 (2026-11-25)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8309846Z https://github.com/cli/cli/releases/tag/v2.106.0
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8656396Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8751476Z ##[end-action id=gate.__run;outcome=success;conclusion=success;duration_ms=361]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8755484Z ##[start-action display=Check the checkout;id=gate.__run_2]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8778251Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8778533Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8778803Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check checkout^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8821012Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8821330Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8821558Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8821902Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8822249Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8822576Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8822899Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8823206Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8823479Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8823653Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.8823819Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9506499Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9569247Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9646341Z ##[end-action id=gate.__run_2;outcome=success;conclusion=success;duration_ms=89]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9650541Z ##[start-action display=Check that tracked files are unchanged;id=gate.__run_3]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9669091Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9669362Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9669624Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check clean^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9712077Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9712404Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9712645Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9712994Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9713340Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9713666Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9713975Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9714278Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9714583Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9714755Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:40.9714929Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0489666Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0547380Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0669138Z ##[end-action id=gate.__run_3;outcome=success;conclusion=success;duration_ms=101]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0673880Z ##[start-action display=Install TallyLock from hash-pinned requirements;id=gate.__run_4]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0700106Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0700523Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0700936Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check install^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0761228Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0761976Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0762338Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0762920Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0763497Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0764002Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0764504Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0765015Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0765435Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0765702Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.0766170Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:41.1652107Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.2979193Z Collecting attrs==26.1.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 6))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.3561388Z   Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.4046701Z Collecting jsonschema==4.26.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 8))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.4184834Z   Downloading jsonschema-4.26.0-py3-none-any.whl (90 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.4472663Z Collecting jsonschema-specifications==2025.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 10))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.4617624Z   Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.4864094Z Collecting opentimestamps==0.5.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 12))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.5004682Z   Downloading opentimestamps-0.5.0-py3-none-any.whl (51 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.5859748Z Collecting pycryptodomex==3.24.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 14))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.6018814Z   Downloading pycryptodomex-3.24.2-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.6651392Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 41.2 MB/s eta 0:00:00
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.6899986Z Collecting python-bitcoinlib==0.12.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 17))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.7066127Z   Downloading python_bitcoinlib-0.12.2-py3-none-any.whl (106 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.7346043Z Collecting referencing==0.37.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 19))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.7481395Z   Downloading referencing-0.37.0-py3-none-any.whl (26 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.7709397Z Collecting rfc8785==0.1.4 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 21))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:44.8080543Z   Downloading rfc8785-0.1.4-py3-none-any.whl (9.2 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.0347857Z Collecting rpds-py==2026.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 23))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.0493688Z   Downloading rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (371 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.0747948Z Collecting tallylock==0.2.0b3 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 32))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.0893776Z   Downloading tallylock-0.2.0b3-py3-none-any.whl (495 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.1825151Z Collecting typing-extensions==4.16.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 35))
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.1957916Z   Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:45.2036132Z Installing collected packages: python-bitcoinlib, typing-extensions, tallylock, rpds-py, rfc8785, referencing, pycryptodomex, opentimestamps, jsonschema-specifications, jsonschema, attrs
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.1214594Z Successfully installed attrs-26.1.0 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 opentimestamps-0.5.0 pycryptodomex-3.24.2 python-bitcoinlib-0.12.2 referencing-0.37.0 rfc8785-0.1.4 rpds-py-2026.9.1 tallylock-0.2.0b3 typing-extensions-4.16.0
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.3970037Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4049015Z ##[end-action id=gate.__run_4;outcome=success;conclusion=success;duration_ms=5337]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4053829Z ##[start-action display=Resolve the baseline;id=gate.__run_5]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4070978Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4071309Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4071588Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check baseline^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4109905Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4110204Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4110429Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4110783Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4111125Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4111430Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4111739Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4112057Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4112333Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4112511Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4114411Z   TL_TOKEN: ***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4114601Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.4758727Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9029494Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9119003Z ##[end-action id=gate.__run_5;outcome=success;conclusion=success;duration_ms=506]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9123307Z ##[start-action display=Restore the ledger store;id=gate.__run_6]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9146642Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9147042Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9147892Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check restore^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9202735Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9203191Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9203554Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9204155Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9204733Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9205242Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9205760Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9206342Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9206793Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9207075Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9210670Z   TL_TOKEN: ***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9210981Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:46.9869260Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5730927Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5820365Z ##[end-action id=gate.__run_6;outcome=success;conclusion=success;duration_ms=669]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5825669Z ##[start-action display=Run the locked eval and record every attempt;id=gate.__run_7]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5849482Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5849927Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5850360Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check record^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5904264Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5904725Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5905069Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5905957Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5906510Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5907020Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5907685Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5908212Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5908646Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5908933Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.5909195Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.6617100Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:47.9729103Z 6 of 6 cases passed (seed 1, OPENAI_API_KEY unset).
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.3049011Z 6 of 6 cases passed (seed 2, OPENAI_API_KEY unset).
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.6398763Z 6 of 6 cases passed (seed 3, OPENAI_API_KEY unset).
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9182801Z {"format":"tallylock.run.v1","plan_id":"65437604a6b6e9d94a062b2bfb71e7002b7a30a828a52836450e57a34736b09d","seq":3,"attempt_id":"run-3","executed_argv":["python3","evals/run_eval.py","--seed","3"],"receipt":".tallylock/plans/65437604a6b6e9d94a062b2bfb71e7002b7a30a828a52836450e57a34736b09d/attempts/run-3","receipt_id":"b2167f415de325793544cd7e9477a20f01289eb617fce782a27cab05a6897739","outcome":"completed","reason":null,"import_message":null,"exit_code":0,"duration_ms":41,"score":{"denominator":6,"numerator":6},"ledger_head":"925c4c82e62e88e9dfb97051191e58f75e70bbd70ce7c05583739b532ea1ba71","anchor":{"state":"not_requested"},"instant":{"state":"not_requested"},"recovered":[],"code":0,"repeat":[{"seq":1,"outcome":"completed","exit_code":0,"score":{"denominator":6,"numerator":6}},{"seq":2,"outcome":"completed","exit_code":0,"score":{"denominator":6,"numerator":6}},{"seq":3,"outcome":"completed","exit_code":0,"score":{"denominator":6,"numerator":6}}]}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9468917Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9536475Z ##[end-action id=gate.__run_7;outcome=success;conclusion=success;duration_ms=1371]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9540688Z ##[start-action display=Retry the timestamp;id=gate.__run_8]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9559322Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9559822Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9560212Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check timestamp^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9598615Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9599161Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9599509Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9600047Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9600570Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9601021Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9601529Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9601951Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9602392Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9653402Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:48.9653678Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:49.0299187Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9856817Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9944523Z ##[end-action id=gate.__run_8;outcome=success;conclusion=success;duration_ms=11040]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9948223Z ##[start-action display=Export the receipt file;id=gate.__run_9]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9964709Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9965009Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:11:59.9965296Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check export^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0004654Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0004976Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0005228Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0005610Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0005971Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0006546Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0006864Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0007410Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0007726Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0007911Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0008099Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.0685050Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7213020Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7296171Z ##[end-action id=gate.__run_9;outcome=success;conclusion=success;duration_ms=734]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7299440Z ##[start-action display=Verify the receipt file;id=gate.__run_10]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7319637Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7320061Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7320497Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check verify^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7373431Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7373912Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7374298Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7374905Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7375485Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7376006Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7376531Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7377043Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7377666Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7377963Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.7378244Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:00.8054800Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2841537Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2927786Z ##[end-action id=gate.__run_10;outcome=success;conclusion=success;duration_ms=562]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2932086Z ##[start-action display=Gate the release;id=gate.__run_11]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2954371Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2954840Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2955267Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check gate^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2997846Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2998184Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2998444Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2998821Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2999189Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2999524Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.2999848Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.3000192Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.3000473Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.3000664Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.3000843Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.3655408Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9473405Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9556879Z ##[end-action id=gate.__run_11;outcome=success;conclusion=success;duration_ms=662]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9560944Z ##[start-action display=Annotate block reasons;id=gate.__run_12]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9583235Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9583673Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9584134Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check annotate^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9638153Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9638654Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9639036Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9639682Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9640289Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9640830Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9641367Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9642232Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9642680Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9642970Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:01.9643250Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0443317Z ##[end-action id=gate.__run_12;outcome=success;conclusion=success;duration_ms=88]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0447640Z ##[start-action display=Write the job summary;id=gate.__run_13]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0469234Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0469527Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0469824Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check summary^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0507821Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0508342Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0508593Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0508971Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0509345Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0509688Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0510012Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0510338Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0510624Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0510819Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.0511004Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1160591Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1161701Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1257625Z ##[end-action id=gate.__run_13;outcome=success;conclusion=success;duration_ms=80]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1260679Z ##[start-action display=Prepare the artifacts;id=gate.paths]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1276438Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1276736Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1277025Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check paths^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1316103Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1316433Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1316679Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1317069Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1317669Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1318010Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1318340Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1318669Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1318960Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1319162Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1319369Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.1964805Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4023578Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4133301Z ##[end-action id=gate.paths;outcome=success;conclusion=success;duration_ms=287]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4138744Z ##[start-action display=Upload the receipt file and the gate report;id=gate.__actions_upload-artifact]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4195212Z ##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4195785Z with:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4195988Z   name: tallylock-release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4196554Z   path: /home/runner/work/_temp/tallylock/out/tallylock-release-65437604.tallylock.json
+check	Run the locked tests and compare with the previous release	/home/runner/work/_temp/tallylock/out/tallylock-release-gate.json
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4197331Z   if-no-files-found: error
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4197571Z   compression-level: 6
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4197785Z   overwrite: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4197984Z   include-hidden-files: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4198211Z   archive: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4198425Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4198683Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4199070Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4199457Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4199800Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4200347Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4200697Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4200999Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.4201203Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.5542248Z Multiple search paths detected. Calculating the least common ancestor of all paths
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.5544382Z The least common ancestor is /home/runner/work/_temp/tallylock/out. This will be the root directory of the artifact
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.5545424Z With the provided path, there will be 2 files uploaded
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.5549643Z Artifact name is valid!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.5550711Z Root directory input is valid!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.7615830Z Uploading artifact: tallylock-release.zip
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.7650562Z Beginning upload of artifact content to blob storage
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.8453659Z Uploaded bytes 15437
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.8578249Z Finished uploading artifact content to blob storage!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.8580896Z SHA256 digest of uploaded artifact is 515fa7dd71afb8f23f1f882b375ec07b2bf8986b810f563cf7fa6bab31904980
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:02.8581844Z Finalizing artifact upload
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.2820627Z Artifact tallylock-release successfully finalized. Artifact ID 17392799267
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.2821782Z Artifact tallylock-release has been successfully uploaded! Final size is 15437 bytes. Artifact ID is 17392799267
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.2823236Z Artifact download URL: https://github.com/TriplePassLabs/tallylock-action-t-l6/actions/runs/50693075274/artifacts/17392799267
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.2959467Z ##[end-action id=gate.__actions_upload-artifact;outcome=success;conclusion=success;duration_ms=881]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.2962910Z ##[start-action display=Upload the candidate plan for the ledger store;id=gate.__actions_upload-artifact_2]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3013920Z ##[group]Run actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3014474Z with:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3014799Z   name: tallylock-release-ledger
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3015298Z   path: /home/runner/work/_temp/tallylock/ledger-upload-release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3015810Z   if-no-files-found: error
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3016163Z   retention-days: 1
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3016483Z   compression-level: 6
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3016813Z   overwrite: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3017366Z   include-hidden-files: false
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3017727Z   archive: true
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3018012Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3018386Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3018991Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3019626Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3020178Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3020717Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3021249Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3021729Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.3022035Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.4819496Z With the provided path, there will be 26 files uploaded
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.4820334Z Artifact name is valid!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.4820701Z Root directory input is valid!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.6798185Z Uploading artifact: tallylock-release-ledger.zip
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.6829904Z Beginning upload of artifact content to blob storage
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.7715778Z Uploaded bytes 29186
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.7820234Z Finished uploading artifact content to blob storage!
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.7822699Z SHA256 digest of uploaded artifact is 55502a07ebab029e921ac5d5cecf7ed928f23eaf394bc4972987a652010f183e
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:03.7823566Z Finalizing artifact upload
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1190816Z Artifact tallylock-release-ledger successfully finalized. Artifact ID 17393013408
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1192387Z Artifact tallylock-release-ledger has been successfully uploaded! Final size is 29186 bytes. Artifact ID is 17393013408
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1194370Z Artifact download URL: https://github.com/TriplePassLabs/tallylock-action-t-l6/actions/runs/50693075274/artifacts/17393013408
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1278784Z ##[end-action id=gate.__actions_upload-artifact_2;outcome=success;conclusion=success;duration_ms=831]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1282896Z ##[start-action display=Set the outputs and exit with the gate's code;id=gate.final]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1307021Z ##[group]Run set -euo pipefail
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1307630Z ^[[36;1mset -euo pipefail^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1308115Z ^[[36;1mbash "$GITHUB_ACTION_PATH/scripts/run.sh" check outputs^[[0m
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1361806Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1362580Z env:
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1363012Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1363658Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1364269Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1364841Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1365407Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1365990Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1366481Z   OPENAI_API_KEY: 
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1366801Z   TL_NAME: release
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.1367110Z ##[endgroup]
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.2046457Z ::stop-commands::***
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.2051292Z ::***::
+check	Run the locked tests and compare with the previous release	2026-12-20T23:12:04.2128083Z ##[end-action id=gate.final;outcome=success;conclusion=success;duration_ms=84]
+check	Post Set up Python	﻿2026-12-20T23:12:04.2221571Z Post job cleanup.
+check	Post Check out the tagged commit with full history	﻿2026-12-20T23:12:04.3504594Z Post job cleanup.
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4488346Z [command]/usr/bin/git version
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4550271Z git version 2.56.1
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4586625Z Temporarily overriding HOME='/home/runner/work/_temp/6c4483f3-08bf-43cd-b0cb-589854943937' before making global git config changes
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4588003Z Adding repository directory to the temporary git global config as a safe directory
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4589009Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/tallylock-action-t-l6/tallylock-action-t-l6
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4674899Z Removing SSH command configuration
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4708226Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.4759138Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5118085Z Removing HTTP extra header
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5131949Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5225464Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5531150Z Removing includeIf entries pointing to credentials config files
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5539762Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+check	Post Check out the tagged commit with full history	2026-12-20T23:12:04.5586260Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+check	Complete job	﻿2026-12-20T23:12:04.5963570Z Evaluate and set job outputs
+check	Complete job	2026-12-20T23:12:04.5968127Z Set output 'verdict'
+check	Complete job	2026-12-20T23:12:04.5970170Z Cleaning up orphan processes
+store	Set up job	﻿2026-12-20T23:12:09.7647062Z Current runner version: '2.338.2'
+store	Set up job	2026-12-20T23:12:09.7673102Z ##[group]Runner Image Provisioner
+store	Set up job	2026-12-20T23:12:09.7674351Z Hosted Compute Agent
+store	Set up job	2026-12-20T23:12:09.7674944Z Version: 20261111.635
+store	Set up job	2026-12-20T23:12:09.7675594Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+store	Set up job	2026-12-20T23:12:09.7676499Z Build Date: 2026-11-11T01:49:01Z
+store	Set up job	2026-12-20T23:12:09.7677204Z Worker ID: {f285c471-29b4-4f1a-8dc6-d27bb1f763ea}
+store	Set up job	2026-12-20T23:12:09.7678002Z Region: centralus
+store	Set up job	2026-12-20T23:12:09.7678587Z Cloud: Azure
+store	Set up job	2026-12-20T23:12:09.7679103Z ##[endgroup]
+store	Set up job	2026-12-20T23:12:09.7680530Z ##[group]Operating System
+store	Set up job	2026-12-20T23:12:09.7681172Z Ubuntu
+store	Set up job	2026-12-20T23:12:09.7681761Z 24.04.5
+store	Set up job	2026-12-20T23:12:09.7682300Z LTS
+store	Set up job	2026-12-20T23:12:09.7682864Z ##[endgroup]
+store	Set up job	2026-12-20T23:12:09.7683721Z ##[group]Runner Image
+store	Set up job	2026-12-20T23:12:09.7684448Z Image: ubuntu-24.04
+store	Set up job	2026-12-20T23:12:09.7685036Z Version: 20261129.29.1
+store	Set up job	2026-12-20T23:12:09.7686708Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+store	Set up job	2026-12-20T23:12:09.7688684Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+store	Set up job	2026-12-20T23:12:09.7689659Z ##[endgroup]
+store	Set up job	2026-12-20T23:12:09.7690858Z ##[group]GITHUB_TOKEN Permissions
+store	Set up job	2026-12-20T23:12:09.7693480Z Contents: write
+store	Set up job	2026-12-20T23:12:09.7694529Z Metadata: read
+store	Set up job	2026-12-20T23:12:09.7695173Z ##[endgroup]
+store	Set up job	2026-12-20T23:12:09.7697706Z Secret source: Actions
+store	Set up job	2026-12-20T23:12:09.7698708Z Cache mode: write
+store	Set up job	2026-12-20T23:12:09.7699709Z Prepare workflow directory
+store	Set up job	2026-12-20T23:12:09.7982630Z Prepare all required actions
+store	Set up job	2026-12-20T23:12:09.8040042Z Getting action download info
+store	Set up job	2026-12-20T23:12:10.1753924Z Download action repository 'TriplePassLabs/tallylock-action@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e' (SHA:f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e)
+store	Set up job	2026-12-20T23:12:10.5749876Z Getting action download info
+store	Set up job	2026-12-20T23:12:10.8081386Z Download action repository 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333' (SHA:9000827ccba6bdab643e8b6fd33ac0654aef8333)
+store	Set up job	2026-12-20T23:12:11.2604985Z Complete job name: store
+store	Show whether this job can see OPENAI_API_KEY (T-8)	﻿2026-12-20T23:12:11.3158751Z ##[group]Run if [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi
+store	Show whether this job can see OPENAI_API_KEY (T-8)	2026-12-20T23:12:11.3160111Z ^[[36;1mif [ -n "${OPENAI_API_KEY:-}" ]; then echo "This job's environment: OPENAI_API_KEY set"; else echo "This job's environment: OPENAI_API_KEY unset"; fi^[[0m
+store	Show whether this job can see OPENAI_API_KEY (T-8)	2026-12-20T23:12:11.3206239Z shell: /usr/bin/bash -e {0}
+store	Show whether this job can see OPENAI_API_KEY (T-8)	2026-12-20T23:12:11.3206804Z ##[endgroup]
+store	Show whether this job can see OPENAI_API_KEY (T-8)	2026-12-20T23:12:11.3332934Z This job's environment: OPENAI_API_KEY unset
+store	Keep every attempt in the ledger store	﻿2026-12-20T23:12:11.3515251Z ##[group]Run TriplePassLabs/tallylock-action/store@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3516285Z with:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3516747Z   name: release
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3517241Z   ledger-branch: tallylock-ledger
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3517862Z   ledger-store-content: auto
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3522581Z   token: ***
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3523085Z ##[endgroup]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3582322Z ##[start-action display=Preconditions and inputs;id=store.__run]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3612335Z ##[group]Run set -euo pipefail
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3612767Z ^[[36;1mset -euo pipefail^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3613414Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" store pre^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3656660Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3657387Z env:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3657830Z   TL_NAME: release
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3658343Z   TL_LEDGER_BRANCH: tallylock-ledger
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3658913Z   TL_LEDGER_STORE_CONTENT: auto
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3659428Z   TL_TALLYLOCK_VERSION: 
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.3659987Z ##[endgroup]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4543997Z ::stop-commands::***
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4555617Z ::***::
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4638350Z ##[end-action id=store.__run;outcome=success;conclusion=success;duration_ms=105]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4641698Z ##[start-action display=Download the candidate plan;id=store.download]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4716940Z ##[group]Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4717518Z with:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4717824Z   name: tallylock-release-ledger
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4718267Z   path: /home/runner/work/_temp/tallylock-store/release/artifact
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4718731Z   merge-multiple: false
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4719224Z   repository: TriplePassLabs/tallylock-action-t-l6
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4719646Z   run-id: 50693075274
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4719963Z   skip-decompress: false
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4720302Z   digest-mismatch: error
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.4720631Z ##[endgroup]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.7330553Z Downloading single artifact
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.9598094Z Preparing to download the following artifacts:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:11.9600968Z - tallylock-release-ledger (ID: 17393013408, Size: 29186, Expected Digest: sha256:55502a07ebab029e921ac5d5cecf7ed928f23eaf394bc4972987a652010f183e)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.2939279Z Redirecting to blob download url: https://productionresultssa15.blob.core.windows.net/actions-results/dc5e9956-a082-8193-b5ce-0562c87b75a1/workflow-job-run-644b7106-3a3a-5838-8d90-f122151f3267/artifacts/93bb6531a4d1f415c9a6e7db9b277d3de363806f4f21a2025d7e74ee7cd72da9.zip
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.2944955Z Starting download of artifact to: /home/runner/work/_temp/tallylock-store/release/artifact
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4246376Z (node:1811) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4254146Z (Use `node --trace-deprecation ...` to show where the warning was created)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4623009Z SHA256 digest of downloaded artifact is 55502a07ebab029e921ac5d5cecf7ed928f23eaf394bc4972987a652010f183e
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4634013Z Artifact download completed successfully.
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4636202Z Total of 1 artifact(s) downloaded
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4638507Z Download artifact has finished successfully
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4886814Z ##[end-action id=store.download;outcome=success;conclusion=success;duration_ms=1024]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4898279Z ##[start-action display=Merge the plan into the ledger store and push;id=store.__run_2]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4935224Z ##[group]Run set -euo pipefail
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4936184Z ^[[36;1mset -euo pipefail^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4937250Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" store merge^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4978672Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4979747Z env:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4980429Z   TL_NAME: release
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4988494Z   TL_TOKEN: ***
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.4989233Z ##[endgroup]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:12.5660377Z ::stop-commands::***
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.5167294Z Collecting attrs==26.1.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 6))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.5751217Z   Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.5936280Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 67.5/67.5 kB 3.8 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.6400071Z Collecting jsonschema==4.26.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 8))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.6531717Z   Downloading jsonschema-4.26.0-py3-none-any.whl (90 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.6591161Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 90.6/90.6 kB 19.3 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.6807722Z Collecting jsonschema-specifications==2025.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 10))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.6948431Z   Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.7176124Z Collecting opentimestamps==0.5.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 12))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.7306598Z   Downloading opentimestamps-0.5.0-py3-none-any.whl (51 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.7340348Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 51.3/51.3 kB 22.2 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.8169357Z Collecting pycryptodomex==3.24.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 14))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.8296415Z   Downloading pycryptodomex-3.24.2-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.8853149Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 42.3 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9112971Z Collecting python-bitcoinlib==0.12.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 17))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9244330Z   Downloading python_bitcoinlib-0.12.2-py3-none-any.whl (106 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9280397Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 107.0/107.0 kB 49.5 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9565726Z Collecting referencing==0.37.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 19))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9698924Z   Downloading referencing-0.37.0-py3-none-any.whl (26 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:15.9941633Z Collecting rfc8785==0.1.4 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 21))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.0074671Z   Downloading rfc8785-0.1.4-py3-none-any.whl (9.2 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2195314Z Collecting rpds-py==2026.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 23))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2328248Z   Downloading rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (371 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2405296Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 371.3/371.3 kB 109.8 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2596681Z Collecting tallylock==0.2.0b3 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 32))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2743917Z   Downloading tallylock-0.2.0b3-py3-none-any.whl (495 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.2816525Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 495.0/495.0 kB 110.7 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.3080452Z Collecting typing-extensions==4.16.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 35))
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.3225690Z   Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.3286486Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 45.6/45.6 kB 14.8 MB/s eta 0:00:00
+store	Keep every attempt in the ledger store	2026-12-20T23:12:16.3601584Z Installing collected packages: python-bitcoinlib, typing-extensions, tallylock, rpds-py, rfc8785, referencing, pycryptodomex, opentimestamps, jsonschema-specifications, jsonschema, attrs
+store	Keep every attempt in the ledger store	2026-12-20T23:12:17.0100062Z Successfully installed attrs-26.1.0 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 opentimestamps-0.5.0 pycryptodomex-3.24.2 python-bitcoinlib-0.12.2 referencing-0.37.0 rfc8785-0.1.4 rpds-py-2026.9.1 tallylock-0.2.0b3 typing-extensions-4.16.0
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0856334Z ::***::
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0931153Z ##[end-action id=store.__run_2;outcome=success;conclusion=success;duration_ms=7603]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0937286Z ##[start-action display=Set the outputs;id=store.final]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0957895Z ##[group]Run set -euo pipefail
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0958122Z ^[[36;1mset -euo pipefail^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.0958352Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" store outputs^[[0m
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1000107Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1000345Z env:
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1000648Z   TL_NAME: release
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1000803Z ##[endgroup]
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1605661Z ::stop-commands::***
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1606649Z ::***::
+store	Keep every attempt in the ledger store	2026-12-20T23:12:20.1689083Z ##[end-action id=store.final;outcome=success;conclusion=success;duration_ms=75]
+store	Complete job	﻿2026-12-20T23:12:20.1773730Z Evaluate and set job outputs
+store	Complete job	2026-12-20T23:12:20.1778243Z Set output 'tip'
+store	Complete job	2026-12-20T23:12:20.1779522Z Cleaning up orphan processes
+release	Set up job	﻿2026-12-20T23:12:25.3707911Z Current runner version: '2.338.2'
+release	Set up job	2026-12-20T23:12:25.3744420Z ##[group]Runner Image Provisioner
+release	Set up job	2026-12-20T23:12:25.3745730Z Hosted Compute Agent
+release	Set up job	2026-12-20T23:12:25.3746729Z Version: 20261111.635
+release	Set up job	2026-12-20T23:12:25.3747849Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+release	Set up job	2026-12-20T23:12:25.3749107Z Build Date: 2026-11-11T01:49:01Z
+release	Set up job	2026-12-20T23:12:25.3750376Z Worker ID: {b177faa5-ba77-4816-8eaa-768fcd6867b8}
+release	Set up job	2026-12-20T23:12:25.3751629Z Region: eastus
+release	Set up job	2026-12-20T23:12:25.3752820Z Cloud: Azure
+release	Set up job	2026-12-20T23:12:25.3753759Z ##[endgroup]
+release	Set up job	2026-12-20T23:12:25.3756259Z ##[group]Operating System
+release	Set up job	2026-12-20T23:12:25.3757470Z Ubuntu
+release	Set up job	2026-12-20T23:12:25.3758341Z 24.04.5
+release	Set up job	2026-12-20T23:12:25.3759710Z LTS
+release	Set up job	2026-12-20T23:12:25.3760597Z ##[endgroup]
+release	Set up job	2026-12-20T23:12:25.3761529Z ##[group]Runner Image
+release	Set up job	2026-12-20T23:12:25.3762993Z Image: ubuntu-24.04
+release	Set up job	2026-12-20T23:12:25.3763976Z Version: 20261129.29.1
+release	Set up job	2026-12-20T23:12:25.3765939Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+release	Set up job	2026-12-20T23:12:25.3768956Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+release	Set up job	2026-12-20T23:12:25.3770720Z ##[endgroup]
+release	Set up job	2026-12-20T23:12:25.3772587Z ##[group]GITHUB_TOKEN Permissions
+release	Set up job	2026-12-20T23:12:25.3775734Z Contents: write
+release	Set up job	2026-12-20T23:12:25.3776695Z Metadata: read
+release	Set up job	2026-12-20T23:12:25.3777812Z ##[endgroup]
+release	Set up job	2026-12-20T23:12:25.3780724Z Secret source: Actions
+release	Set up job	2026-12-20T23:12:25.3782399Z Cache mode: write
+release	Set up job	2026-12-20T23:12:25.3784419Z Prepare workflow directory
+release	Set up job	2026-12-20T23:12:25.4256239Z Prepare all required actions
+release	Set up job	2026-12-20T23:12:25.4358008Z Getting action download info
+release	Set up job	2026-12-20T23:12:25.7408201Z Download action repository 'TriplePassLabs/tallylock-action@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e' (SHA:f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e)
+release	Set up job	2026-12-20T23:12:26.1094120Z Getting action download info
+release	Set up job	2026-12-20T23:12:26.3219738Z Download action repository 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333' (SHA:9000827ccba6bdab643e8b6fd33ac0654aef8333)
+release	Set up job	2026-12-20T23:12:26.5320454Z Complete job name: release
+release	Create the release with the receipt attached	﻿2026-12-20T23:12:26.6424248Z ##[group]Run TriplePassLabs/tallylock-action/attach@f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6425651Z with:
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6426138Z   name: release
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6426703Z   store-tip: 3b6fe57f93b38ec751786f41f5a26e1960c98fd3
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6427382Z   sign: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6427856Z   prerelease: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6428347Z   publish: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6428843Z   baseline: release:previous
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6429420Z   baseline-prereleases: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6429991Z   on-no-baseline: first-only
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6430540Z   on-lock-change: block
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6431061Z   on-tolerance-widen: block
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6431596Z   max-failed-runs: 0
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6432112Z   on-identical: warn
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6432760Z   require-timestamp: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6433343Z   require-immutable-baseline: auto
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6433952Z   allow-dirty: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6434484Z   sign-private-repository: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6438878Z   token: ***
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6439650Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6520321Z ##[start-action display=Preconditions and inputs;id=__TriplePassLabs_tallylock-action.__run]
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6572427Z ##[group]Run set -euo pipefail
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6573450Z ^[[36;1mset -euo pipefail^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6574237Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach pre^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6622054Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6623313Z env:
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6623797Z   TL_NAME: release
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6624391Z   TL_STORE_TIP: 3b6fe57f93b38ec751786f41f5a26e1960c98fd3
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6625089Z   TL_TAG: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6625583Z   TL_TITLE: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6626043Z   TL_NOTES_FILE: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6626511Z   TL_PRERELEASE: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6627015Z   TL_PUBLISH: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6627888Z   TL_TALLYLOCK_VERSION: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6628440Z   TL_BASELINE: release:previous
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6629025Z   TL_BASELINE_PRERELEASES: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6629600Z   TL_ON_NO_BASELINE: first-only
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6630132Z   TL_ALLOW_UNKNOWN: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6630628Z   TL_ON_LOCK_CHANGE: block
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6631163Z   TL_ON_TOLERANCE_WIDEN: block
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6631696Z   TL_MAX_FAILED_RUNS: 0
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6632198Z   TL_ON_IDENTICAL: warn
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6632951Z   TL_REQUIRE_TIMESTAMP: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6633550Z   TL_REQUIRE_IMMUTABLE_BASELINE: auto
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6634133Z   TL_ANCHOR_BASELINE: 
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6634628Z   TL_ALLOW_DIRTY: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6635120Z   TL_SIGN: true
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6635602Z   TL_SIGN_PRIVATE_REPOSITORY: false
+release	Create the release with the receipt attached	2026-12-20T23:12:26.6636183Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:26.7699772Z ::stop-commands::***
+release	Create the release with the receipt attached	2026-12-20T23:12:26.9427516Z gh version 2.106.0 (2026-11-25)
+release	Create the release with the receipt attached	2026-12-20T23:12:26.9429133Z https://github.com/cli/cli/releases/tag/v2.106.0
+release	Create the release with the receipt attached	2026-12-20T23:12:26.9874911Z ::***::
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0014091Z ##[end-action id=__TriplePassLabs_tallylock-action.__run;outcome=success;conclusion=success;duration_ms=349]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0020516Z ##[start-action display=Download the receipt file and the gate report;id=__TriplePassLabs_tallylock-action.__actions_download-artifact]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0155361Z ##[group]Run actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0156793Z with:
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0157287Z   name: tallylock-release
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0158254Z   path: /home/runner/work/_temp/tallylock-attach/release/artifact
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0159410Z   merge-multiple: false
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0160193Z   repository: TriplePassLabs/tallylock-action-t-l6
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0161151Z   run-id: 50693075274
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0161740Z   skip-decompress: false
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0162389Z   digest-mismatch: error
+release	Create the release with the receipt attached	2026-12-20T23:12:27.0163165Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.4792408Z Downloading single artifact
+release	Create the release with the receipt attached	2026-12-20T23:12:27.6733779Z Preparing to download the following artifacts:
+release	Create the release with the receipt attached	2026-12-20T23:12:27.6737712Z - tallylock-release (ID: 17392799267, Size: 15437, Expected Digest: sha256:515fa7dd71afb8f23f1f882b375ec07b2bf8986b810f563cf7fa6bab31904980)
+release	Create the release with the receipt attached	2026-12-20T23:12:27.7724441Z Redirecting to blob download url: https://productionresultssa15.blob.core.windows.net/actions-results/dc5e9956-a082-8193-b5ce-0562c87b75a1/workflow-job-run-644b7106-3a3a-5838-8d90-f122151f3267/artifacts/257906b32e79ff5e289b3640f492e5218e84ca1c39827209734e0252e3370781.zip
+release	Create the release with the receipt attached	2026-12-20T23:12:27.7734271Z Starting download of artifact to: /home/runner/work/_temp/tallylock-attach/release/artifact
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8197456Z (node:1954) [DEP0005] DeprecationWarning: Buffer() is deprecated due to security and usability issues. Please use the Buffer.alloc(), Buffer.allocUnsafe(), or Buffer.from() methods instead.
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8203868Z (Use `node --trace-deprecation ...` to show where the warning was created)
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8255290Z SHA256 digest of downloaded artifact is 515fa7dd71afb8f23f1f882b375ec07b2bf8986b810f563cf7fa6bab31904980
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8260465Z Artifact download completed successfully.
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8263514Z Total of 1 artifact(s) downloaded
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8266407Z Download artifact has finished successfully
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8383536Z ##[end-action id=__TriplePassLabs_tallylock-action.__actions_download-artifact;outcome=success;conclusion=success;duration_ms=835]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8397173Z ##[start-action display=Re-check the receipt file and the gate report;id=__TriplePassLabs_tallylock-action.__run_2]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8530726Z ##[group]Run set -euo pipefail
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8532092Z ^[[36;1mset -euo pipefail^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8534035Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach recheck^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8582318Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8585006Z env:
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8586829Z   TL_NAME: release
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8606471Z   TL_TOKEN: ***
+release	Create the release with the receipt attached	2026-12-20T23:12:27.8608249Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:27.9373538Z ::stop-commands::***
+release	Create the release with the receipt attached	2026-12-20T23:12:31.7212213Z Collecting attrs==26.1.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 6))
+release	Create the release with the receipt attached	2026-12-20T23:12:31.7898052Z   Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:31.8120758Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 67.5/67.5 kB 2.9 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:31.8722979Z Collecting jsonschema==4.26.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 8))
+release	Create the release with the receipt attached	2026-12-20T23:12:31.8887153Z   Downloading jsonschema-4.26.0-py3-none-any.whl (90 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:31.8981066Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 90.6/90.6 kB 11.1 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:31.9263996Z Collecting jsonschema-specifications==2025.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 10))
+release	Create the release with the receipt attached	2026-12-20T23:12:31.9464245Z   Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:31.9756845Z Collecting opentimestamps==0.5.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 12))
+release	Create the release with the receipt attached	2026-12-20T23:12:31.9961645Z   Downloading opentimestamps-0.5.0-py3-none-any.whl (51 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.0011513Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 51.3/51.3 kB 13.8 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.1261154Z Collecting pycryptodomex==3.24.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 14))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.1433691Z   Downloading pycryptodomex-3.24.2-cp37-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (2.3 MB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.1995429Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 43.1 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.2297984Z Collecting python-bitcoinlib==0.12.2 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 17))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.2478025Z   Downloading python_bitcoinlib-0.12.2-py3-none-any.whl (106 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.2530933Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 107.0/107.0 kB 32.0 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.2946528Z Collecting referencing==0.37.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 19))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.3105618Z   Downloading referencing-0.37.0-py3-none-any.whl (26 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.3388970Z Collecting rfc8785==0.1.4 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 21))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.3589433Z   Downloading rfc8785-0.1.4-py3-none-any.whl (9.2 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.6986838Z Collecting rpds-py==2026.9.1 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 23))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.7147548Z   Downloading rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (371 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.7226529Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 371.3/371.3 kB 96.5 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.7494582Z Collecting tallylock==0.2.0b3 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 32))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.7689763Z   Downloading tallylock-0.2.0b3-py3-none-any.whl (495 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.7771484Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 495.0/495.0 kB 80.8 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.8118462Z Collecting typing-extensions==4.16.0 (from -r /home/runner/work/_actions/TriplePassLabs/tallylock-action/f4bd7a99c7337540e2b8a885ee45c6f2a40bbb7e/requirements/tallylock-0.2.0b3.txt (line 35))
+release	Create the release with the receipt attached	2026-12-20T23:12:32.8301812Z   Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+release	Create the release with the receipt attached	2026-12-20T23:12:32.8344254Z      ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 45.6/45.6 kB 16.8 MB/s eta 0:00:00
+release	Create the release with the receipt attached	2026-12-20T23:12:32.8614618Z Installing collected packages: python-bitcoinlib, typing-extensions, tallylock, rpds-py, rfc8785, referencing, pycryptodomex, opentimestamps, jsonschema-specifications, jsonschema, attrs
+release	Create the release with the receipt attached	2026-12-20T23:12:33.7751874Z Successfully installed attrs-26.1.0 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 opentimestamps-0.5.0 pycryptodomex-3.24.2 python-bitcoinlib-0.12.2 referencing-0.37.0 rfc8785-0.1.4 rpds-py-2026.9.1 tallylock-0.2.0b3 typing-extensions-4.16.0
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3754700Z ::***::
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3821368Z ##[end-action id=__TriplePassLabs_tallylock-action.__run_2;outcome=success;conclusion=success;duration_ms=7542]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3828523Z ##[start-action display=Sign the receipt file when sign is true;id=__TriplePassLabs_tallylock-action.__run_3]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3850638Z ##[group]Run set -euo pipefail
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3850963Z ^[[36;1mset -euo pipefail^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3851299Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach sign^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3895223Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3895580Z env:
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3895773Z   TL_NAME: release
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3898700Z   TL_TOKEN: ***
+release	Create the release with the receipt attached	2026-12-20T23:12:35.3898923Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.4658867Z ::stop-commands::***
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8450005Z ::***::
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8499951Z ##[error]Signing writes this repository's name, the workflow path, the tag and the commit to Sigstore's public log, where they stay forever. Set sign-private-repository: true to allow it.
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8556451Z ##[error]Process completed with exit code 2.
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8565297Z ##[end-action id=__TriplePassLabs_tallylock-action.__run_3;outcome=failure;conclusion=failure;duration_ms=473]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8571282Z ##[start-action display=Create the draft release, attach, publish;id=__TriplePassLabs_tallylock-action.__run_4]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8574807Z ##[end-action id=__TriplePassLabs_tallylock-action.__run_4;outcome=skipped;conclusion=skipped;duration_ms=0]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8577801Z ##[start-action display=Set the outputs;id=__TriplePassLabs_tallylock-action.final]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8597278Z ##[group]Run set -euo pipefail
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8597617Z ^[[36;1mset -euo pipefail^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8597972Z ^[[36;1mbash "$GITHUB_ACTION_PATH/../scripts/run.sh" attach outputs^[[0m
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8639859Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8640219Z env:
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8640422Z   TL_NAME: release
+release	Create the release with the receipt attached	2026-12-20T23:12:35.8640645Z ##[endgroup]
+release	Create the release with the receipt attached	2026-12-20T23:12:35.9388885Z ::stop-commands::***
+release	Create the release with the receipt attached	2026-12-20T23:12:35.9390253Z ::***::
+release	Create the release with the receipt attached	2026-12-20T23:12:35.9465794Z ##[error]Process completed with exit code 2.
+release	Create the release with the receipt attached	2026-12-20T23:12:35.9503457Z ##[end-action id=__TriplePassLabs_tallylock-action.final;outcome=failure;conclusion=failure;duration_ms=92]
+release	Complete job	﻿2026-12-20T23:12:35.9641484Z Cleaning up orphan processes
