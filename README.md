@@ -314,7 +314,7 @@ All inputs are strings.
 | `ledger-store` | `branch` | `branch` or `none` |
 | `ledger-branch` | `tallylock-ledger` | The store branch |
 | `allow-dirty` | `false` | Record even with changed tracked files; the gate then only warns |
-| `tallylock-version` | (empty) | A version this action ships a requirements file for; empty uses the newest. v1.0.0 ships `0.2.0b2` only; v1.1.0 ships `0.2.0b2` and `0.2.0b3`, and `sign: true` needs `0.2.0b3` |
+| `tallylock-version` | (empty) | A version this action ships a requirements file for; empty uses the newest. v1.0.0 ships `0.2.0b2` only; v1.1.0 ships `0.2.0b2` and `0.2.0b3`; v1.2.0 ships `0.2.0b2`, `0.2.0b3` and `0.2.0`. `sign: true` needs a version with a sign file: `0.2.0b3` or `0.2.0` |
 | `token` | `${{ github.token }}` | Used only for release reads, the repository's `private` flag and the store fetch |
 
 Modes: `command` and `import` runs the command under `tallylock run --lock --import` (recommended: the command is in the plan). `import` alone records an export made by earlier steps with `tallylock import` (weaker: the command is not in the plan; `repeat`, `configs` and `setup` then do not apply). `command` alone is a classic plan with a score line: `mode: record` only, because a plan without a lock has no comparison; `mode: gate` refuses it with exit 2.
@@ -389,7 +389,7 @@ Outputs: `release-url`, and `immutable` (`true` or `false`).
 
 Every `uses:` in the actions and in the example is pinned to a full commit with the version in a comment. Each action release `v1.x.y` is an immutable GitHub release, so its tag cannot move. A moving `v1` tag exists for convenience only; pin the commit. A repository that uses GitHub's workflow lockfile may write `@v1` and let the lockfile pin it.
 
-TallyLock is installed only from `requirements/tallylock-<version>.txt` (`0.2.0b2` and `0.2.0b3` in v1.1.0): TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64, installed with `--require-hashes --only-binary :all: --no-deps`. The 0.2.0b2 file was generated with:
+TallyLock is installed only from `requirements/tallylock-<version>.txt` (`0.2.0b2`, `0.2.0b3` and `0.2.0` in v1.2.0): TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64, installed with `--require-hashes --only-binary :all: --no-deps`. The 0.2.0b2 file was generated with:
 
 ```sh
 python tools/gen_requirements.py requirements 0.2.0b2 zizmor==1.33.1
@@ -397,11 +397,13 @@ python tools/gen_requirements.py requirements 0.2.0b2 zizmor==1.33.1
 
 The script resolves the dependencies with `pip download` for each Python version and architecture, takes the hashes from PyPI, and then checks that every target downloads with `--require-hashes` for the glibc of ubuntu-22.04 and ubuntu-24.04. The 0.2.0b3 files were made the same way from the release workflow's own wheel and sdist, the bytes it uploaded, so they could be written before the upload was public: `pip download` resolves the base file, and `uv pip compile --generate-hashes` (uv 0.13.17) resolves the sign file for each target. Both were installed with `--require-hashes --only-binary :all: --no-deps` on CPython 3.11 and 3.14.
 
-With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra (sigstore and its dependencies), pinned and hashed the same way. That file pins the TallyLock wheel's own hash, so it is made after the wheel is built. v1.1.0 ships `requirements/sign/tallylock-0.2.0b3.txt`, so `sign: true` needs `tallylock-version` empty or `0.2.0b3`.
+With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra (sigstore and its dependencies), pinned and hashed the same way. That file pins the TallyLock wheel's own hash, so it is made after the wheel is built. v1.2.0 ships `requirements/sign/tallylock-0.2.0b3.txt` and `requirements/sign/tallylock-0.2.0.txt`, so `sign: true` needs `tallylock-version` empty, `0.2.0b3` or `0.2.0`.
+
+With `tallylock-version` empty, moving from v1.1.x to v1.2.0 moves `check`, `store` and `attach` from TallyLock 0.2.0b3 to 0.2.0, the stable release. Its code is the same as 0.2.0b3; only the version changes, and it shows in the gate report. A team that wants no change sets `tallylock-version: 0.2.0b3`.
 
 With `tallylock-version` empty, moving from v1.0.0 to v1.1.0 also moves `check`, `store` and `attach` from TallyLock 0.2.0b2 to 0.2.0b3. Nothing they do changes. 0.2.0b3 adds the `label` commands and the `sign` extra; the code behind `run`, `export`, `gate` and `merge-ledger`, the receipt file format, the gate rules and the ledger store are the same as in 0.2.0b2. A baseline made with 0.2.0b2 is compared exactly as before. `verify` gains only the optional `--signed-label` and a `signed_label_file` note when a signed label sits next to the receipt file, which the action never puts there before it verifies; its exit codes do not change. The visible difference is the version in the gate report. The base dependencies are the same versions. A team that wants no change at all sets `tallylock-version: 0.2.0b2`. `tallylock-version` reads only the files directly in `requirements/`, so a signing file is never taken for a version. `requirements/lint.txt` pins zizmor the same way for the action's own tests.
 
-The TallyLock hashes were checked against PyPI's attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`) with pypi-attestations 0.0.32 (sigstore 4.6.0) on 2026-12-19, for 0.2.0b2 and again for 0.2.0b3:
+The TallyLock hashes were checked against PyPI's attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`) with pypi-attestations 0.0.32 (sigstore 4.6.0): on 2026-12-19 for 0.2.0b2 and 0.2.0b3, and on 2026-12-20 for 0.2.0:
 
 ```text
 $ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0b2-py3-none-any.whl
@@ -412,15 +414,21 @@ $ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/t
 OK: tallylock-0.2.0b3-py3-none-any.whl
 $ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0b3.tar.gz
 OK: tallylock-0.2.0b3.tar.gz
+$ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0-py3-none-any.whl
+OK: tallylock-0.2.0-py3-none-any.whl
+$ pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.2.0.tar.gz
+OK: tallylock-0.2.0.tar.gz
 ```
 
-The same files, downloaded and verified as local files, have these SHA-256 digests, which are the TallyLock hashes in the requirements files (for 0.2.0b3, in both the base file and the sign file):
+The same files, downloaded and verified as local files, have these SHA-256 digests, which are the TallyLock hashes in the requirements files (for 0.2.0b3 and 0.2.0, in both the base file and the sign file):
 
 ```text
 tallylock-0.2.0b2-py3-none-any.whl  93549e97854799391652d6df8d6b9949d5c3851ae6c332c658d28338a246fea7
 tallylock-0.2.0b2.tar.gz            bfafdc059fc5d4635b6a5ce55ce7b307abb31120380639831a07589b0bf88002
 tallylock-0.2.0b3-py3-none-any.whl  c89d2319b0453485db22c4ef5863206687f30e12f124610cc08e26807b394970
 tallylock-0.2.0b3.tar.gz            2f71257bc1b686ab6e0ced13e6e8cb47404855b73b314cb5d3d8ef35571a4f2c
+tallylock-0.2.0-py3-none-any.whl    c96e617e3f1888afa75a858161ea1219d28e0fd7b51be48dcefbfc3c549722fa
+tallylock-0.2.0.tar.gz              8d26f21d0097dfa2679c8cb90a481bc1f32ae3bc44cc7b3273ed22c609b923ee
 ```
 
 Every new requirements file is checked the same way before it ships. The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers: only TallyLock carries an attestation that names this project.
