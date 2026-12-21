@@ -121,7 +121,9 @@ def main():
     # requirements_file() never lists requirements/sign/, and sign: true needs a signing file (A-S3, build step 9).
     copy = WORK/"action"
     shutil.copytree(REAL_ROOT, copy, ignore=shutil.ignore_patterns(".git"))
-    base_files = sorted(path.name for path in (copy/"requirements").glob("tallylock-*.txt"))
+    version_key = load_action(REAL_ROOT).version_key
+    base_files = sorted((path.name for path in (copy/"requirements").glob("tallylock-*.txt")),
+                        key=lambda name: version_key(name[len("tallylock-"):-len(".txt")]))
     VERSION = base_files[-1][len("tallylock-"):-len(".txt")]
     (copy/"requirements"/"sign").mkdir(exist_ok=True)
     shutil.copyfile(copy/"requirements"/base_files[-1], copy/"requirements"/"sign"/base_files[-1])
