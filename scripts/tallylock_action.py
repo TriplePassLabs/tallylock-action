@@ -115,7 +115,8 @@ SENTENCES = {
     "identical_case_results": "Candidate attempts have identical case results.",
     "claim_worse": "A gated claim is worse than the baseline's, beyond the baseline's tolerance.",
     "claim_unknown": "A gated claim could not be compared and is not in allow-unknown.",
-    "claim_unclear": "A gated claim looks worse than the baseline's, but not by more than run-to-run noise.",
+    "claim_unclear": "A gated claim has no clear answer: it looks worse, but noise could explain that, or some runs "
+                     "disagree with the others.",
     "too_few_runs": "There are too few runs or cases to tell a real loss from noise. This does not say that "
                     "something got worse. Raise repeat, or add cases.",
     "unscored_runs": "A completed run carries no score.",
@@ -2191,8 +2192,8 @@ def check_summary(st):
         notes.append("Earlier plans whose head commit this repository cannot resolve, counted as earlier plans of "
                      f"unknown ancestry ({effect}): plan " + ", plan ".join(data["unknown_plans"]) + ".")
     if data.get("own"):
-        words = {"fine": "not worse", "worse": "worse", "unknown": "could not be compared",
-                 "first": "not worse, and nothing was recorded before that"}
+        words = {"fine": "not clearly worse", "worse": "worse", "unknown": "no clear answer",
+                 "first": "not clearly worse, and nothing was recorded before that"}
         notes.append(f"Compared with this branch's baseline before it, at commit {data['own'][1][:8]}: "
                      f"{words[data['own'][0]]}. Pull requests that use this run as their baseline will say so.")
     notes += passed_over(data.get("baseline") or {})

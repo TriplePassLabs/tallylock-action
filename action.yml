@@ -95,7 +95,7 @@ inputs:
     required: false
     default: 'noise'
   on-unclear:
-    description: 'warn or block: a claim that looks worse, but not by more than noise.'
+    description: 'warn or block: a claim that looks worse, but noise could explain it, or runs that disagree with each other.'
     required: false
     default: 'warn'
   min-detectable:
