@@ -2,14 +2,15 @@
 # T-L8: the hash-pinned sign file installs on this runner and Python, the installed TallyLock verifies a production
 # signed label offline, and tallylock-version still lists only the base files in requirements/.
 set -euo pipefail
-req=requirements/sign/tallylock-0.2.0.txt
+newest=$(basename "$(python3 test/harness.py newest-requirements)")
+req="requirements/sign/$newest"
 work="${RUNNER_TEMP:?}/tl8"
 rm -rf "$work" && mkdir -p "$work"
 python -m venv "$work/sign"
 "$work/sign/bin/python" -m pip install --disable-pip-version-check --require-hashes --only-binary :all: --no-deps -r "$req"
 "$work/sign/bin/python" -m pip check
 version=$("$work/sign/bin/tallylock" --version)
-test "$version" = 0.2.0
+test "tallylock-$version.txt" = "$newest"
 echo "PASS T-L8 hashed install of the sign file on $(python --version): tallylock $version"
 # The production label recorded for TallyLock's own vectors (prod-github-builder), against the bundled root.
 code=0
@@ -26,13 +27,20 @@ spec = importlib.util.spec_from_file_location("tallylock_action", Path("scripts/
 action = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(action)
 version, path = action.requirements_file("")
-assert (version, Path(path).relative_to(Path.cwd())) == ("0.2.0", Path("requirements/tallylock-0.2.0.txt")), path
-try:
-    action.requirements_file("sign")
-except action.Stop as stop:
-    message = stop.message or ""
-else:
-    raise SystemExit("FAIL T-L8 an unknown version was accepted")
-assert message.endswith("ships: 0.2.0b2, 0.2.0b3, 0.2.0."), message
-print("PASS T-L8 tallylock-version lists only the base files: 0.2.0b2, 0.2.0b3, 0.2.0")
+assert Path(path).parent == Path.cwd()/"requirements", path
+
+
+def refusal(value):
+    try:
+        action.requirements_file(value)
+    except action.Stop as stop:
+        return stop.message or ""
+    raise SystemExit(f"FAIL T-L8 the version {value} was accepted")
+
+
+names = sorted((item.stem[len("tallylock-"):] for item in Path("requirements").glob("tallylock-*.txt")),
+               key=action.version_key)
+assert refusal("sign").endswith(f"ships: {', '.join(names)}."), refusal("sign")
+assert "needs TallyLock 0.3.0 or later" in refusal("0.2.0"), refusal("0.2.0")
+print(f"PASS T-L8 tallylock-version lists only the base files: {', '.join(names)}")
 PY

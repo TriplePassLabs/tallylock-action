@@ -1,11 +1,14 @@
 """Static checks of the action files (part of T-1).
 
-- every input default in action.yml, store/action.yml and attach/action.yml equals the table in the script;
+- every input default in the four action files equals the table in the script;
+- a policy option has the same default on the check, attach and comment;
 - each step reads inputs only through env: TL_<NAME>: ${{ inputs.<name> }}, and the token only where needed;
 - no ${{ }} expression inside any run: script of the action files or the workflows;
 - every remote uses: is pinned to a full 40-hex commit with a version comment;
 - the check's outputs equal the outputs the script sets, and the README tables list the same inputs and
-  outputs with the same defaults.
+  outputs with the same defaults;
+- the README pins every action to one full commit, and each of its workflow jobs has the permissions and the
+  conditions the design needs.
 Usage: python3 test/static_check.py
 """
 import importlib.util
@@ -31,8 +34,17 @@ def check(ok, message):
 
 
 TABLES = {"action.yml": action.CHECK_INPUTS, "store/action.yml": action.STORE_INPUTS,
-          "attach/action.yml": action.ATTACH_INPUTS}
-TOKEN_STEPS = {"check": {"baseline", "restore"}, "store": {"merge"}, "attach": {"recheck", "sign", "release"}}
+          "attach/action.yml": action.ATTACH_INPUTS, "comment/action.yml": action.COMMENT_INPUTS}
+TOKEN_STEPS = {"check": {"baseline", "restore"}, "store": {"merge"}, "attach": {"recheck", "sign", "release"},
+               "comment": {"resolve", "post"}}
+check({(kind, phase) for kind, phases in TOKEN_STEPS.items() for phase in phases} == action.TOKEN_PHASES,
+      "the steps with the token are the phases that may use it")
+shared = {key: {table[key] for table in TABLES.values() if key in table} for key in {
+    *action.POLICY_INPUTS, "store-job", "ledger-store", "ledger-branch", "name", "tallylock-version"}}
+check(all(len(values) == 1 for values in shared.values()),
+      "an option that the check shares with attach, store or comment has one default")
+check(all(set(action.POLICY_INPUTS) <= set(TABLES[name]) for name in (
+    "action.yml", "attach/action.yml", "comment/action.yml")), "check, attach and comment take every policy option")
 for name, table in TABLES.items():
     inputs, steps = harness.parse_action(ROOT/name)
     check({key: value for key, value in inputs.items() if key != "token"} == table and inputs.get("token", 1) is None,
@@ -47,8 +59,7 @@ for name, table in TABLES.items():
     pre = next(step for step in steps if step.get("phase") == "pre")
     check({input_name for _, input_name in pre["env"]} == set(table), f"{name}: the pre step reads every input")
 
-for path in [ROOT/"action.yml", ROOT/"store"/"action.yml", ROOT/"attach"/"action.yml",
-             *sorted((ROOT/".github"/"workflows").glob("*.yml"))]:
+for path in [*(ROOT/name for name in TABLES), *sorted((ROOT/".github"/"workflows").glob("*.yml"))]:
     text = path.read_text()
     blocks, inside, indent = [], False, 0
     for line in text.splitlines():
@@ -90,7 +101,7 @@ if readme.exists():
     text = readme.read_text()
     for name, table in TABLES.items():
         heading = {"action.yml": "### Inputs of the check", "store/action.yml": "### Inputs of store",
-                   "attach/action.yml": "### Inputs of attach"}[name]
+                   "attach/action.yml": "### Inputs of attach", "comment/action.yml": "### Inputs of comment"}[name]
         section = text[text.index(heading):] if heading in text else ""
         section = section[:section.index("\n#", 1)] if "\n#" in section[1:] else section
         rows = dict(re.findall(r"^\| `([a-z-]+)` \| (?:`([^`]*)`|\(empty\)|`\$\{\{ github\.token \}\}`) \|", section,
@@ -101,6 +112,26 @@ if readme.exists():
     section = text[text.index("### Outputs of the check"):] if "### Outputs of the check" in text else ""
     listed = re.findall(r"^\| `([a-z-]+)` \|", section[:section.index("\n#", 1)] if section else "", re.M)
     check(listed == [name for name, _ in outputs], "README: the outputs table lists every output in order")
+    blocks = re.findall(r"```yaml\n(.*?)```", text, re.S)
+    pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", "".join(blocks)))
+    check(len(pins) == 1 and bool(re.fullmatch(r"[0-9a-f]{40} # v2\.\d+\.\d+", min(pins))),
+          f"README: every use of this action names one full commit and its version ({pins})")
+    others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)", "".join(blocks))
+    check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in others),
+          "README: every other action is pinned by commit")
+    first = blocks[0]
+    jobs = {match.group(1): match.group(2) for match in re.finditer(
+        r"^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)", first[first.index("\njobs:\n") + 7:], re.M | re.S)}
+    grants = {name: set(re.findall(r"^      ([a-z-]+: (?:read|write))$", body, re.M)) for name, body in jobs.items()}
+    check(grants == {"check": {"contents: read", "actions: read"}, "store": {"contents: write"},
+                     "comment": {"contents: read", "actions: read", "pull-requests: write"}},
+          f"README: the pull request workflow's jobs have exactly the permissions of the design ({grants})")
+    check("\npermissions: {}\n" in first and "edited" in first and "pull_request_target" not in first
+          and "github.event_name == 'push'" in jobs["store"] and "github.event_name == 'pull_request'"
+          in jobs["comment"] and "!cancelled()" in jobs["comment"] and "!cancelled()" in jobs["store"],
+          "README: the pull request workflow runs on edited, stores pushes only and always comments")
+    check(first.count("lock: evals/lock.json") == 2 and first.count("baseline: branch") == 2,
+          "README: check and comment get the same lock and baseline")
 
 print(f"static checks: {len(failures)} failed")
 sys.exit(1 if failures else 0)

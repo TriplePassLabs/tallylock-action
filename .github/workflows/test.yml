@@ -126,6 +126,67 @@ jobs:
       - name: Run T-4
         run: python3 test/t4_store.py "$RUNNER_TEMP"
 
+  branch:
+    name: T-B baselines from the base branch (${{ matrix.parts }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        parts:
+          - inputs branch
+          - confirmed
+          - weak own forged
+          - history anchor plain
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run T-B
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: python3 test/tb_branch.py "$RUNNER_TEMP"
+
+  comment:
+    name: T-C the pull request comment (${{ matrix.parts }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        parts:
+          - pieces readme
+          - life
+          - review
+          - hostile
+          - trouble
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Run T-C
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: python3 test/tc_comment.py "$RUNNER_TEMP"
+
   sign:
     name: T-S attach with sign, fake signer
     runs-on: ubuntu-24.04
@@ -197,7 +258,7 @@ jobs:
           lock: test/fixture/evals/lock.json
           command: '["python3", "test/fixture/evals/run_eval.py", "--seed", "{seed}"]'
           import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
-          repeat: '2'
+          repeat: '3'
           baseline: none
           ledger-store: none
 

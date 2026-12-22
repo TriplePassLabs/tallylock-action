@@ -1,11 +1,47 @@
 # Testing
 
-The tests of the TallyLock release check (spec Part 9.2 and 9.3). T-1 to T-4 run in this repository's `.github/workflows/test.yml`. T-5 is local iteration only. T-6 to T-15, and T-L1 to T-L7 except T-L6, run on the public demo repository `TriplePassLabs/tallylock-action-demo` with `scenario/run.sh`. T-L6 ran on a private copy of the demo, `TriplePassLabs/tallylock-action-t-l6`, which was deleted after the test. Its run log, workflow and outputs are kept in [`test/evidence/t-l6/`](test/evidence/t-l6/). A test counts only with the run URL of a GitHub-hosted run in the last column. The links are the runs at the v1.0.0 commit `6232b03`: the Test workflow for T-1 to T-4, and live series 3 on the demo repository for T-6 to T-15.
+The tests of the TallyLock action. T-1 to T-4, T-B, T-C, T-S and T-L8 run in this repository's `.github/workflows/test.yml`. T-6 to T-15, T-L1 to T-L7 and T-P1 to T-P13 run live on the public demo repository `TriplePassLabs/tallylock-action-demo` with `scenario/run.sh`. T-L6 ran on a private copy of the demo, which was deleted after the test; its run log, workflow and outputs are kept in [`test/evidence/t-l6/`](test/evidence/t-l6/).
+
+A test counts only with the run URL of a GitHub-hosted run. The links in the tables of T-1 to T-15 and T-L1 to T-L8 are runs of v1. "not run yet" means that no run of v2 is recorded here.
+
+## New in v2
 
 | Test | What it shows | Where | Run URL |
 |---|---|---|---|
-| T-1 | actionlint (v1.7.12) and zizmor (1.33.1, offline) are clean on `action.yml`, `store/action.yml`, `attach/action.yml` and the test workflow; every input reaches the scripts only through `env:`; no expression sits inside a `run:` script; every `uses:` is pinned to a full commit; the README tables match the actions | `test.yml` job `lint`, `test/static_check.py` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
-| T-2 | The hashed install succeeds on ubuntu-24.04 and ubuntu-22.04 with Python 3.11, 3.12, 3.13 and 3.14, and a copy of the requirements file with one hash changed fails | `test.yml` job `install`, `test/t2_install.sh` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
+| T-B inputs | The new options and what is refused: `baseline: branch` on a tag, a dispatch or without a store, options that need another rule, `repeat` under 3 in gate mode, TallyLock before 0.3.0 | `test.yml` job `branch`, `test/tb_branch.py` | not run yet |
+| T-B branch | A push is recorded and never blocked; a pull request is compared with the plan of its base commit, or of the nearest recorded ancestor, and the summary says how old it is; a plan of another branch is no baseline; first adoption only while the store holds no push plan of any branch; no store although the workflow ran on a push blocks; a merge queue commit; a tested commit that is not GitHub's test merge (exit 2) | same | not run yet |
+| T-B confirmed | Only GitHub's records make a stored plan a baseline. Planted plans that name a pull request run, another commit, a failed store job, another workflow file, another branch, a dispatch, an attempt that never was, or an unknown run; runs added to a real plan by hand, before and after the real push; two confirmed plans at one commit; an API outage (exit 5); a token without `actions: read` (exit 2); an old commit whose run GitHub deleted | same | not run yet |
+| T-B weak, own | A push that got worse stores that state, and a later pull request says so instead of better. A pull request that changes the workflow file, the lock or the baseline file is named, and its own copy of a baseline file is never read | same | not run yet |
+| T-B forged, history | `store` refuses a plan of another run, event or commit, leaves out a `gates/` folder in the artifact, and fails when there is nothing to store. The history check refuses every change that is not an added file or an appended ledger line | same | not run yet |
+| T-B anchor, plain | Slow drift blocks against the last release; an anchor that cannot be compared is left out and named; plain scores: no change, worse, better, `score-direction: lower`, another command, an unknown test set | same | not run yet |
+| T-C pieces | The hidden list of answers with 300 answers, the length limit, the second check of the finished text, every form of the first line, branch names and options in code spans | `test.yml` job `comment`, `test/tc_comment.py` | not run yet |
+| T-C readme | The README's lock command and pull request workflow, run as written | same | not run yet |
+| T-C life | One comment, updated and never duplicated; comments of other people that copy the marker are left alone; a re-run after red; an older run that finishes last; a moved head or base branch; a check without a receipt; a comment that somebody else edited | same | not run yet |
+| T-C review | The first line for a pull request that changes the check itself (a renamed file, a later page of files, more files than GitHub lists), for a weak or old baseline and for one that cannot be confirmed; options that are not the default; merge queues | same | not run yet |
+| T-C hostile | Case names with `@org/team`, links, backticks and HTML; names with new lines or bidirectional characters, which TallyLock refuses; 76 broken cases; a forged gate report; two receipt files; a link; a receipt of another commit; a rewritten store | same | not run yet |
+| T-C trouble | Failed reads and writes, three tries at most, a create whose answer was lost, two jobs that create at once, a token without the permission, a fork, `pull_request_target` | same | not run yet |
+| T-P1 | A push to the base branch records a baseline; a pull request opened from it is compared with that plan | demo, `scenario/run.sh T-P1` | not run yet |
+| T-P2 | A pull request that changes nothing: "no clear change", check passed | demo, `scenario/run.sh T-P2` | not run yet |
+| T-P3 | Six broken cases: "worse", check blocked, the cases are named | demo, `scenario/run.sh T-P3` | not run yet |
+| T-P4 | The next commit fixes them: the same comment is updated, and one line counts the blocked answer | demo, `scenario/run.sh T-P4` | not run yet |
+| T-P5 | A re-run after red that passes: the red answer stays as a line | demo, `scenario/run.sh T-P5` | not run yet |
+| T-P6 | A pull request that fixes cases that fail on the base branch: "better" | demo, `scenario/run.sh T-P6` | not run yet |
+| T-P7 | `min-detectable: 0.01`: "not enough runs", check blocked | demo, `scenario/run.sh T-P7` | not run yet |
+| T-P8 | A plain score, without a lock: worse and no clear change | demo, `scenario/run.sh T-P8` | not run yet |
+| T-P9 | A fork pull request: the text is in the job summary, there is no comment, the comment job succeeds | demo, `scenario/run.sh T-P9` | not run yet |
+| T-P10 | A plan planted on the store branch by hand is not used | demo, `scenario/run.sh T-P10` | not run yet |
+| T-P11 | Hostile case names in the comment: GitHub makes no mention, link or HTML of them | demo, `scenario/run.sh T-P11` | not run yet |
+| T-P12 | Artifacts with the same name from two attempts of one run: the comment job reads the one of the newest attempt | demo, `scenario/run.sh T-P12` | not run yet |
+| T-P13 | A required check after the base branch of a pull request changes: the old green check does not allow the merge | demo, `scenario/run.sh T-P13` | not run yet |
+
+T-3 and T-4 test the rules of v1 and now set `rule: exact` and `repeat: 3`. In T-4 the store job runs with the repository, event and commit of its check, because `store` in v2 refuses a report of another run.
+
+## Tests of v1
+
+| Test | What it shows | Where | Run URL |
+|---|---|---|---|
+| T-1 | actionlint (v1.7.12) and zizmor (1.33.1, offline) are clean on the four action files and the test workflow; every input reaches the scripts only through `env:`; no expression sits inside a `run:` script; every `uses:` is pinned to a full commit; the README tables match the actions | `test.yml` job `lint`, `test/static_check.py` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
+| T-2 | The hashed install succeeds on ubuntu-24.04 and ubuntu-22.04 with Python 3.11, 3.12, 3.13 and 3.14, and a copy of the requirements file with TallyLock's hashes changed fails | `test.yml` job `install`, `test/t2_install.sh` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
 | T-3 | Offline scenarios on a fixture repository made in `RUNNER_TEMP` (timestamps off, a committed `file:` baseline): pass, worse, lock change, dirty tree, an annotated tag (`GITHUB_SHA` is the tag object), classic plan in record mode, classic plan in gate mode (exit 2), shallow clone (exit 2), `pull_request_target` (exit 2), hostile command output with `::set-env` and `::error` lines (no workflow command is acted on), a checkout that is not the event's commit (exit 2), an eval that writes to `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_STEP_SUMMARY` and every runner file command file it can find (it sees none of the variables, every write is undone, the check stops with exit 5), a changed interpreter stopping every later step (exit 5), a missing install record stopping a later step (exit 5), `release:<tag>` naming a missing release (exit 2), and a shallow clone with a `file:` baseline (exit 2, `shallow_clone`) | `test.yml` job `offline`, `test/t3_offline.py` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
 | T-4 | The ledger store on a local bare remote, through check, store and attach with a stand-in `gh`: first store (first adoption), attach (draft, two assets, publish, `store_tip`), attach refusing a published release, append on a re-run (sticky worst), several plans with the earlier blocked plan shown, a truncating store commit refused, a rewritten manifest refused, a force-pushed rebuild that keeps every plan refused (S-8), the next tag passing after the branch is put back, a public repository storing a redacted plan (no `stdout.log` in the branch), a public repository uploading a redacted ledger artifact (no `stdout.log`, `stderr.log` or export file in any artifact), redacted appends passing the history check, attach refusing a forged pass report for a worse candidate (its own gate blocks), and an earlier plan whose head the repository cannot resolve (blocked under `on-earlier-blocked: block`, with `blocked` in the uploaded and stored gate report and attach under `if: always()` refusing it; a warning under `warn`) | `test.yml` job `store`, `test/t4_store.py` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50513795541) |
 | T-5 | `act` may be used to iterate on composite steps locally. It is never acceptance evidence | local | (none) |
@@ -29,17 +65,19 @@ The tests of the TallyLock release check (spec Part 9.2 and 9.3). T-1 to T-4 run
 | T-L7 | A fork pull request with `sign: true` in the workflow: the check runs; no store, no attach, no label | demo, `scenario/run.sh T-L7` | [run](https://github.com/TriplePassLabs/tallylock-action-demo/actions/runs/50565613707) |
 | T-L8 | The hashed install of the newest sign file (`requirements/sign/tallylock-0.2.0.txt` from v1.2.0) on Python 3.11 and 3.14; `tallylock label verify` of a production label (`test/fixture/label`, from TallyLock's vector `prod-github-builder`) exits 0; `tallylock-version` lists only the base files | `test.yml` job `sign-install`, `test/tl8_sign_install.sh` | [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50564420631) (0.2.0b3); [run](https://github.com/TriplePassLabs/tallylock-action/actions/runs/50715628742) (0.2.0) |
 
-## Running T-3 and T-4 outside GitHub
+## Running the tests outside GitHub
 
-Both need git and Python 3.11 or later, and network access to PyPI for the hashed install:
+They need Linux, git and Python 3.11 or later, and network access to PyPI for the hashed install:
 
 ```sh
 python3 test/t3_offline.py /tmp/tallylock-action-tests
 python3 test/t4_store.py /tmp/tallylock-action-tests
+python3 test/tb_branch.py /tmp/tallylock-action-tests
+PARTS="pieces life" python3 test/tc_comment.py /tmp/tallylock-action-tests
 python3 test/static_check.py
 ```
 
-`test/harness.py` reads the steps, their conditions, their `env:` keys and the input defaults from the three `action.yml` files, so these tests run exactly the phases a runner runs. Uploads and downloads of artifacts become copies, and workflow commands are read from the log the way the runner reads them, `::stop-commands::` included.
+`test/harness.py` reads the steps, their conditions, their `env:` keys and the input defaults from the four `action.yml` files, so these tests run exactly the phases a runner runs. Uploads and downloads of artifacts become copies, and workflow commands are read from the log the way the runner reads them, `::stop-commands::` included.
 
 ## Found in live runs
 
