@@ -130,8 +130,9 @@ SENTENCES = {
                                  "starts from or before it. The run of the base branch is not done or failed, or its "
                                  "artifact was deleted or has expired, which happens after 90 days by default. Run "
                                  "this workflow on the base branch (Actions, Run workflow), then run this check again. "
-                                 "A pull request that adds this gate to a workflow of the base branch can need "
-                                 "on-no-baseline: pass until it is merged.",
+                                 "If this change is far behind the base branch, update it first. A pull request that "
+                                 "adds this gate to a workflow of the base branch can need on-no-baseline: pass until "
+                                 "it is merged.",
     "baseline_expired": "The artifact with the base branch's baseline has expired, which happens after 90 days by "
                         "default. Run this workflow on the base branch (Actions, Run workflow), then run this check "
                         "again.",
@@ -2079,7 +2080,9 @@ def passed_over(baseline):
     item = baseline.get("passed_over")
     return [f"A newer baseline was passed over: {run_words(item)}, at {item['commit'][:8]}. It was started by hand and "
             f"{DOUBTS[item['state']]}. So this check used the nearest older one that a push or the schedule recorded. "
-            "A push or a scheduled run on the base branch gives a new baseline."] if item else []
+            "The next push or scheduled run on the base branch gives a new baseline. If this check stops every merge "
+            "until then, wait for the scheduled run, push to the base branch directly, or take this check off the "
+            "required ones for one merge."] if item else []
 
 
 def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
