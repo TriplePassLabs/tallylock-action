@@ -7,6 +7,10 @@ inputs:
     description: 'The gate''s name, as given to the check. One comment per name.'
     required: false
     default: 'release'
+  check-result:
+    description: 'Required: the result of the job that ran the check, from the needs context (needs.check.result). The comment says that the check passed only when GitHub does.'
+    required: false
+    default: ''
   lock:
     description: 'Same value as the check, so that a pull request that changes the lock is named. Give this or score-direction.'
     required: false
@@ -91,18 +95,6 @@ inputs:
     description: 'Tracked changes only warn. Same value as the check.'
     required: false
     default: 'false'
-  store-job:
-    description: 'The name of the job that runs store. Same value as the check.'
-    required: false
-    default: 'store'
-  ledger-store:
-    description: 'branch or none. Same value as the check.'
-    required: false
-    default: 'branch'
-  ledger-branch:
-    description: 'The ledger store branch. Same value as the check.'
-    required: false
-    default: 'tallylock-ledger'
   tallylock-version:
     description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
     required: false
@@ -114,7 +106,7 @@ inputs:
 
 outputs:
   verdict:
-    description: 'pass, blocked or error, decided in this job'
+    description: 'pass, blocked or error. pass needs both this job''s own comparison and check-result: success'
     value: ${{ steps.final.outputs.verdict }}
   comment-url:
     description: 'The comment, or empty when none was written'
@@ -127,9 +119,9 @@ runs:
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}
+        TL_CHECK_RESULT: ${{ inputs.check-result }}
         TL_LOCK: ${{ inputs.lock }}
         TL_DATASET: ${{ inputs.dataset }}
-        TL_STORE_JOB: ${{ inputs.store-job }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
         TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}
@@ -149,8 +141,6 @@ runs:
         TL_ON_COMMAND_CHANGE: ${{ inputs.on-command-change }}
         TL_ON_DATASET_UNKNOWN: ${{ inputs.on-dataset-unknown }}
         TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
-        TL_LEDGER_STORE: ${{ inputs.ledger-store }}
-        TL_LEDGER_BRANCH: ${{ inputs.ledger-branch }}
         TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
       run: |
         set -euo pipefail

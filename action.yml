@@ -7,7 +7,7 @@ branding:
 
 inputs:
   mode:
-    description: 'gate or record. record records, exports and verifies, and never compares or blocks. With baseline: branch, a push to a branch is always recorded.'
+    description: 'gate or record. record records, exports and verifies, and never compares or blocks. With baseline: branch, a push, a scheduled run or a manual run is always recorded.'
     required: false
     default: 'gate'
   name:
@@ -42,16 +42,12 @@ inputs:
     description: 'The test set file, passed as --dataset, so a changed test set shows. For plain scores.'
     required: false
     default: ''
-  store-job:
-    description: 'The name of the job that runs store, as the workflow page shows it. baseline: branch uses a stored plan only when that job succeeded.'
-    required: false
-    default: 'store'
   max-attempts:
     description: 'Passed as --max-attempts (part of the plan identity).'
     required: false
     default: '100'
   baseline:
-    description: 'release (the previous release), branch (the stored plan of the pull request''s base branch), release:<tag>, file:<path> or none.'
+    description: 'release (the previous release), branch (what this workflow recorded on the pull request''s base branch), release:<tag>, file:<path> or none.'
     required: false
     default: 'release'
   baseline-prereleases:
@@ -143,7 +139,7 @@ inputs:
     required: false
     default: 'false'
   ledger-store:
-    description: 'branch or none.'
+    description: 'branch or none. Only checks of releases use the ledger store: never a pull request, and never baseline: branch.'
     required: false
     default: 'branch'
   ledger-branch:
@@ -225,7 +221,6 @@ runs:
         TL_CONFIGS: ${{ inputs.configs }}
         TL_SETUP: ${{ inputs.setup }}
         TL_DATASET: ${{ inputs.dataset }}
-        TL_STORE_JOB: ${{ inputs.store-job }}
         TL_MAX_ATTEMPTS: ${{ inputs.max-attempts }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}

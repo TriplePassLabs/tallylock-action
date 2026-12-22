@@ -6,12 +6,13 @@ whose tags the commits endpoint resolves. MOCK_GH_PRIVATE says whether the repos
 MOCK_GH_IMMUTABLE_SETTING is "true", "false" or "" (the setting cannot be read: HTTP 403), and
 MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published.
 
-Pull requests live in pulls.json ({number: {head, base, changed_files, files}}), workflow runs in runs.json ({run ID:
-{event, head_branch, head_sha, path, run_attempt, jobs: {attempt: [{name, conclusion}]}}}), and comments in
-comments.json, each with the login of its last editor. MOCK_GH_PAGE is the page size
-of a comment list and MOCK_GH_LOGIN the login a new comment gets. faults.json is a list of {"call": "METHOD path
-prefix", "error": text, "times": n, "after": true when the call does its work and then fails}. race.json is a comment
-another job creates just before the next POST.
+Pull requests live in pulls.json ({number: {head, base}}) and comments in comments.json, each with the login of its
+last editor. runs.json holds the workflow runs ({run ID: {event, head_branch, head_sha, workflow_id, repository}}) and
+artifacts.json what GitHub says about their artifacts, with each zip in zips/<artifact ID>. The run that asks is known
+without an entry, from its own GitHub variables. MOCK_GH_PAGE is the page size of a comment list and MOCK_GH_LOGIN the
+login a new comment gets. faults.json is a list of {"call": "METHOD path prefix", "error": text, "times": n, "after":
+true when the call does its work and then fails}. race.json is a comment another job creates just before the next POST,
+and edit.json the text another job gives our comment while we ask who edited it last.
 """
 import fnmatch
 import json
@@ -19,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 STATE = Path(os.environ["MOCK_GH_DIR"])
@@ -92,6 +94,10 @@ def talk(method, path, args):
     fault(f"{method} {path}", False)
     if path.startswith("pulls/"):
         answer = pull(path.split("/")[1])
+    elif method == "GET" and path.startswith("issues/comments/"):
+        answer = next((item for item in comments if path == f"issues/comments/{item['id']}"), None)
+        if answer is None:
+            fail("gh: Not Found (HTTP 404)")
     elif method == "GET":
         size = int(os.environ.get("MOCK_GH_PAGE", "100"))
         answer = [comments[index:index + size] for index in range(0, len(comments), size)] or [[]]
@@ -123,38 +129,62 @@ def pull(number):
     found = stored("pulls.json", {}).get(number)
     if found is None:
         fail("gh: Not Found (HTTP 404)")
-    return {"number": int(number), "head": {"sha": found["head"]}, "base": {"ref": found["base"]},
-            "changed_files": found.get("changed_files", len(found["files"]))}
+    return {"number": int(number), "head": {"sha": found["head"]}, "base": {"ref": found["base"]}}
 
 
-def records(path, args):
-    """Workflow runs, a pull request and its files."""
+def shown_run(number, run):
+    """A run as GitHub's API shows it. Repository 1 is this one."""
+    return {"id": int(number), "event": run["event"], "head_branch": run["head_branch"], "head_sha": run["head_sha"],
+            "workflow_id": run.get("workflow_id", 77), "repository": {"id": 1},
+            "head_repository": {"id": run.get("repository", 1)}}
+
+
+def records(path, query):
+    """The comments of a pull request, workflow runs and artifacts."""
     fault(f"GET {path}", False)
-    parts, runs = path.split("/"), stored("runs.json", {})
-    if parts[0] == "pulls" and len(parts) == 2:
-        out(pull(parts[1]))
-    if parts[0] in ("pulls", "issues"):
-        items = stored("comments.json", []) if parts[0] == "issues" else stored("pulls.json", {})[parts[1]]["files"]
+    parts, runs, artifacts = path.split("/"), stored("runs.json", {}), stored("artifacts.json", [])
+    if parts[0] == "issues":
+        items = stored("comments.json", [])
         size = int(os.environ.get("MOCK_GH_PAGE", "100"))
         out([items[index:index + size] for index in range(0, len(items), size)] or [[]])
+    size, page = int(query.get("per_page", "30")), int(query.get("page", "1"))
+    here = slice((page - 1) * size, page * size)
     if parts[:2] == ["actions", "workflows"]:
-        found = [run for run in runs.values() if run["path"].split("@")[0].endswith("/" + parts[2])
-                 and run["event"] == "push"]
-        out({"total_count": len(found), "workflow_runs": []})
-    run = runs.get(parts[2])
-    if run is None or len(parts) == 6 and parts[4] not in run["jobs"]:
+        found = [shown_run(number, run) for number, run in runs.items()]
+        found = [run for run in found if run["workflow_id"] == int(parts[2]) and run["event"] == query["event"]
+                 and query.get("branch") in (None, run["head_branch"])]
+        found.sort(key=lambda run: -run["id"])
+        out({"total_count": len(found), "workflow_runs": found[here]})
+    if parts[:2] == ["actions", "artifacts"] and len(parts) == 4:
+        item = next((item for item in artifacts if item["id"] == int(parts[2])), None)
+        if item is None or item["expired"]:
+            fail("gh: Artifact has expired (HTTP 410)" if item else "gh: Not Found (HTTP 404)")
+        sys.stdout.buffer.write((STATE/"zips"/parts[2]).read_bytes())
+        sys.exit(0)
+    if parts[1] == "artifacts" or parts[-1] == "artifacts":
+        found = [item for item in artifacts if item["name"] == query["name"]
+                 and (parts[1] == "artifacts" or item["run"] == int(parts[2]))]
+        found.sort(key=lambda item: -item["id"])
+        out({"total_count": len(found), "artifacts": [{key: value for key, value in item.items() if key != "run"}
+                                                      for item in found[here]]})
+    me = {"event": os.environ["GITHUB_EVENT_NAME"], "head_branch": os.environ["GITHUB_REF_NAME"],
+          "head_sha": os.environ["GITHUB_SHA"]}
+    run = runs.get(parts[2]) or (me if parts[2] == os.environ["GITHUB_RUN_ID"] else None)
+    if run is None:
         fail("gh: Not Found (HTTP 404)")
-    if len(parts) == 6:
-        out([{"total_count": len(run["jobs"][parts[4]]), "jobs": run["jobs"][parts[4]]}])
-    shown = ("event", "head_branch", "head_sha", "path", "run_attempt")
-    out({"id": int(parts[2]), **{key: run[key] for key in shown}})
+    out(shown_run(parts[2], run))
 
 
 def graphql(args):
     fault("GRAPHQL", False)
     node = next(item for item in args if item.startswith("id="))[3:]
-    found = next(item for item in stored("comments.json", []) if item.get("node_id") == node)
+    comments = stored("comments.json", [])
+    found = next(item for item in comments if item.get("node_id") == node)
     editor = found.get("editor")
+    if (STATE/"edit.json").exists():
+        found["body"] = stored("edit.json", None)
+        (STATE/"edit.json").unlink()
+        store("comments.json", comments)
     out({"data": {"node": {"editor": editor and {"__typename": "Bot" if "[bot]" in editor else "User",
                                                 "login": editor.removesuffix("[bot]")}}}})
 
@@ -169,11 +199,11 @@ def api(args):
         method, path = option(args, "-X"), args[args.index("-X") + 2]
         talk(method, path.split("?")[0][len(f"repos/{REPO}/"):], args)
     flags = [item for item in args if item.startswith("--")]
-    path = next(item for item in args if not item.startswith("--")).split("?")[0]
+    path, _, query = next(item for item in args if not item.startswith("--")).partition("?")
     releases = load()
     prefix = f"repos/{REPO}"
-    if path.startswith((f"{prefix}/actions/", f"{prefix}/pulls/", f"{prefix}/issues/")):
-        records(path[len(prefix) + 1:], args)
+    if path.startswith((f"{prefix}/actions/", f"{prefix}/issues/")):
+        records(path[len(prefix) + 1:], dict(urllib.parse.parse_qsl(query)))
     if path == prefix:
         private = os.environ.get("MOCK_GH_PRIVATE", "true") == "true"
         out({"full_name": REPO, "private": private,

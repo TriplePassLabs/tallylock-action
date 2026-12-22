@@ -136,8 +136,8 @@ jobs:
       fail-fast: false
       matrix:
         parts:
-          - inputs branch
-          - confirmed
+          - inputs branch planted
+          - runs
           - weak own forged
           - history anchor plain
     steps:

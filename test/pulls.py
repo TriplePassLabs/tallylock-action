@@ -1,11 +1,15 @@
-"""One repository with its remote, its releases, a ledger store and one pull request (number 7), for tb_branch.py and
-tc_comment.py. Every job gets a fresh clone of the commit of its event, as actions/checkout makes one, and talks to a
-stand-in gh. The server name is https, so links are written, and git reads it from a local folder.
+"""One repository with its remote, its releases, its workflow runs, a ledger store and one pull request (number 7), for
+tb_branch.py and tc_comment.py. Every job gets a fresh clone of the commit of its event, as actions/checkout makes one,
+and talks to a stand-in gh, which knows each run and the artifact its check made. The server name is https, so links
+are written, and git reads it from a local folder.
 """
+import hashlib
+import io
 import json
 import os
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,6 +18,8 @@ import harness as h  # noqa: E402
 SERVER = "https://github.invalid"
 BRANCH = "tallylock-ledger"
 WORKFLOW = ".github/workflows/tallylock.yml"
+# What makes a missing baseline more than a first adoption: the base branch's workflow file asks for them.
+ASKS = "name: TallyLock\n# made for the tests\njobs:\n  check:\n    with:\n      baseline: branch\n"
 # Timestamps off: nothing here may need the network except the install.
 OFF = {"require-timestamp": "false"}
 LOCKED = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT}
@@ -36,7 +42,7 @@ class Pull:
 
 class Project:
     def __init__(self, work, name, venv, names=None, private=False):
-        self.base, self.venv, self.count = work/name, venv, 0
+        self.base, self.venv, self.count, self.ended = work/name, venv, 0, {}
         self.repo = h.make_fixture(self.base/"repo", h.ROOT/"test"/"fixture-noise")
         self.bare = self.base/"server"/"owner"/"demo.git"
         self.bare.mkdir(parents=True)
@@ -63,6 +69,11 @@ class Project:
         h.sh([self.venv/"bin"/"tallylock", "lock", "new", "--profile", "deepeval-test-run-v1", "--cases-from",
               reference, "--name", name, "--pass-rule", "evals/rules/pass-rule.json", "--out", "evals/lock.json"],
              cwd=self.repo)
+
+    def workflow(self, text=ASKS):
+        path = self.repo/WORKFLOW
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
     def model(self, **values):
         path = self.repo/"evals"/"model.json"
@@ -104,22 +115,60 @@ class Project:
 
     def head(self, pull, **more):
         """What GitHub says about pull request 7 now."""
-        names = h.sh(["git", "diff", "--name-only", f"{pull.merge}^1", pull.merge], cwd=self.repo).splitlines()
-        value = {"head": pull.head, "base": pull.base, "files": [{"filename": name} for name in names], **more}
+        value = {"head": pull.head, "base": pull.base, **more}
         (self.gh/"pulls.json").write_text(json.dumps({"7": value}))
 
-    def run_record(self, run_id, attempt=1, **values):
-        """What GitHub's Actions API says about a run; a None value removes it."""
-        path = self.gh/"runs.json"
-        runs = json.loads(path.read_text()) if path.exists() else {}
-        if values.get("jobs", "") is None:
-            runs.pop(str(run_id), None)
-        else:
-            run = runs.setdefault(str(run_id), {"path": WORKFLOW, "jobs": {}})
-            run["run_attempt"] = max(attempt, run.get("run_attempt", 0))
-            run["jobs"][str(attempt)] = values.pop("jobs", [{"name": "store", "conclusion": None}])
-            run.update(values)
-        path.write_text(json.dumps(runs))
+    # Runs and artifacts, as GitHub keeps them.
+
+    def kept(self, name, default):
+        path = self.gh/name
+        return json.loads(path.read_text()) if path.exists() else default
+
+    def keep(self, name, value):
+        (self.gh/name).write_text(json.dumps(value))
+
+    def run_record(self, run_id, github=None, **values):
+        """What GitHub's Actions API says about a run."""
+        runs = self.kept("runs.json", {})
+        run = runs.setdefault(str(run_id), {})
+        if github:
+            run.update(event=github["GITHUB_EVENT_NAME"], head_branch=github["GITHUB_REF_NAME"],
+                       head_sha=github["GITHUB_SHA"])
+        run.update(values)
+        self.keep("runs.json", runs)
+
+    def forget(self, *run_ids, runs=True):
+        """GitHub deletes the artifacts of these runs, and the runs too unless runs is False."""
+        gone = {int(run_id) for run_id in run_ids}
+        self.keep("artifacts.json", [item for item in self.kept("artifacts.json", []) if item["run"] not in gone])
+        if runs:
+            self.keep("runs.json", {key: run for key, run in self.kept("runs.json", {}).items()
+                                    if int(key) not in gone})
+
+    def files_of(self, run_id, name="release"):
+        """{file name: bytes} of the artifact that the check of a run uploaded."""
+        folder = self.base/f"artifacts-{run_id}"/f"tallylock-{name}"
+        return {path.name: path.read_bytes() for path in sorted(folder.iterdir())} if folder.is_dir() else {}
+
+    def publish(self, run_id, files, name="release", record=None, **values):
+        """GitHub's copy of an artifact. files is {file name: bytes} or the bytes of the zip itself; record changes what
+        GitHub says about the run that made it."""
+        data = files
+        if isinstance(files, dict):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+                for key, content in files.items():
+                    archive.writestr(key, content)
+            data = out.getvalue()
+        items, run = self.kept("artifacts.json", []), self.kept("runs.json", {})[str(run_id)]
+        number = max((item["id"] for item in items), default=5000) + 1
+        (self.gh/"zips").mkdir(exist_ok=True)
+        (self.gh/"zips"/str(number)).write_bytes(data)
+        items.append({"id": number, "run": int(run_id), "name": f"tallylock-{name}", "size_in_bytes": len(data),
+                      "expired": False, "digest": f"sha256:{hashlib.sha256(data).hexdigest()}", "workflow_run": {
+                          "id": int(run_id), "repository_id": 1, "head_repository_id": run.get("repository", 1),
+                          "head_branch": run["head_branch"], "head_sha": run["head_sha"], **(record or {})}, **values})
+        self.keep("artifacts.json", items)
 
     # Jobs.
 
@@ -162,37 +211,49 @@ class Project:
         return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref[len("refs/heads/"):],
                 "GITHUB_EVENT_PATH": str(path), "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@{ref}"}
 
-    def check(self, github, inputs=None, env=None):
-        run_id, attempt = github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"]
-        return self.job("check", run_id, attempt, github, env, self.venv).run(
-            "action.yml", self.clone(github["GITHUB_SHA"]),
+    def check(self, github, inputs=None, env=None, dirty=False):
+        """The check job. GitHub then knows the run and its artifact, if there is one."""
+        run_id, attempt, name = github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], (inputs or {}).get(
+            "name", "release")
+        clone = self.clone(github["GITHUB_SHA"])
+        if dirty:
+            (clone/"evals"/"model.json").write_text((clone/"evals"/"model.json").read_text() + "\n")
+        result = self.job("check", run_id, attempt, github, env, self.venv).run(
+            "action.yml", clone,
             {"tsa": "false", "repeat": "3", "baseline": "branch", **OFF, **LOCKED, **(inputs or {})})
+        self.run_record(run_id, github)
+        if ("Upload the receipt file and the gate report", True) in result.steps:
+            self.publish(run_id, self.files_of(run_id, name), name)
+        self.ended[run_id, attempt] = "failure" if result.failed else "success"
+        return result
 
     def store(self, github, inputs=None):
         return self.job("store", github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], github, None, self.venv).run(
             "store/action.yml", self.base, inputs)
 
-    def record(self, run_id, ref="refs/heads/main", inputs=None, sha=None, env=None, attempt=1):
-        """A push of a branch: check, then store, with GitHub's record of the run."""
-        github = self.push_event(run_id, attempt, ref=ref, sha=sha)
-        self.run_record(run_id, attempt, event="push", head_branch=github["GITHUB_REF_NAME"],
-                        head_sha=github["GITHUB_SHA"])
-        check, store = self.check(github, inputs, env), self.store(github)
-        self.run_record(run_id, attempt, jobs=[{"name": "check", "conclusion": "success"}, {
-            "name": "store", "conclusion": "failure" if store.failed else "success"}])
-        return check, store
+    def record(self, run_id, ref="refs/heads/main", inputs=None, sha=None, env=None, attempt=1, event="push",
+               dirty=False):
+        """A push, a scheduled run or a manual run on a branch, which records a baseline."""
+        return self.check(self.push_event(run_id, attempt, ref=ref, sha=sha, event=event), inputs, env, dirty)
 
     def comment(self, github, inputs=None, env=None, label="comment", before=None):
         job = self.job(label, github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], github, env)
         if before:
             before(job)
         given = {} if (inputs or {}).get("score-direction") else {"lock": "evals/lock.json"}
-        result = job.run("comment/action.yml", self.base, {"baseline": "branch", **OFF, **given, **(inputs or {})})
+        ended = self.ended.get((github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"]), "failure")
+        result = job.run("comment/action.yml", self.base, {"baseline": "branch", "check-result": ended, **OFF, **given,
+                                                           **(inputs or {})})
         state = job.temp/"tallylock"/f"comment-{(inputs or {}).get('name', 'release')}"/"state.json"
         result.state = json.loads(state.read_text()) if state.exists() else {}
         return result
 
     # What is there now.
+
+    def kept_state(self, kind, run_id, attempt=1, name="release"):
+        """The state file that a job left."""
+        path = self.base/f"job-{run_id}-{attempt}-{kind}"/"tallylock"/f"{kind}-{name}"/"state.json"
+        return json.loads(path.read_text())
 
     def comments(self):
         path = self.gh/"comments.json"
@@ -212,30 +273,6 @@ class Project:
         h.sh(["git", "add", "-A"], cwd=path)
         h.sh(["git", "commit", "-q", "-m", message], cwd=path)
         h.sh(["git", "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}"], cwd=path)
-
-    def plant(self, folder_of, gate, edit=None):
-        """Copy a plan folder into the store by hand and add gate reports to it: {file name: change of the context}.
-        Reports that are stored already stay as they are."""
-        def add(folder):
-            target = folder/folder_of.name
-            value = json.loads(sorted((folder_of/"gates").iterdir())[0].read_text())
-            shutil.copytree(folder_of, target, dirs_exist_ok=True, ignore=lambda *_: ["gates"])
-            (target/"gates").mkdir(exist_ok=True)
-            for name, change in gate.items():
-                report = {**value, "context": {**value["context"], **change}}
-                (target/"gates"/name).write_text(json.dumps(report))
-            if edit:
-                edit(target)
-        self.edit_store(add, "planted by hand")
-
-    def plans_at(self, commit, name="kept"):
-        """The plans folder of the store as it stood at a store commit, copied out."""
-        path = self.base/name
-        shutil.rmtree(path, ignore_errors=True)
-        h.sh(["git", "clone", "-q", "--no-checkout", f"file://{self.bare}", path])
-        h.sh(["git", "fetch", "-q", "origin", commit], cwd=path)
-        h.sh(["git", "checkout", "-q", "--detach", commit], cwd=path)
-        return path/".tallylock"/"plans"
 
     def tip(self):
         return h.sh(["git", "rev-parse", f"refs/heads/{BRANCH}"], cwd=self.bare)

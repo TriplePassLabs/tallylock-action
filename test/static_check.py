@@ -40,7 +40,7 @@ TOKEN_STEPS = {"check": {"baseline", "restore"}, "store": {"merge"}, "attach": {
 check({(kind, phase) for kind, phases in TOKEN_STEPS.items() for phase in phases} == action.TOKEN_PHASES,
       "the steps with the token are the phases that may use it")
 shared = {key: {table[key] for table in TABLES.values() if key in table} for key in {
-    *action.POLICY_INPUTS, "store-job", "ledger-store", "ledger-branch", "name", "tallylock-version"}}
+    *action.POLICY_INPUTS, "ledger-branch", "name", "dataset", "lock", "tallylock-version"}}
 check(all(len(values) == 1 for values in shared.values()),
       "an option that the check shares with attach, store or comment has one default")
 check(all(set(action.POLICY_INPUTS) <= set(TABLES[name]) for name in (
@@ -123,15 +123,21 @@ if readme.exists():
     jobs = {match.group(1): match.group(2) for match in re.finditer(
         r"^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)", first[first.index("\njobs:\n") + 7:], re.M | re.S)}
     grants = {name: set(re.findall(r"^      ([a-z-]+: (?:read|write))$", body, re.M)) for name, body in jobs.items()}
-    check(grants == {"check": {"contents: read", "actions: read"}, "store": {"contents: write"},
+    check(grants == {"check": {"contents: read", "actions: read"},
                      "comment": {"contents: read", "actions: read", "pull-requests: write"}},
           f"README: the pull request workflow's jobs have exactly the permissions of the design ({grants})")
     check("\npermissions: {}\n" in first and "edited" in first and "pull_request_target" not in first
-          and "github.event_name == 'push'" in jobs["store"] and "github.event_name == 'pull_request'"
-          in jobs["comment"] and "!cancelled()" in jobs["comment"] and "!cancelled()" in jobs["store"],
-          "README: the pull request workflow runs on edited, stores pushes only and always comments")
-    check(first.count("lock: evals/lock.json") == 2 and first.count("baseline: branch") == 2,
-          "README: check and comment get the same lock and baseline")
+          and "github.event_name == 'pull_request'" in jobs["comment"] and "!cancelled()" in jobs["comment"]
+          and "if:" not in jobs["check"], "README: the pull request workflow runs on edited and always comments")
+    check(all(f"\n  {event}:" in first for event in ("push", "schedule", "workflow_dispatch"))
+          and bool(re.search(r"cron: '\d+ \d+ \d+ \* \*'", first)),
+          "README: main records on every push, once a month, and by hand")
+    check(first.count("lock: evals/lock.json") == 2 and first.count("baseline: branch") == 2
+          and "check-result: ${{ needs.check.result }}" in jobs["comment"],
+          "README: check and comment get the same lock and baseline, and comment gets the check's result")
+    uses = [block for block in blocks if "\njobs:\n" in block]
+    check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
+          "README: every job of the two workflows has a time limit")
 
 print(f"static checks: {len(failures)} failed")
 sys.exit(1 if failures else 0)
