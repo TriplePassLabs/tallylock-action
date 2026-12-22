@@ -240,22 +240,21 @@ def runs(report, venv):
     good, receipt = project.files_of(152), next(key for key in project.files_of(152) if "gate" not in key)
     gate = "tallylock-release-gate.json"
 
-    def report_with(**change):
-        value = json.loads(good[gate])
+    def report_with(files=good, **change):
+        value = json.loads(files[gate])
         value["context"].update(change)
-        return {**good, gate: json.dumps(value)}
+        return {**files, gate: json.dumps(value)}
     linked = io.BytesIO()
     with zipfile.ZipFile(linked, "w") as archive:
         item = zipfile.ZipInfo(receipt)
         item.external_attr = 0o120777 << 16
-        archive.writestr(item, "/etc/passwd")
+        archive.writestr(item, good[receipt])
         archive.writestr(gate, good[gate])
     twice = io.BytesIO()
     with zipfile.ZipFile(twice, "w") as archive, warnings.catch_warnings():
         warnings.simplefilter("ignore")
         for content in (good[receipt], weak[next(key for key in weak if "gate" not in key)]):
             archive.writestr(receipt, content)
-    first = {key: value for key, value in project.files_of(110).items() if key != gate}
     for case, files, change in (
             ("one more file", {**good, "notes.txt": "x"}, {}),
             ("no gate report", {receipt: good[receipt]}, {}),
@@ -263,12 +262,15 @@ def runs(report, venv):
                                               gate: good[gate]}, {}),
             ("a file outside its folder", {f"../{receipt}": good[receipt], gate: good[gate]}, {}),
             ("a symbolic link", linked.getvalue(), {}), ("one name twice", twice.getvalue(), {}),
-            ("a file over 16 MiB", {**good, gate: "0" * (16 * 1024 * 1024 + 1)}, {}),
+            ("a file over 16 MiB", {**good, gate: good[gate] + b" " * (16 * 1024 * 1024)}, {}),
             ("bytes that are no zip", b"PK\x03\x04 not a zip", {}),
             ("another SHA-256 than GitHub states", good, {"digest": "sha256:" + "0" * 64}),
             ("more than 40 MiB, says GitHub", good, {"size_in_bytes": 40 * 1024 * 1024 + 1}),
             ("a receipt that is broken", {**good, receipt: good[receipt].replace(b"completed", b"complEted", 1)}, {}),
-            ("a receipt of another commit", {**first, gate: good[gate]}, {}),
+            ("a receipt of another commit", report_with(project.files_of(110), event="schedule", sha=two,
+                                                        run_id="152"), {}),
+            ("a receipt of another plan", {**good, receipt: project.files_of(150)[next(
+                key for key in project.files_of(150) if "gate" not in key)]}, {}),
             ("a gate report of another run", report_with(run_id="7"), {}),
             ("a gate report of another event", report_with(event="push"), {}),
             ("a gate report of another branch", report_with(ref="refs/heads/feature"), {}),
