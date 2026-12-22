@@ -140,6 +140,7 @@ jobs:
         parts:
           - inputs branch planted
           - runs
+          - order asks
           - weak own forged
           - history anchor plain
     steps:

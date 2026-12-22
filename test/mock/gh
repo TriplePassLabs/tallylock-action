@@ -152,7 +152,8 @@ def records(path, query):
     if parts[:2] == ["actions", "workflows"]:
         found = [shown_run(number, run) for number, run in runs.items()]
         found = [run for run in found if run["workflow_id"] == int(parts[2]) and run["event"] == query["event"]
-                 and query.get("branch") in (None, run["head_branch"])]
+                 and query.get("branch") in (None, run["head_branch"])
+                 and query.get("head_sha") in (None, run["head_sha"])]
         found.sort(key=lambda run: -run["id"])
         out({"total_count": len(found), "workflow_runs": found[here]})
     if parts[:2] == ["actions", "artifacts"] and len(parts) == 4:

@@ -76,7 +76,8 @@ def life(report, venv):
     result = project.comment(event)
     text = project.comments()[0]["body"] if project.comments() else ""
     ok = (result.code == 0 and "not compared, check passed" in visible(text).splitlines()[0]
-          and "There is no baseline of the base branch for this gate" in text and "release of any kind" not in text)
+          and "There is no receipt recorded by" in text and "own run on main for this gate" in text
+          and "records its first baseline" in text and "release of any kind" not in text)
     report.check("no baseline yet: the comment says what is missing", ok, f"{result!r} {text}")
     (project.gh/"comments.json").unlink()
 
@@ -96,7 +97,8 @@ def life(report, venv):
     first = visible(body).splitlines()[0]
     ok = (red.code == 3 and result.code == 0 and result.outputs["verdict"] == "blocked"
           and first == "### TallyLock (release): worse, check blocked" and body.startswith(MARKER + "\n")
-          and f"The baseline is what run 100 of that branch recorded at commit {base[:8]}, the base commit." in body
+          and body.count(f"baseline: the receipt recorded by this repository's own run on `main` at {base[:8]}") == 1
+          and "The baseline is from run 100, started by a push." in body
           and f"answers only for commit {topic.head[:8]}, merged into `main` at {base[:8]}." in body
           and "Options that are not the default: `require-timestamp: false`." in body and "Earlier commits" not in body
           and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1)" in body
@@ -201,10 +203,17 @@ def life(report, venv):
     event = project.pull_event(newest, 250, attempt=2)
     result = project.comment(event)
     body = project.comments()[-1]["body"]
-    ok = ("The receipt is from attempt 1 of this run." in body
-          and "Earlier checks of this commit that left no answer here: 2." in body)
-    report.check("a receipt of an earlier attempt is named, and checks without an answer are counted", ok,
+    ok = ("The receipt is from attempt 1 of this run." in body and "\n- run 240, attempt 1: no answer" in body
+          and "- run 250, attempt 1" not in body)
+    report.check("a receipt of an earlier attempt is named, and the gate lists the check without an answer", ok,
                  f"{result!r} {body}")
+    event = project.pull_event(newest, 250, attempt=4)
+    project.check(event)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    ok = all(f"\n- run 250, attempt {number}: {word}" in body for number, word in (
+        (1, "no answer"), (2, "**blocked**\n"), (3, "no answer"))) and body.count("no answer") == 3
+    report.check("attempts of this run that left nothing in the comment are listed too", ok, f"{result!r} {body}")
 
     # A person with write access edits the comment: the bot's next edit hides that on GitHub, so the comment says it.
     edited = "Somebody else edited this comment, so earlier answers may be missing or changed."
@@ -326,15 +335,29 @@ def review(report, venv):
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 521)
     report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
-                 line == f"### TallyLock (release): better than a baseline that had itself got worse at {worse[:8]}, "
-                 "baseline 1 commit older than the base, check passed" and "| better |" in body, f"{result!r} {body}")
+                 line == "### TallyLock (release): better, against a baseline that had itself got worse at "
+                 f"{worse[:8]}, baseline 1 commit older than the base, check passed" and "| better |" in body,
+                 f"{result!r} {body}")
+    # As many cases break as are mended: the gate's longer first line stays whole, in the comment and the summary.
+    swapped = project.pull(fail=[f"case-{number:02d}" for number in range(20, 26)])
+    result, line, body = shown(swapped, 523)
+    summary = Path(project.base/"job-523-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
+    words = ("no clear change overall, but 6 cases broke, against a baseline that had itself got worse at "
+             f"{worse[:8]}, baseline 1 commit older than the base")
+    report.check("cases that broke while the average stayed are said in the first line",
+                 line == f"### TallyLock (release): {words}, check passed" and "- `case-20`" in body
+                 and summary.startswith(f"## TallyLock release check: passed, {words}.\n")
+                 and f"; 523.1 {swapped.head} pass no-clear-change-overall -->" in body
+                 and result.outputs["verdict"] == "pass", f"{result!r} {summary[:200]} {body}")
     # GitHub no longer has any run of main: the check and the comment block, and both say what to do.
     project.forget(500, 520)
+    project.head(topic)
     result, line, body = shown(topic, 522)
     report.check("no baseline that GitHub still holds: blocked, and the comment says what to do", line
                  == "### TallyLock (release): not compared, check blocked" and "- Blocked: GitHub holds no baseline of "
-                 "the base branch" in body and "Actions, Run workflow" in body and body.count("no baseline") == 2
-                 and result.outputs["verdict"] == "blocked", f"{result!r} {body}")
+                 "the base branch" in body and "Actions, Run workflow" in body and "There is no receipt recorded by"
+                 in body and "first baseline" not in body and result.outputs["verdict"] == "blocked",
+                 f"{result!r} {body}")
 
     # A merge queue, and inputs that do not match a check.
     calls = len((project.gh/"calls.log").read_text().splitlines())
@@ -619,8 +642,10 @@ def pieces(report, venv):
         answer = (number, 1, commit if number % 5 == 0 else other, "blocked" if number % 10 == 0 else "pass", "worse"
                   if number % 10 == 0 else "better")
         text = f"### TallyLock (release): text {number}\n\n{'x' * (action.GATE_TEXT_LIMIT - 100)}\n"
+        os.environ.update({"GITHUB_RUN_ID": str(number)})
         body = action.compose("release", text, answer, body, False, False)
         limit = max(limit, len(body.encode("utf-8")))
+    os.environ.update({"GITHUB_RUN_ID": "500"})
     state = action.read_answers(body)
     dropped, answers = state["dropped"], state["answers"]
     red = [item for item in answers if item[3] == "blocked"]
@@ -631,7 +656,7 @@ def pieces(report, venv):
     listed = action.earlier_checks(body, commit)
     ok = (len(listed) == sum(item[2] == commit for item in answers)
           and sum(item[2] == "blocked" for item in listed) == 30
-          and f"\nEarlier checks of this commit: {len(listed) - 1}, 29 blocked.\n" in body
+          and f"\nEarlier checks of this commit: {len(listed) - 1}, 29 blocked, 0 without an answer.\n" in body
           and len(listed) <= 100 and [item[0] for item in listed] == sorted(item[0] for item in listed))
     report.check("the gate gets the earlier checks of this commit, oldest first; without its text they are counted", ok,
                  f"{listed} {body[-900:]}")
@@ -641,7 +666,13 @@ def pieces(report, venv):
     os.environ.update({"GITHUB_RUN_ID": "300"})
     report.check("this run's own answer is no earlier check", [300, 1, "blocked"] not in action.earlier_checks(
         body, commit) and len(action.earlier_checks(body, commit)) == len(listed) - 1)
-    os.environ.update({"GITHUB_RUN_ID": "500"})
+    # Attempts of this run that left nothing count as checks without an answer, as far as the gate's list has room.
+    os.environ.update({"GITHUB_RUN_ID": "500", "GITHUB_RUN_ATTEMPT": "1000"})
+    long = action.earlier_checks(body, commit)
+    ok = (len(long) == 100 and long[:len(listed)] == listed and long[-1] == [500, 999, "no_answer"]
+          and action.earlier_checks(None, commit)[0] == [500, 900, "no_answer"])
+    report.check("the gate's list never holds more than 100 checks, and no recorded one is left out", ok, str(long))
+    os.environ.update({"GITHUB_RUN_ATTEMPT": "1"})
     lines = body.splitlines()
     report.check("the hidden lines stay the first two", lines[0] == MARKER and lines[1].endswith(" -->")
                  and lines[2].startswith("### TallyLock (release): text 300"), str(lines[:1]))
@@ -655,6 +686,15 @@ def pieces(report, venv):
         report.check(f"the last check of the text says {'safe' if safe else 'unsafe'}: {text[:40]}",
                      action.shown_safely(head + text + "\n", "release") is safe)
     report.check("a text with another first line is unsafe", not action.shown_safely("hello\n", "release"))
+    for answer in ("worse than the anchor", "not enough runs", "the cost is not known", "the runs disagree with each "
+                   "other", "a real drop, inside your tolerance", "better overall, but 1 case broke",
+                   "no clear change overall, but 12 cases now always need a human"):
+        for ending, heading in (("passed", "passed"), ("blocked", "blocked")):
+            text = f"### TallyLock (release): {answer}, check {ending}\n\nThe text.\n"
+            shown = action.HEADING.match(f"## TallyLock release check: {heading}, {answer}.")
+            report.check(f"the first line {answer!r}, {ending}, is read whole", action.shown_safely(text, "release")
+                         and action.gate_answer(text, "release").group(1) == answer and shown
+                         and shown.group(2) == answer, text)
     # Should tallylock ever let such a text through, only the verdict line is posted.
     os.environ.update({"RUNNER_TEMP": str(WORK/"pieces"), "TL_NAME": "release"})
     state = action.State("comment")
@@ -664,6 +704,28 @@ def pieces(report, venv):
     data = {"inputs": {"name": "release", "raw": raw, "check_result": "failure"}, "base": other, "verdict": "blocked",
             "pull": {"head": commit, "base_ref": "refs/heads/@org/`x`<b>"}, "baseline": {"kind": "none"}, "blocks": []}
     verdict, word, text, by_gate = action.answer_text(state, data)
+    for event, attempt, words in (("push", 1, "run 110, started by a push."),
+                                  ("schedule", 1, "run 110, started by the schedule."),
+                                  ("workflow_dispatch", 1, "run 110, started by hand."),
+                                  ("push", 2, "run 110, attempt 2, started by hand.")):
+        at = {"kind": "branch", "run": 110, "attempt": attempt, "event": event, "commit": commit, "state": "fine"}
+        shown = action.answer_text(state, {**data, "baseline": at})[2]
+        report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
+    # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
+    for words, answer in (
+            ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),
+            ("'baseline': 'branch'", True), ("baseline: >-\n        branch", True), ("Baseline: branch", True),
+            ("baseline: ${{ vars.BASE }}", True), ("baseline: *shared", True), ("baseline: release ${{ x }}", True),
+            ("{name: a, baseline: branch}", True), ("baseline: release\n      baseline: ${{ x }}", True),
+            ("uses: ./.github/workflows/check.yml", True), ("uses: org/repo/.github/workflows/a.yaml@v1", True),
+            ("uses: ./tools/gate", True), ('"uses" : "./tools/gate"', True), ("? baseline\n      : branch", True),
+            ("", False), ("baseline: release", False), ("baseline: 'release:v1.0.0' # the old one", False),
+            ('baseline: "file:evals/base.json"', False), ("baseline: none", False), ("# baseline: branch", False),
+            ("on-no-baseline: pass\n      baseline-prereleases: true", False),
+            ("uses: owner/action@" + "a" * 40 + " # v2", False)):
+        found = action.asks_for_branch(f"jobs:\n  check:\n    with:\n      {words}\n")
+        report.check(f"main's workflow with {words!r} {'asks' if answer else 'does not ask'} for branch baselines",
+                     found is answer)
     report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word, by_gate)
                  == ("blocked", "worse", False) and text.startswith("### TallyLock (release): worse, check blocked\n")
                  and not re.search("[@<`]", outside(text)) and "not safe to show" in text, text)
@@ -694,35 +756,26 @@ def pieces(report, venv):
     for word, more, changed, expected in (
             ("better", {}, [], "better"), ("better", {"state": "first"}, [], "better"),
             ("better", {"state": None}, [], "better"),
-            ("better", {"state": "worse"}, [], "better than a baseline that had itself got worse at aaaaaaaa"),
+            ("better", {"state": "worse"}, [], "better, against a baseline that had itself got worse at aaaaaaaa"),
+            *((word, {"state": "worse"}, [], f"{word}, against a baseline that had itself got worse at aaaaaaaa")
+              for word in ("no clear change", "not enough runs", "worse than the anchor",
+                           "no clear change overall, but 2 cases broke")),
+            ("no clear change", {"state": "worse", "behind": 1}, ["the lock"], "this pull request changes the check "
+             "itself, against a baseline that had itself got worse at aaaaaaaa, baseline 1 commit older than the base"),
+            ("not compared", {"state": "worse"}, [], "not compared"),
+            ("no clear change", {"state": "unknown"}, [], "no clear change"),
             ("better", {"state": "unknown"}, [],
-             "better than a baseline that could not be compared itself at aaaaaaaa"),
+             "better, against a baseline that could not be compared itself at aaaaaaaa"),
             ("worse", {"state": "worse"}, [], "worse"),
             ("no clear change", {"behind": 3}, [], "no clear change, baseline 3 commits older than the base"),
-            ("better", {"state": "worse"}, ["the lock"], "this pull request changes the check itself"),
+            ("no clear change overall, but 1 case broke", {}, ["the lock"],
+             "this pull request changes the check itself, and 1 case broke"),
+            ("better", {"state": "fine"}, ["the lock"], "this pull request changes the check itself"),
             ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself"),
             ("worse than the anchor", {}, ["the lock"],
              "worse than the anchor, and this pull request changes the check itself")):
         found = action.headline(word, {**at, **more}, changed)
         report.check(f"headline for {word}, {more}, {changed}", found == expected, found)
-
-    # A gate that words its sentences in another way: an error, never a comment that names the wrong baseline.
-    no_baseline = {"reasons": [{"code": "no_baseline", "detail": action.FIRST_ADOPTION}]}
-    for kind, found, texts, code in (
-            ("branch", {"baseline": {}, "reasons": []}, [action.FILE_LINE, action.FILE_TRUST], None),
-            ("branch", {"baseline": {"plan_id": "x"}}, [action.FILE_LINE, action.FILE_TRUST], None),
-            ("branch", {"baseline": {"plan_id": "x"}}, [action.FILE_LINE, "The baseline is a file."], 5),
-            ("branch", {"baseline": {"plan_id": "x"}}, ["Baseline: a file", action.FILE_TRUST], 5),
-            ("branch_missing", no_baseline, [action.FIRST_ADOPTION], None),
-            ("branch_missing", no_baseline, ["Nothing yet."], 5),
-            ("branch_missing", {"reasons": [{"code": "candidate_not_valid"}]}, ["Broken."], None)):
-        try:
-            action.reword(texts, action.branch_wording({**at, "kind": kind}, found))
-            stopped = None
-        except action.Stop as stop:
-            stopped = stop.code
-        report.check(f"{kind} with {len(texts)} texts that start with {texts[-1][:22]!r}: exit {code}", stopped == code,
-                     str(stopped))
 
     # Every command has a time limit but the eval, and one that is stopped is a failure like any other.
     usual, action.OTHER_LIMIT = action.OTHER_LIMIT, 1

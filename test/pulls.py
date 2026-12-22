@@ -42,7 +42,7 @@ class Pull:
 
 class Project:
     def __init__(self, work, name, venv, names=None, private=False):
-        self.base, self.venv, self.count, self.ended = work/name, venv, 0, {}
+        self.base, self.venv, self.count, self.published, self.ended = work/name, venv, 0, 0, {}
         self.repo = h.make_fixture(self.base/"repo", h.ROOT/"test"/"fixture-noise")
         self.bare = self.base/"server"/"owner"/"demo.git"
         self.bare.mkdir(parents=True)
@@ -161,11 +161,15 @@ class Project:
                     archive.writestr(key, content)
             data = out.getvalue()
         items, run = self.kept("artifacts.json", []), self.kept("runs.json", {})[str(run_id)]
-        number = max((item["id"] for item in items), default=5000) + 1
+        # On GitHub a newer artifact can have a lower ID. Here it always has.
+        self.published += 1
+        number = 50000 - self.published
+        made = f"2026-12-01T{self.published // 3600:02d}:{self.published // 60 % 60:02d}:{self.published % 60:02d}Z"
         (self.gh/"zips").mkdir(exist_ok=True)
         (self.gh/"zips"/str(number)).write_bytes(data)
         items.append({"id": number, "run": int(run_id), "name": f"tallylock-{name}", "size_in_bytes": len(data),
-                      "expired": False, "digest": f"sha256:{hashlib.sha256(data).hexdigest()}", "workflow_run": {
+                      "expired": False, "created_at": made,
+                      "digest": f"sha256:{hashlib.sha256(data).hexdigest()}", "workflow_run": {
                           "id": int(run_id), "repository_id": 1, "head_repository_id": run.get("repository", 1),
                           "head_branch": run["head_branch"], "head_sha": run["head_sha"], **(record or {})}, **values})
         self.keep("artifacts.json", items)
