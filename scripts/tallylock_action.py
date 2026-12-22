@@ -1028,17 +1028,19 @@ def check_baseline(st):
 
 def baselines_before(st, inp, candidate, tallylock, token):
     """[what the branch recorded before this commit, what another run of this commit recorded]. A run on the base branch
-    is compared with both, so that a later pull request can say what its own baseline was worth. Nothing here stops the
-    run from being recorded."""
+    is compared with both, so that a later pull request can say what its own baseline was worth. A run by hand is
+    compared with automatic runs only, so that nobody can step down from one to the next. Nothing here stops the run
+    from being recorded."""
     name, ref, parent, found = inp["name"], env("GITHUB_REF"), commit_of(f"{candidate}^1"), []
+    mine = by_hand({"event": env("GITHUB_EVENT_NAME"), "attempt": int(env("GITHUB_RUN_ATTEMPT"))})
     for older in (True, False):
         try:
             if not older:
                 item = baseline_at(st, inp, name, tallylock, Runs(token, name), ref.removeprefix("refs/heads/"),
-                                   candidate)
+                                   candidate, automatic=mine)
             else:
                 item = parent and recorded_baseline(st, inp, name, token, tallylock, Commits(True, token), ref, parent,
-                                                    parent)
+                                                    parent, automatic=mine)
         except Stop as stop:
             if stop.code == 2:
                 raise
