@@ -113,6 +113,7 @@ In the comment:
 | First line | What it means | Check |
 |---|---|---|
 | worse | A drop that noise does not explain. The broken cases are listed | blocks |
+| worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
 | no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
 | better | A rise that noise does not explain, and nothing got worse | passes |
 | not enough runs | The check could not have seen a real loss. It does not say that something got worse | blocks |
@@ -126,7 +127,7 @@ The first line also says what limits the answer:
 - "better than a baseline that had itself got worse at" a commit: the last push to `main` was itself worse than the one before it.
 - "baseline 3 commits older than the base": the newer commits on `main` have no recorded plan.
 
-There is one comment for each gate `name`, updated in place. It answers only for the commit it names. Other answers for the same commit stay in it as lines, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name`, updated in place. It answers only for the commit it names. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 ### Required checks
 

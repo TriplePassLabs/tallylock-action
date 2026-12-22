@@ -133,10 +133,10 @@ def records(path, args):
     parts, runs = path.split("/"), stored("runs.json", {})
     if parts[0] == "pulls" and len(parts) == 2:
         out(pull(parts[1]))
-    if parts[0] == "pulls":
-        files = stored("pulls.json", {})[parts[1]]["files"]
+    if parts[0] in ("pulls", "issues"):
+        items = stored("comments.json", []) if parts[0] == "issues" else stored("pulls.json", {})[parts[1]]["files"]
         size = int(os.environ.get("MOCK_GH_PAGE", "100"))
-        out([files[index:index + size] for index in range(0, len(files), size)] or [[]])
+        out([items[index:index + size] for index in range(0, len(items), size)] or [[]])
     if parts[:2] == ["actions", "workflows"]:
         found = [run for run in runs.values() if run["path"].split("@")[0].endswith("/" + parts[2])
                  and run["event"] == "push"]
@@ -172,7 +172,7 @@ def api(args):
     path = next(item for item in args if not item.startswith("--")).split("?")[0]
     releases = load()
     prefix = f"repos/{REPO}"
-    if path.startswith((f"{prefix}/actions/", f"{prefix}/pulls/")):
+    if path.startswith((f"{prefix}/actions/", f"{prefix}/pulls/", f"{prefix}/issues/")):
         records(path[len(prefix) + 1:], args)
     if path == prefix:
         private = os.environ.get("MOCK_GH_PRIVATE", "true") == "true"

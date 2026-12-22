@@ -29,8 +29,8 @@ REFUSED = ["line one\nline two\n# heading", "right to left \u202e txet \u2066x\u
 
 
 def visible(body):
-    """The comment without its hidden lines."""
-    return body.split("\n", 2)[2].replace("\n<!-- tallylock-action earlier -->\n", "\n")
+    """The comment without its two hidden lines."""
+    return body.split("\n", 2)[2]
 
 
 def outside(body):
@@ -118,7 +118,7 @@ def life(report, venv):
     now = project.comments()
     body = now[-1]["body"]
     ok = (result.code == 0 and len(now) == 5 and "no clear change, check passed" in visible(body).splitlines()[0]
-          and f"commit {topic.head[:8]}" in body and "Other answers for this commit" not in body
+          and f"commit {topic.head[:8]}" in body and "Earlier checks of this commit" not in body
           and "Earlier commits of this pull request: 1 answer for 1 commit, 1 blocked." in body
           and len(project.calls("POST")) == 2)
     report.check("a new commit updates the same comment instead of adding one", ok, f"{result!r} {body}")
@@ -132,10 +132,10 @@ def life(report, venv):
     project.check(event)
     result = project.comment(event)
     body = project.comments()[-1]["body"]
-    ok = ("check passed" in visible(body).splitlines()[0] and "Other answers for this commit: 1, 1 blocked." in body
-          and "- worse, check blocked: [run 210, attempt 1](https://github.invalid/owner/demo/actions/runs/210/"
-              "attempts/1)" in body)
-    report.check("a re-run that passes keeps the earlier red answer as a line", ok, f"{result!r} {body}")
+    ok = ("check passed" in visible(body).splitlines()[0] and body.count("Earlier checks of this commit") == 1
+          and "\n\nEarlier checks of this commit:\n\n- run 210, attempt 1: **blocked**\n\n" in body)
+    report.check("a re-run that passes keeps the earlier red answer as a line, written once and by the gate", ok,
+                 f"{result!r} {body}")
 
     # Another commit, then back to the red one: the answers for it are still known.
     other = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("in between\n"))
@@ -148,7 +148,8 @@ def life(report, venv):
     project.check(event)
     project.comment(event)
     body = project.comments()[-1]["body"]
-    ok = ("Other answers" not in between and "Other answers for this commit: 2, 1 blocked." in body
+    ok = ("Earlier checks of this commit" not in between
+          and "- run 210, attempt 1: **blocked**\n- run 210, attempt 2: passed\n\n" in body
           and "Earlier commits of this pull request: 4 answers for 3 commits, 2 blocked." in between)
     report.check("going back to an earlier commit brings its earlier answers back", ok, f"{between}\n{body}")
 
@@ -157,13 +158,12 @@ def life(report, venv):
     newer, older = project.pull_event(topic, 221), project.pull_event(topic, 220)
     project.check(newer)
     project.comment(newer)
-    before = project.comments()[-1]["body"]
     project.check(older, env={"FIXTURE_FAIL": json.dumps(SIX)})
     result = project.comment(older)
     body = project.comments()[-1]["body"]
-    ok = (visible(body).splitlines()[0] == visible(before).splitlines()[0] and "runs/221/attempts/1#artifacts" in body
-          and "- worse, check blocked: [run 220, attempt 1]" in body and result.outputs["verdict"] == "blocked")
-    report.check("an older run that finishes last adds a line and does not replace the newer answer", ok,
+    ok = ("worse, check blocked" in visible(body).splitlines()[0] and "runs/220/attempts/1#artifacts" in body
+          and "\n- run 221, attempt 1: passed\n" in body and result.outputs["verdict"] == "blocked")
+    report.check("an older run that answers last is shown, and the newer answer stays as a line", ok,
                  f"{result!r} {body}")
 
     # The head moved while this run was busy.
@@ -201,8 +201,8 @@ def life(report, venv):
     result = project.comment(event)
     body = project.comments()[-1]["body"]
     ok = ("The receipt is from attempt 1 of this run." in body
-          and "Attempts of this run that left no answer here: 1." in body)
-    report.check("a receipt of an earlier attempt is named, and so is an attempt without an answer", ok,
+          and "Earlier checks of this commit that left no answer here: 2." in body)
+    report.check("a receipt of an earlier attempt is named, and checks without an answer are counted", ok,
                  f"{result!r} {body}")
 
     # A person with write access edits the comment: the bot's next edit hides that on GitHub, so the comment says it.
@@ -223,13 +223,13 @@ def life(report, venv):
     result = project.comment(project.pull_event(newest, 261))
     report.check("and it still says so after the action's own next edit", edited in project.comments()[-1]["body"],
                  f"{result!r}")
-    edit_by(BOT, lambda text: text.replace("answers: shown=", "answers: shown=x"))
+    edit_by(BOT, lambda text: text.replace("answers: dropped=", "answers: dropped=x"))
     event = project.pull_event(newest, 262)
     project.check(event)
     result = project.comment(event)
     body = project.comments()[-1]["body"]
     report.check("a hidden line that cannot be read counts as edited", result.code == 0
-                 and len(project.comments()) == 5 and "Other answers" not in body and edited in body,
+                 and len(project.comments()) == 5 and "Earlier checks" not in body and edited in body,
                  f"{result!r} {body}")
 
 
@@ -282,7 +282,7 @@ def review(report, venv):
     options = {"min-detectable": "0.5", "on-unclear": "block"}
     result, line, body = shown(topic, 505, options, options)
     report.check("every option that is not the default is printed", "no clear change" in line
-                 and "`on-unclear: block`, `min-detectable: 0.5`, `require-timestamp: false`." in body,
+                 and "`require-timestamp: false`, `on-unclear: block`, `min-detectable: 0.5`." in body,
                  f"{result!r} {body}")
 
     # The base branch itself got worse, and two commits later nothing was recorded.
@@ -291,9 +291,9 @@ def review(report, venv):
     project.commit("not recorded")
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 511)
-    report.check("better than a weak push is not called better", line == "### TallyLock (release): better than a "
-                 f"baseline that had itself got worse at {worse[:8]}, baseline 1 commit older than the base, check "
-                 "passed" and "| better |" not in body and "| not worse |" in body, f"{result!r} {body}")
+    report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
+                 line == f"### TallyLock (release): better than a baseline that had itself got worse at {worse[:8]}, "
+                 "baseline 1 commit older than the base, check passed" and "| better |" in body, f"{result!r} {body}")
     # GitHub no longer has the run, and the commit is not old: the check and the comment block.
     project.run_record(510, jobs=None)
     result, line, body = shown(topic, 512)
@@ -450,15 +450,17 @@ def trouble(report, venv):
     faults()
 
     # Another job of this pull request creates its comment between our list and our create.
-    rival = (f"{MARKER}\n<!-- tallylock-action answers: shown=390.1 dropped=0.0 edited=0; 390.1 {topic.head} blocked "
-             "worse -->\nx")
+    rival = f"{MARKER}\n<!-- tallylock-action answers: dropped=0.0 edited=0; 390.1 {topic.head} blocked worse -->\nx"
     (project.gh/"comments.json").unlink(missing_ok=True)
     (project.gh/"race.json").write_text(json.dumps(rival))
     result = project.comment(event, label="race")
     now = project.comments()
-    ok = (result.code == 0 and len(now) == 1 and now[0]["id"] == 101 and "1, 1 blocked" in now[0]["body"]
-          and len(project.calls("DELETE")) == 1)
-    report.check("two jobs that create at once end with one comment that has both answers", ok, f"{result!r} {now}")
+    ok = (result.code == 0 and len(now) == 1 and now[0]["id"] == 101
+          and "\n\nEarlier checks of this commit:\n\n- run 390, attempt 1: **blocked**\n" in now[0]["body"]
+          and "worse, check blocked" in visible(now[0]["body"]).splitlines()[0]
+          and len(project.calls("DELETE")) == 1 and result.state["posted"] == "posted")
+    report.check("two jobs that create at once end with one comment: the gate runs again and lists the other answer",
+                 ok, f"{result!r} {now}")
 
     project.comment(event, label="before-graphql")
     faults({"call": "GRAPHQL", "error": "gh: HTTP 502: Bad Gateway", "times": 1})
@@ -511,7 +513,8 @@ def readme(report, venv):
     text = (h.ROOT/"README.md").read_text()
     first = re.search(r"```yaml\n(.*?)```", text, re.S).group(1)
     given = {}
-    for kind, body in re.findall(r"uses: TriplePassLabs/tallylock-action(/[a-z]+)?@\S+ # \S+\n((?:        .*\n)*)", first):
+    step = r"uses: TriplePassLabs/tallylock-action(/[a-z]+)?@\S+ # \S+\n((?:        .*\n)*)"
+    for kind, body in re.findall(step, first):
         pairs = re.findall(r"^          ([a-z-]+): (.*)$", body, re.M)
         given[kind or "/check"] = {key: value[1:-1] if value.startswith("'") else value for key, value in pairs}
     lock_command = re.search(r"^   (tallylock lock new .*)$", text, re.M).group(1)
@@ -550,18 +553,30 @@ def pieces(report, venv):
         # Every tenth answer is a red one for this commit. All others passed, on another commit or this one.
         answer = (number, 1, commit if number % 5 == 0 else other, "blocked" if number % 10 == 0 else "pass", "worse"
                   if number % 10 == 0 else "better")
-        body = action.compose("release", f"### TallyLock (release): text {number}\n\n{'long line ' * 9000}\n", answer,
-                              body)
+        text = f"### TallyLock (release): text {number}\n\n{'x' * (action.GATE_TEXT_LIMIT - 100)}\n"
+        body = action.compose("release", text, answer, body, False, False)
         limit = max(limit, len(body.encode("utf-8")))
     state = action.read_answers(body)
-    shown, dropped, answers = state["shown"], state["dropped"], state["answers"]
+    dropped, answers = state["dropped"], state["answers"]
     red = [item for item in answers if item[3] == "blocked"]
-    ok = (len(answers) == 100 and dropped == (200, 0) and shown == (300, 1) and len(red) == 30 and limit <= 60000
-          and not state["edited"] and "no longer kept: 200, 0 blocked." in body
-          and "Other answers for this commit" in body and "29 blocked" in body and "- and " in body
-          and "The rest was cut to fit a comment" in body)
+    ok = (len(answers) == 100 and dropped == (200, 0) and answers[-1][0] == 300 and len(red) == 30 and limit < 60000
+          and not state["edited"] and "no longer kept: 200, 0 blocked." in body)
     report.check("300 answers: the comment stays under the limit and no red answer is dropped for a green one", ok,
-                 f"{len(answers)} {dropped} {shown} {len(red)} {limit} {body[-900:]}")
+                 f"{len(answers)} {dropped} {len(red)} {limit} {body[-900:]}")
+    listed = action.earlier_checks(body, commit)
+    ok = (len(listed) == sum(item[2] == commit for item in answers)
+          and sum(item[2] == "blocked" for item in listed) == 30
+          and f"\nEarlier checks of this commit: {len(listed) - 1}, 29 blocked.\n" in body
+          and len(listed) <= 100 and [item[0] for item in listed] == sorted(item[0] for item in listed))
+    report.check("the gate gets the earlier checks of this commit, oldest first; without its text they are counted", ok,
+                 f"{listed} {body[-900:]}")
+    again = action.compose("release", text, answer, body, False, True)
+    report.check("with the gate's text they are not shown twice", "Earlier checks of this commit" not in again
+                 and "Earlier commits of this pull request" in again, again[-900:])
+    os.environ.update({"GITHUB_RUN_ID": "300"})
+    report.check("this run's own answer is no earlier check", [300, 1, "blocked"] not in action.earlier_checks(
+        body, commit) and len(action.earlier_checks(body, commit)) == len(listed) - 1)
+    os.environ.update({"GITHUB_RUN_ID": "500"})
     lines = body.splitlines()
     report.check("the hidden lines stay the first two", lines[0] == MARKER and lines[1].endswith(" -->")
                  and lines[2].startswith("### TallyLock (release): text 300"), str(lines[:1]))
@@ -583,15 +598,33 @@ def pieces(report, venv):
     raw = {**action.POLICY_INPUTS, "baseline": "file:a`b @org\n.json"}
     data = {"inputs": {"name": "release", "raw": raw}, "pull": {"head": commit, "base_ref": "refs/heads/@org/`x`<b>"},
             "base": other, "baseline": {"kind": "none"}, "verdict": "blocked", "blocks": []}
-    verdict, word, text = action.answer_text(state, data)
-    report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word)
-                 == ("blocked", "worse") and text.startswith("### TallyLock (release): worse, check blocked\n")
+    verdict, word, text, by_gate = action.answer_text(state, data)
+    report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word, by_gate)
+                 == ("blocked", "worse", False) and text.startswith("### TallyLock (release): worse, check blocked\n")
                  and not re.search("[@<`]", outside(text)) and "not safe to show" in text, text)
     report.check("branch names and options from the workflow stay inside code spans", "merged into ``@org/`x`<b>`` at"
                  in text and "``baseline: file:a`b @org\\n.json``" in text, text)
-    verdict, word, text = action.answer_text(state, {**data, "blocks": ["branch_baseline_not_found"]})
+    verdict, word, text, _ = action.answer_text(state, {**data, "blocks": ["branch_baseline_not_found"]})
     report.check("a reason the action adds changes the verdict line", text.startswith(
         "### TallyLock (release): not compared, check blocked\n") and verdict == "blocked", text)
+    for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
+        state.path("comment.md").write_text(head + "x" * size)
+        verdict, word, text, by_gate = action.answer_text(state, data)
+        report.check(f"a text of {len(head) + size} bytes is {'kept' if kept else 'left out'}", by_gate is kept
+                     and ("xxx" in text) is kept and word == "worse" and ("too long" in text) is not kept, text[:300])
+    # A second round that finds yet another answer gives up.
+    state.save({**data, "posted": "again", "earlier": []})
+    os.environ["TL_TOKEN"] = "none"
+    action.post_once = lambda *_: ("again", [[1, 1, "blocked"]])
+    state.path("comment.md").write_text(head + "fine\n")
+    data["pull"].update(number=7, fork=False)
+    state.save({**data, "posted": "again", "earlier": []})
+    try:
+        action.comment_post(state)
+        stopped = None
+    except action.Stop as stop:
+        stopped = stop.code
+    report.check("a job that never gets a quiet moment stops with exit 5", stopped == 5, str(stopped))
     at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "old": False, "state": "fine"}
     for word, more, changed, expected in (
             ("better", {}, [], "better"), ("better", {"state": "first"}, [], "better"),
@@ -604,7 +637,9 @@ def pieces(report, venv):
             ("no clear change", {"old": True, "behind": 3}, [],
              "no clear change, against a baseline too old to confirm, baseline 3 commits older than the base"),
             ("better", {"state": "worse"}, ["the lock"], "this pull request changes the check itself"),
-            ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself")):
+            ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself"),
+            ("worse than the anchor", {}, ["the lock"],
+             "worse than the anchor, and this pull request changes the check itself")):
         found = action.headline(word, {**at, **more}, changed)
         report.check(f"headline for {word}, {more}, {changed}", found == expected, found)
 

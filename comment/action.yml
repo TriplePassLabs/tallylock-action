@@ -192,6 +192,21 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment post
+    - name: Compare again, when another job answered in between
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment gate
+    - name: Write that comment
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment post
     - name: Write the job summary and set the outputs
       id: final
       if: always()

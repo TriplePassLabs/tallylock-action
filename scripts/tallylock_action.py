@@ -1768,7 +1768,7 @@ def check_gate(st):
     inp, baseline, anchor = data["inputs"], data["baseline"], data.get("anchor")
     store = data.get("store") or {}
     name = inp["name"]
-    context = {**run_context(data["candidate"], baseline),
+    context = {**run_context(data["candidate"], baseline, inp["rule"]),
                "ledger_store": store_description(inp, data.get("content"))}
     options = ["--summary-md", st.path("summary.md"), "--on-earlier-blocked", inp["on_earlier_blocked"]]
     kind = baseline["kind"]
@@ -1817,13 +1817,14 @@ def push_state(st, data, context):
     return {"state": state, "commit": before["commit"]}
 
 
-def run_context(candidate, baseline):
-    """The declared --context of this run and its baseline."""
+def run_context(candidate, baseline, rule):
+    """The declared --context of this run and its baseline. Only the noise rule knows receipt_url."""
     page = run_url()
-    return {"repository": env("GITHUB_REPOSITORY") or None, "ref": env("GITHUB_REF") or None, "sha": candidate,
-            "run_id": env("GITHUB_RUN_ID") or None, "run_attempt": env("GITHUB_RUN_ATTEMPT") or None,
-            "run_url": page, "receipt_url": page and f"{page}#artifacts", "event": env("GITHUB_EVENT_NAME") or None,
-            "baseline_tag": baseline.get("tag"), "baseline_immutable": baseline.get("immutable")}
+    context = {"repository": env("GITHUB_REPOSITORY") or None, "ref": env("GITHUB_REF") or None, "sha": candidate,
+               "run_id": env("GITHUB_RUN_ID") or None, "run_attempt": env("GITHUB_RUN_ATTEMPT") or None,
+               "run_url": page, "event": env("GITHUB_EVENT_NAME") or None, "baseline_tag": baseline.get("tag"),
+               "baseline_immutable": baseline.get("immutable")}
+    return {**context, "receipt_url": page and f"{page}#artifacts"} if rule == "noise" else context
 
 
 def gate_run(st, tallylock, receipt, policy, name, baseline, anchor, candidate, context, options, record=False):
@@ -1904,7 +1905,7 @@ def headline(word, baseline, changed):
     """The gate's answer with what limits it (A-2): fixed words, commit IDs and a number."""
     old, state = baseline.get("old"), baseline.get("state")
     if changed:
-        text = ("worse, and this" if word == "worse" else "this") + " pull request changes the check itself"
+        text = (f"{word}, and this" if word.startswith("worse") else "this") + " pull request changes the check itself"
     elif word == "better" and old:
         text = "not worse"
     elif word == "better" and state in ("worse", "unknown"):
@@ -2570,14 +2571,12 @@ def attach_outputs(st):
 # Comment (0.3 A-3 to A-6). This job runs no code of the pull request. It takes one file from the check's artifact, the
 # candidate receipt, and decides everything else itself.
 
-EARLIER = "<!-- tallylock-action earlier -->"
-STATE_RE = re.compile(r"<!-- tallylock-action answers: shown=([0-9]{1,20})\.([0-9]{1,4}) dropped=([0-9]{1,9})\."
-                      r"([0-9]{1,9}) edited=([01])(.*) -->")
+STATE_RE = re.compile(r"<!-- tallylock-action answers: dropped=([0-9]{1,9})\.([0-9]{1,9}) edited=([01])(.*) -->")
 ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})")
 VERDICT_WORDS = {"pass": "passed", "blocked": "blocked", "error": "did not complete"}
-ANSWERS_KEPT, ANSWERS_LISTED = 100, 10
-# GitHub takes 65,536 characters. Counting bytes keeps well under that.
-COMMENT_LIMIT = 60000
+ANSWERS_KEPT = 100
+# GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 20,000.
+GATE_TEXT_LIMIT = 40000
 RECEIPT_LIMIT = 16 * 1024 * 1024
 COMMENT_NOTES = ("anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found", "artifact_refused")
 
@@ -2632,7 +2631,8 @@ def comment_resolve(st):
     git_init(commits)
     fetch_commits(commits, [f"{candidate}:{TESTED_REF}", "refs/tags/*:refs/tags/*"], token, "--filter=tree:0")
     base = base_commit(candidate, pull, commits)
-    st.update(base=base, changed=pull_changes(inp, pull["number"], token))
+    st.update(base=base, changed=pull_changes(inp, pull["number"], token),
+              earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token))
     try:
         store = (open_store(st.path("store"), inp["ledger_branch"], token) if inp["ledger_store"] == "branch"
                  else Store(None))
@@ -2665,6 +2665,13 @@ def pull_changes(inp, number, token):
     return changed
 
 
+def answered_before(name, pull, token):
+    """The earlier checks of this commit, from our own comment."""
+    pages = api_or_missing(f"issues/{pull['number']}/comments?per_page=100", token, "--paginate", "--slurp") or []
+    own = own_comments(pages, name)
+    return earlier_checks(own[0]["body"] if own else None, pull["head"])
+
+
 def artifact_receipt(st, name):
     """The one receipt file of the check's artifact, or None. No other file of the artifact is read."""
     folder = temp_root()/"tallylock-comment"/name/"artifact"
@@ -2688,19 +2695,23 @@ def receipt_attempt(receipt):
 
 
 def comment_gate(st):
-    """tallylock gate on the candidate receipt, in this job and without a token."""
+    """tallylock gate on the candidate receipt, in this job and without a token. It runs a second time when another
+    job answered for this commit after our comment was read (post_once), because only the gate lists earlier checks."""
     data = st.load()
-    if data.get("stopped"):
+    if data.get("stopped") or data.get("posted") not in (None, "again"):
         return
     inp, baseline, tree = data["inputs"], data["baseline"], data.get("tree")
     receipt = artifact_receipt(st, inp["name"])
     if receipt is None:
         return
-    options = ["--comment-md", st.path("comment.md")]
+    verdicts = [{"run_id": run_id, "run_attempt": attempt, "verdict": verdict}
+                for run_id, attempt, verdict in data["earlier"]]
+    st.path("earlier-verdicts.json").write_text(json.dumps(verdicts), encoding="utf-8")
+    options = ["--comment-md", st.path("comment.md"), "--earlier-verdicts", st.path("earlier-verdicts.json")]
     if tree and baseline["kind"] != "branch_missing":
         options += ["--store", tree]
     result = gate_run(st, data["tallylock"], receipt, inp, inp["name"], baseline, data["anchor"], env("GITHUB_SHA"),
-                      run_context(env("GITHUB_SHA"), baseline), options)
+                      run_context(env("GITHUB_SHA"), baseline, inp["rule"]), options)
     if result.returncode not in (0, 3):
         raise Stop(5, None, "TallyLock could not run the gate. See the step log.")
     blocks = missing_baseline_blocks(st, inp, baseline)
@@ -2758,10 +2769,12 @@ def chosen_options(raw):
 
 
 def answer_text(st, data):
-    """(verdict, word, text): this job's answer, without the earlier ones."""
+    """(verdict, word, text, by_gate): this job's answer, and whether its text is the gate's own. Only the first line
+    of that is replaced: tallylock gate cannot know what limits the answer."""
     inp, pull, baseline, changed = data["inputs"], data["pull"], data.get("baseline") or {}, data.get("changed") or []
     name, verdict, path = inp["name"], data.get("verdict"), st.path("comment.md")
     notes = [NOTES[key] for key in COMMENT_NOTES if key in data.get("notes", [])]
+    by_gate = False
     if data.get("stopped"):
         verdict, word = "blocked", "not compared"
         body = SENTENCES[data["stopped"]]
@@ -2774,10 +2787,9 @@ def answer_text(st, data):
         first, _, body = text.partition("\n")
         match = re.search(r": ([a-z ]{1,24}), check [a-z]+\Z", first)
         word = "not compared" if data["blocks"] or not match else match.group(1)
-        if headline(word, baseline, changed) != word:
-            body = body.replace("| better |", "| not worse |")
-        if not shown_safely(text, name):
-            body = ("The details were left out, because they held text that is not safe to show in a comment. The job "
+        by_gate = shown_safely(text, name) and len(text.encode("utf-8")) <= GATE_TEXT_LIMIT
+        if not by_gate:
+            body = ("The details were left out, because they are too long or not safe to show in a comment. The job "
                     "summary of the check has them.")
         body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]), body.strip("\n")])
     heading = f"### TallyLock ({name}): {headline(word, baseline, changed)}, check {VERDICT_WORDS[verdict]}"
@@ -2799,7 +2811,7 @@ def answer_text(st, data):
     options = chosen_options(inp["raw"])
     if options:
         notes.append(f"Options that are not the default: {', '.join(options)}.")
-    return verdict, word, "\n\n".join([heading, body, *notes, " ".join(facts)]) + "\n"
+    return verdict, word, "\n\n".join([heading, body, *notes, " ".join(facts)]) + "\n", by_gate
 
 
 def marker(name):
@@ -2811,86 +2823,73 @@ def first_line(body):
 
 
 def read_answers(body):
-    """The hidden second line of our own comment: the answer that is shown, how many were dropped and how many of
-    those had blocked, whether somebody else ever edited the comment, and the answers. A line that cannot be read
-    counts as edited."""
+    """The hidden second line of our own comment: how many answers were dropped and how many of those had blocked,
+    whether somebody else ever edited the comment, and the answers, oldest first. A line that cannot be read counts as
+    edited."""
     second = (body or "").replace("\r", "").split("\n")[1:2]
     match = STATE_RE.fullmatch(second[0]) if second else None
     if not match:
-        return {"shown": None, "dropped": (0, 0), "edited": body is not None, "answers": []}
-    found = [ANSWER_RE.fullmatch(item) for item in match.group(6).split("; ")[1:]]
-    return {"shown": (int(match.group(1)), int(match.group(2))), "dropped": (int(match.group(3)), int(match.group(4))),
-            "edited": match.group(5) == "1" or None in found,
+        return {"dropped": (0, 0), "edited": body is not None, "answers": []}
+    found = [ANSWER_RE.fullmatch(item) for item in match.group(4).split("; ")[1:]]
+    return {"dropped": (int(match.group(1)), int(match.group(2))), "edited": match.group(3) == "1" or None in found,
             "answers": [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5)) for item in found if item]}
 
 
-def compose(name, text, answer, body, edited=False):
-    """The whole comment. body is our comment as it stands, or None. Two answers for one commit: the text of the
-    newest run and attempt is shown, whoever finishes last, and the others stay as lines."""
+def earlier_checks(body, commit):
+    """[[run, attempt, verdict], ...]: what tallylock gate lists as earlier checks of this commit."""
+    me = [int(env("GITHUB_RUN_ID")), int(env("GITHUB_RUN_ATTEMPT"))]
+    return [[*item[:2], item[3]] for item in read_answers(body)["answers"]
+            if item[2] == commit and [*item[:2]] != me and item[3] != "error"]
+
+
+def compose(name, text, answer, body, edited, by_gate):
+    """The whole comment. body is our comment as it stands, or None. by_gate says that the text is the gate's own and
+    lists the earlier checks of this commit already."""
     state = read_answers(body)
-    shown, dropped, edited = state["shown"], state["dropped"], edited or state["edited"]
-    answers = sorted({**{item[:2]: item for item in state["answers"]}, answer[:2]: answer}.values())
-    newest = max(item for item in answers if item[2] == answer[2])
-    if newest[:2] != answer[:2] and newest[:2] == shown:
-        text = body.replace("\r", "").split("\n", 2)[2].rpartition(f"\n{EARLIER}\n")[0] or text
-    else:
-        shown = answer[:2]
-    while len(answers) > ANSWERS_KEPT:
-        spare = [item for item in answers if item[:2] not in (shown, answer[:2])]
-        gone = next((item for item in spare if item[3] == "pass"), spare[0])
+    dropped, edited = state["dropped"], edited or state["edited"]
+    answers = [item for item in state["answers"] if item[:2] != answer[:2]]
+    while len(answers) >= ANSWERS_KEPT:
+        gone = next((item for item in answers if item[3] == "pass"), answers[0])
         answers.remove(gone)
         dropped = (dropped[0] + 1, dropped[1] + (gone[3] == "blocked"))
-    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}" for run, attempt, commit, verdict, word in answers)
-    head = (f"{marker(name)}\n<!-- tallylock-action answers: shown={shown[0]}.{shown[1]} dropped={dropped[0]}."
-            f"{dropped[1]} edited={int(edited)}{listed} -->\n")
-    tail = f"\n{EARLIER}\n" + earlier_answers(shown, dropped, edited, answers, answer[2])
-    return head + cut(text.rstrip("\n"), COMMENT_LIMIT - len((head + tail).encode("utf-8"))) + tail
+    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}"
+                     for run, attempt, commit, verdict, word in [*answers, answer])
+    head = (f"{marker(name)}\n<!-- tallylock-action answers: dropped={dropped[0]}.{dropped[1]} edited={int(edited)}"
+            f"{listed} -->\n")
+    return head + text + other_answers(answers, answer, dropped, edited, by_gate)
 
 
 def counted(count, noun):
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
-def earlier_answers(shown, dropped, edited, answers, commit):
-    """A-5: a line for each other answer for the same commit, blocked ones first, so a re-run hides nothing, and one
-    line for the earlier commits of the pull request, so a new commit hides nothing either."""
-    others = [item for item in answers if item[2] == commit and item[:2] != shown]
-    before = [item for item in answers if item[2] != commit]
+def other_answers(answers, answer, dropped, edited, by_gate):
+    """What tallylock gate cannot know: the earlier commits of the pull request, so a new commit hides no red answer,
+    and checks that gave no answer. When the gate did not write the text, the earlier checks of this commit too."""
+    same = [item for item in answers if item[2] == answer[2]]
+    before = [item for item in answers if item[2] != answer[2]]
     known = {item[:2] for item in answers}
-    lost = [attempt for attempt in range(1, min(shown[1], 1000)) if (shown[0], attempt) not in known]
-    parts, rows = [], []
-    server = env("GITHUB_SERVER_URL", "https://github.com")
-    for run_id, attempt, _, verdict, word in sorted(others, key=lambda item: (item[3] != "blocked", -item[0],
-                                                                             -item[1]))[:ANSWERS_LISTED]:
-        name = f"run {run_id}, attempt {attempt}"
-        if server.startswith("https://"):
-            name = f"[{name}]({server}/{env('GITHUB_REPOSITORY')}/actions/runs/{run_id}/attempts/{attempt})"
-        rows.append(f"- {word.replace('-', ' ')}, check {VERDICT_WORDS[verdict]}: {name}")
-    if len(others) > ANSWERS_LISTED:
-        rows.append(f"- and {len(others) - ANSWERS_LISTED} more")
-    if others:
-        parts += [f"Other answers for this commit: {len(others)}, {sum(item[3] == 'blocked' for item in others)} "
-                  "blocked.", "\n".join(rows)]
+    silent = [item for item in same if item[3] == "error"] + [
+        attempt for attempt in range(1, min(answer[1], 1000)) if (answer[0], attempt) not in known]
+    checked = [item for item in same if item[3] != "error"]
+    parts = []
+    if checked and not by_gate:
+        parts.append(f"Earlier checks of this commit: {len(checked)}, {blocked(checked)} blocked.")
+    if silent:
+        parts.append(f"Earlier checks of this commit that left no answer here: {len(silent)}.")
     if before:
         parts.append(f"Earlier commits of this pull request: {counted(len(before), 'answer')} for "
-                     f"{counted(len({item[2] for item in before}), 'commit')}, "
-                     f"{sum(item[3] == 'blocked' for item in before)} blocked.")
-    if lost:
-        parts.append(f"Attempts of this run that left no answer here: {len(lost)}.")
+                     f"{counted(len({item[2] for item in before}), 'commit')}, {blocked(before)} blocked.")
     if dropped[0]:
         parts.append(f"Older answers on this pull request that are no longer kept: {dropped[0]}, {dropped[1]} "
                      "blocked.")
     if edited:
         parts.append("Somebody else edited this comment, so earlier answers may be missing or changed.")
-    return "\n" + "\n\n".join(parts) + "\n" if parts else ""
+    return "".join(f"\n{part}\n" for part in parts)
 
 
-def cut(text, limit):
-    if len(text.encode("utf-8")) <= limit:
-        return text + "\n"
-    note = "\n\nThe rest was cut to fit a comment. The job summary of the comment job has all of it.\n"
-    kept = text.encode("utf-8")[:limit - len(note)].decode("utf-8", "ignore")
-    return kept.rpartition("\n")[0] + note
+def blocked(answers):
+    return sum(item[3] == "blocked" for item in answers)
 
 
 def comment_call(st, token, method, path, *flags, body=None):
@@ -2924,8 +2923,9 @@ def own_comments(pages, name):
                   key=lambda item: item["id"])
 
 
-def post_once(st, token, name, pull, answer, text):
-    """One try: ("moved", None), ("posted", comment), or None to try again."""
+def post_once(st, token, name, pull, answer, text, listed):
+    """One try: ("moved", None), ("posted", comment), ("again", earlier checks) when the text lists other earlier checks
+    than our comment holds by now, or None to try again. listed is None when the gate did not write the text."""
     now = comment_call(st, token, "GET", f"pulls/{pull['number']}")
     if now is None:
         return None
@@ -2937,7 +2937,10 @@ def post_once(st, token, name, pull, answer, text):
     if pages is None:
         return None
     own = own_comments(pages, name)
-    body = compose(name, text, answer, own[0]["body"] if own else None, bool(own) and edited_by_other(token, own[0]))
+    before = own[0]["body"] if own else None
+    if listed is not None and earlier_checks(before, pull["head"]) != listed:
+        return "again", earlier_checks(before, pull["head"])
+    body = compose(name, text, answer, before, bool(own) and edited_by_other(token, own[0]), listed is not None)
     if own and own[0]["body"].replace("\r", "").strip() == body.strip():
         return "posted", own[0]
     if own:
@@ -2983,10 +2986,10 @@ def edited_by_other(token, comment):
 
 def comment_post(st):
     data = st.load()
-    if "pull" not in data:
+    if "pull" not in data or data.get("posted") not in (None, "again"):
         return
     pull, name = data["pull"], data["inputs"]["name"]
-    verdict, word, text = answer_text(st, data)
+    verdict, word, text, by_gate = answer_text(st, data)
     st.path("answer.md").write_text(text, encoding="utf-8")
     st.update(answer=[verdict, word])
     if pull["fork"]:
@@ -2994,7 +2997,13 @@ def comment_post(st):
         return
     answer = (int(env("GITHUB_RUN_ID")), int(env("GITHUB_RUN_ATTEMPT")), pull["head"], verdict, word.replace(" ", "-"))
     for wait in (5, 15, None):
-        done = post_once(st, env("TL_TOKEN"), name, pull, answer, text)
+        done = post_once(st, env("TL_TOKEN"), name, pull, answer, text, data["earlier"] if by_gate else None)
+        if done and done[0] == "again":
+            if data.get("posted") == "again":
+                raise Stop(5, None, "Other jobs of this pull request keep changing the comment. Give the comment job "
+                                    "the concurrency group of the README's workflow, then run it again.")
+            st.update(posted="again", earlier=done[1])
+            return
         if done:
             url = done[1].get("html_url") if done[1] else None
             good = isinstance(url, str) and re.fullmatch(r"https://[A-Za-z0-9._/#-]{1,500}", url)
