@@ -1,66 +1,74 @@
 # tallylock-action v2: design
 
-Implements Part 3 (A-1 to A-6) of the TallyLock 0.3 spec. v1 rules that are not named here stay.
+Implements Part 3 (A-1 to A-6) of the TallyLock 0.3 spec, r2.2. v1 rules that are not named here stay. Design r2, after the independent review r1 (end of this file).
 
 ## Jobs
 
 | Job | Action | Event | Permissions | Runs repository code |
 |---|---|---|---|---|
-| check | `.` | pull request, push to the base branch, tag | `contents: read` | yes, the eval |
-| store | `store` | push only, never a pull request | `contents: write` | no |
-| comment | `comment` (new) | `pull_request` only | `contents: read`, `pull-requests: write` | no |
+| check | `.` | pull request, merge queue, push to a branch, tag | `contents: read`, `actions: read` | yes, the eval |
+| store | `store` | push only | `contents: write` | no |
+| comment | `comment` (new) | `pull_request` only | `contents: read`, `actions: read`, `pull-requests: write` | no |
 | release | `attach` | tag | `contents: write` | no |
 
 ## Data flow
 
-Push to `main`: check records the plan (`mode` becomes `record` when `baseline: branch`), store appends it to the ledger branch. Pull request: check runs the eval on the test merge commit (`GITHUB_SHA`), gates it and uploads `tallylock-<name>`. The comment job takes one thing from that artifact: the one file `tallylock-<name>-<plan8>.tallylock.json`. The number, head commit, base branch and fork state come from the event file the runner writes. Baseline, anchor, install, gate and text are made again in the comment job. The steps that parse the receipt have no token.
+Push to `main`: the check records the plan, compares it with the branch plan before it, writes that state into its gate report and never blocks. Store appends the plan to the ledger branch. Pull request: the check runs the eval on the test merge (`GITHUB_SHA`), gates it and uploads `tallylock-<name>`. The comment job takes one file from that artifact, `tallylock-<name>-<plan8>.tallylock.json`. The number, head, base branch and fork state come from the event file the runner writes. Baseline, anchor, install, gate and text are made again in the comment job. The steps that parse the receipt have no token.
 
 ## Inputs and outputs
 
-New on the check, with the same defaults on `comment` and `attach`, which must be given the same values: `rule` (`noise`), `on-unclear` (`warn`), `min-detectable` (`0.10`), `score-direction` (empty), `score-tolerance` (`0`), `on-command-change` (`block`), `on-dataset-unknown` (`warn`). Check only: `dataset` (empty; passed as `tallylock run --dataset`), `repeat` default 5 and at least 3 in gate mode. `baseline` takes `release` (default, the same as `release:previous`), `branch`, `release:<tag>`, `file:<path>`, `none`. New check outputs: `score`, `baseline-commit`. `comment` takes `name`, `ledger-store`, `ledger-branch`, `tallylock-version`, `token` and every policy input; it outputs `verdict` (`pass`, `blocked`, `error`) and `comment-url`. Only TallyLock 0.3.0 or later: older versions do not know the options, `rule: exact` gives their rule, and v1 stays for them.
+New on the check, with the same defaults on `comment` and `attach`, which must get the same values: `rule` (`noise`), `on-unclear` (`warn`), `min-detectable` (`0.10`), `score-direction` (empty), `score-tolerance` (`0`), `on-command-change` (`block`), `on-dataset-unknown` (`warn`). On the check and `comment`: `dataset` (empty), `store-job` (`store`, the store job's name). `repeat` is 5 by default and at least 3 in gate mode. `baseline` takes `release` (default, the same as `release:previous`), `branch`, `release:<tag>`, `file:<path>`, `none`. New check outputs: `score`, `baseline-commit`. `comment` also takes `name`, `lock`, `ledger-store`, `ledger-branch`, `tallylock-version`, `token`; it outputs `verdict` (`pass`, `blocked`, `error`) and `comment-url`. Only TallyLock 0.3.0 or later: older versions do not know the options, `rule: exact` gives their rule, and v1 stays for them.
 
 ## The branch baseline
 
-1. `baseline: branch` needs a `pull_request` event or a push to a branch (recorded, not compared). Any other event, tags included, is exit 2. So is `ledger-store: none`.
-2. Merge base: `git merge-base GITHUB_SHA <base branch tip>`. For the test merge commit that is its first parent. The check uses the clone. The comment job fetches commit objects only (`--filter=tree:0`) into an empty git folder and checks nothing out.
-3. A stored plan counts when a gate report `gates/<run>-<attempt>-<name>.json` names event `push` and ref `refs/heads/<base>`, that report names this plan, the plan was recorded with a clean tree, and its head is on the first-parent chain of the merge base. The nearest one wins. Two at one commit: the lower plan number, then the lower plan ID.
-4. Its receipt is exported from the store and passed as `--baseline --baseline-commit --baseline-ancestor`.
-5. No push plan of this branch yet: a first adoption, which passes with a warning under `first-only`. Plans exist but none is on the chain: `branch_baseline_not_found`, which blocks unless `on-no-baseline: pass`.
-6. Anchor: `anchor-baseline` when set, with the v1 rules. Otherwise the previous release's receipt, when one exists. This automatic anchor blocks only for a claim that is worse (or unclear, when that blocks). When it cannot be compared (another lock, too few runs) the gate runs again without it and the text says so. Otherwise every lock change would block all pull requests until the next release.
+1. `baseline: branch` compares pull requests and merge groups, and records branch pushes. Any other event, tags included, is exit 2. So is `ledger-store: none`.
+2. The base is the first parent of `GITHUB_SHA`. For a pull request `GITHUB_SHA` must have exactly two parents, the second being the event's head commit. The search goes from the base back along first parents. The check uses its clone. The comment job fetches commit objects only (`--filter=tree:0`) and checks nothing out.
+3. A claim is a stored gate report of this gate that names a push to the base branch, beside a plan with a clean tree whose head is a commit of that chain. GitHub decides whether it is true: the run (`actions/runs/ID`) must be a `push` of that branch at that commit by this workflow file, and that attempt's store job must have succeeded. Store now fails when it has nothing to store, so a succeeded store job means a store commit.
+4. The plan is read at the store commit that added the claim, not at the tip. Every store commit that added runs to the plan up to there must itself belong to a confirmed push of that commit; runs from a commit nobody can explain stop it (`branch_baseline_unconfirmed`).
+5. At the nearest commit with a claim: one confirmed plan is the baseline; two block (`branch_baseline_ambiguous`); a claim GitHub contradicts is ignored. GitHub deletes old runs. When the run is gone and the commit is over 90 days old, the plan is used, the headline says it is too old to confirm, and nothing is called better. When the commit is younger, it blocks.
+6. No plan on the chain: a first adoption (a warning under `first-only`) only when the store holds no push report of this gate for any branch. With no store branch at all, it blocks once this workflow has a push run. Otherwise `branch_baseline_not_found`, which blocks unless `on-no-baseline: pass`.
+7. Anchor: `anchor-baseline` when set, with the v1 rules. Otherwise the newest earlier release with a receipt, under the same immutability rule as a release baseline. This automatic anchor blocks only for a claim that is worse (or unclear, when that blocks). When it cannot be compared, the gate runs again without it and the text says so. Otherwise every lock change would block all pull requests until the next release.
 
-`store` now also refuses a gate report that does not name its own run, event and ref, and on a branch a plan whose head is not `GITHUB_SHA`. So a job cannot store a plan as another branch's push.
-
-The store now grows with every push, so the history check (S-2) reads git's own diffs instead of unpacking every commit: under `.tallylock/plans/` a commit may add files and append to `ledger.jsonl`, nothing else. The tip is still verified by TallyLock.
+`file:` baselines of a pull request are read at the first parent, never at the candidate. `store` uses no `gates/` folder from the artifact, writes only its own report, and refuses a report that names another run, event, ref or commit. The history check (S-2) reads git's own differences, because the store now grows with every push: under `.tallylock/plans/` a commit may add files and append lines to `ledger.jsonl`, nothing else.
 
 ## The comment
 
-First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of earlier answers (run, attempt, head commit, verdict, word) in a closed format, at most 100. Then the text of `tallylock gate --comment-md`, the baseline commit and its distance from the merge base, notes, and the earlier answers for the same head commit.
+First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of answers (run, attempt, head commit, verdict, word) in a closed format, at most 100, passed ones dropped first and counted.
 
-Life cycle, at most three tries: read the pull request and stop when its head moved; list comments; take the oldest one by `github-actions[bot]` whose first line is exactly the marker; update it, or create one; list again. If another job created one first, delete the one just created and merge into the older one. If another job overwrote this answer, merge again. A failed write is retried only after listing, so it cannot post twice.
+The headline: the answer of `tallylock gate --comment-md`, then what limits it. "This pull request changes the check itself" replaces better and no clear change when the files API shows a change of the workflow file, lock, dataset or baseline file. A baseline too old to confirm, a baseline that had itself got worse or could not be compared, and a baseline N commits older than the base are said there too. Below: the gate's text, the base branch and baseline commit, every policy option that is not the default, the other answers for the same commit, and one line for earlier commits of the pull request: how many answers, how many blocked. The text says that it answers only for the commit it names.
 
-Concurrency: the README puts the comment job in one group per pull request with `queue: max`. Without it, step 3 still converges. Same commit, runs out of order: the text of the newest run and attempt stays, an older one adds only its line. Re-run: the earlier answer stays as a line. An attempt that left no answer is listed as not recorded. A receipt from an earlier attempt is named as such. No receipt: the comment says the check did not complete, so an old answer never stands for a new commit.
+Life cycle, at most three tries: stop when the head or the base branch moved; take the oldest comment by `github-actions[bot]` whose first line is exactly the marker; ask GraphQL who edited it last, and when that is someone else, say so from then on; update it or create one; list again. If another job created one first, delete the one just created and merge into the older. A failed write is retried only after listing, so it cannot post twice. Runs of one commit out of order: the newest run's text stays, an older one adds its line. An attempt without an answer is listed as such. No receipt: the comment says the check did not complete.
 
-The job succeeds when it posted, skipped or ran on a fork, whatever the verdict. The red or green is the check's; `verdict` is there for a team that wants to fail on it.
+The job succeeds when it posted, skipped or ran on a fork, whatever the verdict. The check is the one to require.
 
 ## Threats
 
 | Threat | Defence |
 |---|---|
-| Hostile pull request code | Runs only in the check job, with a read token and the v1 defences. It cannot reach the comment job's machine or token |
+| Hostile pull request code | Runs only in the check job, with a read token and the v1 defences |
 | It forges the gate report, outputs or a green check | The comment job reads none of them and decides again |
-| Forged or extra artifact files | Exactly one receipt file by name, not a link, at most 16 MiB; parsed without a token; bound to `GITHUB_SHA` |
-| Hostile case names | Shown only in code spans with control and bidirectional characters escaped. The action checks the finished text: outside code spans no `@`, `<`, `&`, backtick or link other than to its own run; otherwise only the verdict line is posted |
-| Planted store plans | `store` refuses pull requests and binds each report to its run; append-only history; the rules of step 3; the baseline is verified again |
-| Someone copies the marker | Author must be `github-actions[bot]`, a name no user can register |
-| Stale comment, moved head | Head check before each write; the comment names its commit |
+| Forged or extra artifact files | Exactly one receipt by name, not a link, at most 16 MiB, parsed without a token, bound to `GITHUB_SHA` |
+| Hostile case names | Only in code spans; the finished text is checked again, and only the headline is posted when that fails |
+| Planted store plans, runs added to a real plan | GitHub confirms the run; the plan is read at its own store commit; append-only history |
+| Green on another base branch, then a base change | First adoption rule above; the comment stops when the base moved; the README runs on `edited` |
+| A pull request that changes its own check | Headline, options that are not the default, `file:` at the first parent |
+| New commits or re-runs until noise gives green | The counts and lines of earlier answers |
+| A weak push as baseline | Its own stored state is named; the release anchor |
+| A copied marker, an edited comment | Author login no user can register; the last editor is checked |
+| Someone publishes a weak release as anchor | Anyone with `contents: write` can publish one. Immutable releases keep an old receipt from being replaced; the anchor only ever adds a second comparison |
 | Forks | Read-only token: the same text goes to the job summary and the job succeeds. `pull_request_target` is refused |
-| Private repositories | Everything is read with the job's token; the comment goes only where the pull request is readable |
-| API errors, long text | Three tries, 5 and 15 seconds apart; text cut at 60,000 characters |
+| Private repositories | Read with the job's token; the comment goes only where the pull request is readable |
+| API errors, long text | Three tries, 5 and 15 seconds apart; text cut at 60,000 bytes |
 
 ## Not defended
 
-- The receipt is made by a job that ran the pull request's code. It is as honest as that code. The comment and the README say so.
-- A person with write access can edit the comment, the store branch, the workflow or the lock. A lock change blocks and shows; the others need rulesets and review.
-- Plans pushed to the store by hand with a lower plan number, when no ruleset protects the branch.
-- The comment can differ from the check when the store or the releases changed between the two jobs. It names the baseline it used.
-- Merge queues (`merge_group`) have no branch baseline.
+- The receipt is made by a job that ran the pull request's code, and is as honest as that code. So is a check's green on a fork that rewrote the workflow file. The comment says so for the first; review and "require approval for outside contributors" are the answer to the second.
+- A change of the eval's own code, or of a local or reusable workflow the workflow file calls, is not named in the headline.
+- A person with write access can delete the comment, force-push the store without a ruleset, or block pull requests with junk claims.
+- The comment can differ from the check when the store changed between the two jobs. It names the baseline it used.
+
+## Review r1
+
+1 planted plans: branch baseline 3 to 5, store, threats. 2 first adoption: 6, life cycle, README `edited`. 3 own check: headline, `file:`, options. 4 retry by commit: earlier commits line, last editor. 5 merge base: 2. 6 weak push: data flow, headline. 7 stale comment: text, README. 8 merge queue and Dependabot: 1, README.
+
+One part of finding 2 was not taken as written. Running the check only on `edited` events that change the base would skip the job for a title edit, and a skipped required job counts as success, so a title edit could turn a red check green. The README runs the check on every `edited` event and says why.
