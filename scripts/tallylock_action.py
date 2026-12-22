@@ -2082,9 +2082,10 @@ def passed_over(baseline):
     item = baseline.get("passed_over")
     return [f"A newer baseline was passed over: {run_words(item)}, at {item['commit'][:8]}. It was started by hand and "
             f"{DOUBTS[item['state']]}. So this check used the nearest older one that a push or the schedule recorded. "
-            "The next push or scheduled run on the base branch gives a new baseline. If this check stops every merge "
-            "until then, wait for the scheduled run, push to the base branch directly, or take this check off the "
-            "required ones for one merge."] if item else []
+            "The next push or scheduled run on the base branch gives a new baseline. A manual run or another re-run "
+            "does not help while the base branch is worse than that older one. If this check stops every merge until "
+            "then, wait for the scheduled run, push to the base branch directly, or take this check off the required "
+            "ones for one merge."] if item else []
 
 
 def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
@@ -2250,7 +2251,12 @@ def check_summary(st):
                  "first": "not clearly worse, and nothing was recorded before that"}
         notes.append(f"Compared with this branch's baseline before it, at commit {data['own'][1][:8]}: "
                      f"{words[data['own'][0]]}. Pull requests that use this run as their baseline will say so.")
-    notes += passed_over(data.get("baseline") or {})
+    newer = passed_over(data.get("baseline") or {})
+    if newer and verdict_of(data, report) == "blocked":
+        first, rest = text.split("\n", 1)
+        text = f"{first}\n\n{newer[0]}\n{rest}"
+    else:
+        notes += newer
     if data.get("changed"):
         notes.append(f"This pull request changes the check itself: {', '.join(data['changed'])}.")
     if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
@@ -2977,7 +2983,10 @@ def answer_text(st, data):
     if baseline.get("kind") == "branch":
         started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
         facts.append(f"The baseline is from {run_words(baseline)}, started by {started}.")
-    notes += passed_over(baseline)
+    if verdict == "blocked":
+        body = "\n\n".join([*passed_over(baseline), body])
+    else:
+        notes += passed_over(baseline)
     made_in = data.get("made_in")
     if made_in and made_in != int(env("GITHUB_RUN_ATTEMPT")):
         facts.append(f"The receipt is from attempt {made_in} of this run.")
