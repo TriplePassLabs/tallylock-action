@@ -8,6 +8,7 @@ annotations come only from the fixed sentences below. Standard library only: it 
 """
 import base64
 import hashlib
+import heapq
 import io
 import itertools
 import json
@@ -1158,6 +1159,10 @@ RUN_PAGES, RUNS_ASKED, RUNS_READ = 20, 100, 10
 ARCHIVE_LIMIT, FILE_LIMIT = 40 * 1024 * 1024, 16 * 1024 * 1024
 
 
+class Unread(Exception):
+    """GitHub has more automatic runs than a search reads, so the nearest one is not known."""
+
+
 class Runs:
     """The push, scheduled and manual runs of this workflow and their artifacts for one gate, as GitHub's Actions API
     records them."""
@@ -1169,24 +1174,47 @@ class Runs:
         if type(self.workflow) is not int or type(self.repository) is not int:
             raise Stop(5, None, "GitHub does not say which workflow this run belongs to.")
 
-    def pages(self, branch=None, commit=None):
-        """These runs, newest first, page by page: on one branch, or on any, and of one commit or of all. Each event is
-        asked for by itself, so runs of pull requests, which a fork can make, never fill a page."""
+    def page(self, event, number, branch=None, commit=None):
+        """(one page of the runs of an event, newest first, whether it was full). Each event is asked for by itself, so
+        runs of pull requests, which a fork can make, never fill a page."""
         where = (f"&branch={urllib.parse.quote(branch, safe='')}" if branch else "") + (
             f"&head_sha={commit}" if commit else "")
+        value = api_or_missing(f"actions/workflows/{self.workflow}/runs?event={event}&per_page=50&page={number}{where}",
+                               self.token) or {}
+        items = value.get("workflow_runs") or []
+        return [run for run in items if self.counts(run, event, branch) and commit in (None, run["head_sha"])], len(
+            items) == 50
+
+    def pages(self, branch=None, commit=None):
+        """These runs, newest first, page by page: on one branch, or on any, and of one commit or of all."""
         events = list(RECORDING)
-        for page in range(1, RUN_PAGES + 1):
+        for number in range(1, RUN_PAGES + 1):
             found = []
             for event in list(events):
-                value = api_or_missing(f"actions/workflows/{self.workflow}/runs?event={event}&per_page=50&page={page}"
-                                       f"{where}", self.token) or {}
-                items = value.get("workflow_runs") or []
-                if len(items) < 50:
+                items, full = self.page(event, number, branch, commit)
+                if not full:
                     events.remove(event)
-                found += [run for run in items if self.counts(run, event, branch) and commit in (None, run["head_sha"])]
+                found += items
             yield found
             if not events:
                 return
+
+    def nearest(self, branch, chain):
+        """The runs of a branch at the commits of chain, {commit: commits back}, the nearest first over all pages. A
+        branch moves forward, so the newest run of each event is its nearest too, and three sorted lists are merged.
+        Each is read only as far as it is needed."""
+        def near(run):
+            return chain[run["head_sha"]], -run["id"]
+
+        def listed(event):
+            for number in range(1, RUN_PAGES + 1):
+                items, full = self.page(event, number, branch)
+                yield from sorted((run for run in items if run["head_sha"] in chain), key=near)
+                if not full:
+                    return
+            if event != "workflow_dispatch":
+                raise Unread
+        return heapq.merge(*map(listed, RECORDING), key=near)
 
     def counts(self, run, event, branch):
         """Whether GitHub's own record says what was asked for."""
@@ -1257,33 +1285,52 @@ def by_hand(baseline):
     return baseline.get("event") == "workflow_dispatch" or baseline.get("attempt", 1) > 1
 
 
-def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, before):
+def recorded_commits(runs, branch, start, chain):
+    """The commits that may have a baseline, the nearest first: start, whatever else ran since, then those of the runs
+    that hold an artifact. Manual runs are counted apart from the 100 others, so they never use up the search."""
+    yield start
+    seen, asked, manual = {start}, 0, 0
+    for run in runs.nearest(branch, chain):
+        if run["head_sha"] in seen:
+            continue
+        if run["event"] == "workflow_dispatch":
+            manual += 1
+            if manual > RUNS_ASKED:
+                continue
+        else:
+            asked += 1
+            if asked > RUNS_ASKED:
+                return
+        if runs.artifacts(run):
+            seen.add(run["head_sha"])
+            yield run["head_sha"]
+
+
+def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, before, automatic=False):
     """What runs on the branch ref recorded at the commit start, or at its nearest first-parent ancestor. When that is
     a run by hand which got worse or could not be compared, the nearest older automatic run counts instead, if there is
-    one. before is the commit whose workflow file says whether the branch records baselines already."""
+    one. With automatic, runs by hand never count. before is the commit whose workflow file says whether the branch
+    records baselines already."""
     runs, branch = Runs(token, name), ref.removeprefix("refs/heads/")
-    chain = {commit: behind for behind, commit in enumerate(
-        (git("rev-list", "--first-parent", start, cwd=commits.cwd) or "").split())}
-    near = (run for page in runs.pages(branch) for run in sorted(
-        (run for run in page if run["head_sha"] in chain), key=lambda run: (chain[run["head_sha"]], -run["id"])))
-    missing = {"kind": "branch_missing", "branch": branch, "base": start}
-    hand, seen = None, set()
-    for run in itertools.islice(near, RUNS_ASKED):
-        if run["head_sha"] in seen or not runs.artifacts(run):
-            continue
-        seen.add(run["head_sha"])
-        found = baseline_at(st, policy, name, tallylock, runs, branch, run["head_sha"], automatic=bool(hand))
-        if isinstance(found, dict):
-            found.update(base=start, behind=chain[found["commit"]])
-            if hand:
-                return {**found, "passed_over": {key: hand[key] for key in ("commit", "run", "attempt", "state")}}
-            if not by_hand(found) or found["state"] in ("fine", "first"):
-                return found
-            hand = found
-        elif found == "baseline_refused" and not hand:
-            raise refused_baseline()
-        elif found and not hand:
-            return {**missing, "reason": found}
+    chain = {start: 0, **{commit: behind for behind, commit in enumerate(
+        (git("rev-list", "--first-parent", start, cwd=commits.cwd) or "").split())}}
+    missing, hand = {"kind": "branch_missing", "branch": branch, "base": start}, None
+    try:
+        for commit in recorded_commits(runs, branch, start, chain):
+            found = baseline_at(st, policy, name, tallylock, runs, branch, commit, automatic=automatic or bool(hand))
+            if isinstance(found, dict):
+                found.update(base=start, behind=chain[commit])
+                if hand:
+                    return {**found, "passed_over": {key: hand[key] for key in ("commit", "run", "attempt", "state")}}
+                if not by_hand(found) or found["state"] in ("fine", "first"):
+                    return found
+                hand = found
+            elif found == "baseline_refused" and not hand:
+                raise refused_baseline()
+            elif found and not hand:
+                return {**missing, "reason": found}
+    except Unread:
+        return {**missing, "reason": "branch_baseline_not_found"}
     if hand:
         return hand
     # GitHub deletes old runs with their artifacts, so "nothing there" is a first adoption only when the branch's own
