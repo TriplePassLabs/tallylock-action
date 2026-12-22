@@ -365,6 +365,8 @@ def runs(report, venv):
     for case, call, error, code, words in (
             ("an API outage while the runs are listed", "GET actions/workflows/", "gh: HTTP 502: Bad Gateway", 5,
              "could not be read"),
+            ("a list of runs that GitHub says is not there", "GET actions/workflows/", "gh: Not Found (HTTP 404)", 5,
+             "could not be read"),
             ("an API outage while the artifact is read", "GET actions/artifacts/", "gh: HTTP 502: Bad Gateway", 5,
              "could not be downloaded"),
             ("a token without actions: read", "GET actions/runs/", "gh: Resource not accessible by integration (HTTP "
@@ -481,11 +483,12 @@ def hand(report, venv):
     project.record(210, attempt=2, env={"FIXTURE_FAIL": json.dumps(SIX)})
     tip = project.commit("the newest commit")
     weak = {"FIXTURE_FAIL": json.dumps(SIX)}
-    bad = project.pull(fail=SIX)
+    good, bad = project.pull(), project.pull(fail=SIX)
 
-    def told(run_id):
+    def told(run_id, pull=bad):
         """(result, the baseline in the gate report, the first line, the comment)"""
-        event = project.pull_event(bad, run_id)
+        event = project.pull_event(pull, run_id)
+        project.head(pull)
         result = project.check(event)
         (project.gh/"comments.json").unlink(missing_ok=True)
         project.comment(event)
@@ -503,18 +506,27 @@ def hand(report, venv):
     result, at, line, body = told(230)
     words = (f"A newer baseline was passed over: run 220, attempt 2, at {tip[:8]}. It was started by hand and had "
              "itself got worse. So this check used the nearest older one that a push or the schedule recorded. The "
-             "next push or scheduled run on the base branch gives a new baseline. If this check stops every merge "
-             "until then, wait for the scheduled run, push to the base branch directly, or take this check off the "
-             "required ones for one merge.")
+             "next push or scheduled run on the base branch gives a new baseline. A manual run or another re-run does "
+             "not help while the base branch is worse than that older one. If this check stops every merge until "
+             "then, wait for the scheduled run, push to the base branch directly, or take this check off the required "
+             "ones for one merge.")
     ok = (gate_report(second)["action"]["branch_state"]["state"] == "worse" and result.code == 3
           and result.outputs["reasons"] == "claim_worse" and at["passed_over"] == passed_over(220, 2, "worse")
           and (at["run"], at["attempt"], at["event"], at["commit"], at["behind"]) == (210, 1, "push", older, 1))
     report.check("a weak second attempt of main's push gives way to the push before it", ok and line == blocked,
                  f"{result!r} {at} {line}")
-    report.check("and the summary and the comment say which run was passed over, why, and what to do",
-                 words in result.summary and words in body and "The baseline is from run 210, started by a push."
-                 in body and "worse, baseline 1 commit older than the base, check blocked" in body.splitlines()[2],
-                 f"{result.summary[-900:]} {body}")
+    lines, said_there = result.summary.splitlines(), body.splitlines()
+    report.check("and the summary and the comment say which run was passed over, why, and what to do, directly under "
+                 "the first line", lines[1:4] == ["", words, ""] and said_there[3:6] == ["", words, ""]
+                 and result.summary.count(words) == body.count(words) == 1
+                 and "The baseline is from run 210, started by a push." in body
+                 and "worse, baseline 1 commit older than the base, check blocked" in said_there[2],
+                 f"{result.summary} {body}")
+    result, at, line, body = told(229, good)
+    lines, said_there = result.summary.splitlines(), body.splitlines()
+    report.check("when nothing is blocked, the same sentence stands with the notes", result.code == 0
+                 and at["passed_over"] == passed_over(220, 2, "worse") and f"- {words}" in lines
+                 and words in said_there[5:] and words not in (lines[2], said_there[4]), f"{result.summary} {body}")
 
     # The other way: the artifact of the good run is deleted, and a manual run is weak.
     project.forget(220)
@@ -573,6 +585,11 @@ def far(report, venv):
     result, at, shown = used(better, 340)
     report.check("a pull request that goes back to the level before main's push is worse", result.code == 3
                  and at == (320, 0), shown)
+    for number, call in ((346, "actions/workflows/"), (347, "actions/runs/320/artifacts")):
+        project.keep("faults.json", [{"call": f"GET {call}", "error": "gh: Not Found (HTTP 404)", "times": 1}])
+        result, at, shown = used(better, number)
+        report.check(f"one 404 for {call} hides nothing", result.code == 3 and at == (320, 0)
+                     and not project.kept("faults.json", [])[0]["times"], shown)
     project.many_runs(1000, 50, "c" * 40)
     result, at, shown = used(better, 341)
     report.check("so it is when 50 pushes of main came after that", result.code == 3 and at == (320, 0), shown)
