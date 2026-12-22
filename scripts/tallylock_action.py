@@ -2139,7 +2139,7 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
         lines = "".join(f"- Blocked: `{code}`. {SENTENCES[code]}\n" for code in blocks)
         if gate == "pass":
             text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
-        else:
+        elif text:
             first, _, rest = text.partition("\n")
             text = f"{first}\n\n{lines.rstrip()}\n{rest}"
         if gate == "pass" and trust:
