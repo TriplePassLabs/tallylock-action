@@ -2554,7 +2554,7 @@ def store_outputs(st):
 # Attach (6.3).
 
 def attach_pre(st):
-    if env("GITHUB_EVENT_NAME") in ("pull_request", "pull_request_target"):
+    if env("GITHUB_EVENT_NAME") in (*MERGES, "pull_request_target"):
         raise Stop(2, None, "attach never runs on pull request events.")
     values = raw_inputs(ATTACH_INPUTS)
     if not NAME_RE.fullmatch(values["name"]):

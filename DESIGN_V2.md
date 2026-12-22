@@ -44,7 +44,7 @@ Releases keep the store, and v1's rules for it. New: the history check reads git
 
 ## Timestamps
 
-`require-timestamp` is `auto` by default: a timestamp is required for a release, and not with `baseline: branch`, on a pull request or in a merge queue. There GitHub's own record says which run made a receipt and when, and nothing that the check decides depends on the timestamp. With `true`, an outage of both services would block every pull request. When the timestamp is missing, the job summary says so. The comment does not, because it changes nothing there. The receipt file of a release leaves GitHub and has to show when its runs were made, so it keeps v1's rule.
+`require-timestamp` is `auto` by default: a timestamp is required for a release, and not with `baseline: branch`, on a pull request or in a merge queue. There GitHub's own record says which run made a receipt and when, and nothing that the check decides depends on the timestamp. With `true`, an outage of both services would block every pull request. When the timestamp is missing, the job summary says so. The comment does not, because it changes nothing there. The receipt file of a release leaves GitHub and has to show when its runs were made, so it keeps v1's rule. `attach` takes a tag by hand, so it refuses pull requests and merge queues, and `auto` always asks it for a timestamp.
 
 One service is enough. When none answered, `tallylock refresh` asks again after 10, 30 and 90 seconds, always the same services. v1 left out `--tsa` there, so it asked TallyLock's own two services whatever `tsa-urls` said, and it waited until every service had answered.
 

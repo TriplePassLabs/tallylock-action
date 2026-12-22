@@ -1211,6 +1211,13 @@ def stamps(report, venv):
         report.check(case, result.code == code and result.outputs["reasons"] == blocks and said not in result.summary
                      and gate_report(result)["policy"]["require_timestamp"] is bool(code),
                      f"{result!r} {result.summary}")
+    # attach can take a tag by hand. With auto it would make a release without a timestamp from one of these runs.
+    for case, github in (("a merge queue", group), ("a pull request", event)):
+        refused = project.job("attach", github["GITHUB_RUN_ID"], 1, github).run(
+            "attach/action.yml", project.base, {**auto, "tag": "v1.0.0"})
+        report.check(f"attach refuses {case}, also with a tag (exit 2)", refused.code == 2
+                     and "attach never runs on pull request events." in refused.log
+                     and not (project.gh/"releases.json").exists(), f"{refused!r} {refused.log[-600:]}")
     result = project.check(event, {**down, "require-timestamp": "false"})
     report.check("require-timestamp: false passes without a word", result.code == 0 and said not in result.summary,
                  f"{result!r} {result.summary[-900:]}")
