@@ -42,6 +42,9 @@ def inputs(report, venv):
             ("repeat: 21", tag, {**release, "repeat": "21"}, "from 1 to 20"),
             ("rule: exact with a noise option", tag, {**release, "rule": "exact", "on-unclear": "block"},
              "Input on-unclear needs rule: noise"),
+            ("on-identical: note with the exact rule", tag, {**release, "rule": "exact", "on-identical": "note"},
+             "on-identical: note needs rule: noise"),
+            ("an unknown on-identical", tag, {**release, "on-identical": "off"}, "one of: note, warn, block"),
             ("a score option without score-direction", tag, {**release, "score-tolerance": "0.1"},
              "Input score-tolerance needs score-direction"),
             ("score-direction with a lock", tag, {**release, "score-direction": "higher"}, "for an eval without a "
@@ -77,6 +80,10 @@ def branch(report, venv):
     result = project.check(project.pull_event(first, 101), {"on-no-baseline": "block"})
     report.check("on-no-baseline: block blocks it", result.code == 3 and reasons(result).get("no_baseline") == "block",
                  repr(result))
+    given = project.check(project.pull_event(first, 106), {"on-identical": "warn"})
+    report.check("without on-identical the gate decides, and a given value reaches it",
+                 [gate_report(item)["policy"]["on_identical"] for item in (result, given)] == ["note", "warn"],
+                 repr(given))
     refused = project.store(project.pull_event(first, 102))
     report.check("store refuses a pull request event (exit 2)", refused.failed
                  and "never runs on pull request events" in refused.log, repr(refused))
@@ -131,7 +138,7 @@ def branch(report, venv):
           and "case-10" in result.summary)
     report.check("six broken cases: blocked, and the cases are named", ok, repr(result))
 
-    few = project.check(project.pull_event(same, 122), {"min-detectable": "0.01"})
+    few = project.check(project.pull_event(same, 122), {"min-detectable": "0.01", "repeat": "3"})
     ok = (few.code == 3 and reasons(few).get("too_few_runs") == "block"
           and "not enough runs" in few.summary.splitlines()[0])
     report.check("a check that could not see a loss of min-detectable blocks with too_few_runs", ok,
@@ -250,6 +257,10 @@ def runs(report, venv):
         item.external_attr = 0o120777 << 16
         archive.writestr(item, good[receipt])
         archive.writestr(gate, good[gate])
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w", zipfile.ZIP_LZMA) as archive:
+        archive.writestr(receipt, good[receipt])
+        archive.writestr(gate, good[gate])
     twice = io.BytesIO()
     with zipfile.ZipFile(twice, "w") as archive, warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -262,6 +273,7 @@ def runs(report, venv):
                                               gate: good[gate]}, {}),
             ("a file outside its folder", {f"../{receipt}": good[receipt], gate: good[gate]}, {}),
             ("a symbolic link", linked.getvalue(), {}), ("one name twice", twice.getvalue(), {}),
+            ("a packing that GitHub does not use", packed.getvalue(), {}),
             ("a file over 16 MiB", {**good, gate: good[gate] + b" " * (16 * 1024 * 1024)}, {}),
             ("bytes that are no zip", b"PK\x03\x04 not a zip", {}),
             ("another SHA-256 than GitHub states", good, {"digest": "sha256:" + "0" * 64}),

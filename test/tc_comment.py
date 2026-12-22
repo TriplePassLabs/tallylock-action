@@ -592,9 +592,10 @@ def readme(report, venv):
                      f"{result!r} {body}")
 
 
-    # "10 cases are enough at 5 runs, and 20 cases at 3 runs", when no case is flaky.
-    said = "When no case is flaky, 10 cases are enough at 5 runs, and 20 cases at 3 runs."
-    for cases, repeat, enough in ((10, "5", True), (9, "5", False), (20, "3", True), (19, "3", False)):
+    # How many runs a small set needs, when no case is flaky.
+    said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "
+            "cases.")
+    for cases, repeat, enough in ((1, "5", True), (9, "5", True), (11, "3", True), (10, "3", False)):
         project = pulls.Project(WORK, f"cases-{cases}", venv, names=[f"case-{number}" for number in range(cases)])
         project.commit("no flaky case", flaky=[])
         project.record(610, inputs={"repeat": repeat})

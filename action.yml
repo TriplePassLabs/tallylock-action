@@ -75,9 +75,9 @@ inputs:
     required: false
     default: '0'
   on-identical:
-    description: 'warn or block: candidate results identical to the baseline''s.'
+    description: 'note, warn or block: results identical to an earlier run''s. Empty means note, or warn with rule: exact.'
     required: false
-    default: 'warn'
+    default: ''
   require-timestamp:
     description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token.'
     required: false

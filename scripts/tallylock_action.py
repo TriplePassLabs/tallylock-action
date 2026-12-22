@@ -59,7 +59,7 @@ CHECK_INPUTS = {
     "setup": "", "dataset": "", "max-attempts": "100", "baseline": "release",
     "baseline-prereleases": "false",
     "on-no-baseline": "first-only", "allow-unknown": "", "on-lock-change": "block", "on-tolerance-widen": "block",
-    "max-failed-runs": "0", "on-identical": "warn", "require-timestamp": "true",
+    "max-failed-runs": "0", "on-identical": "", "require-timestamp": "true",
     "require-immutable-baseline": "auto", "anchor-baseline": "", "rule": "noise", "on-unclear": "warn",
     "min-detectable": "0.10", "score-direction": "", "score-tolerance": "0", "on-command-change": "block",
     "on-dataset-unknown": "warn", "on-earlier-blocked": "warn",
@@ -483,7 +483,7 @@ def bad(name):
 
 def choice(values, name, options):
     if values[name] not in options:
-        raise Stop(2, None, f"Input {name} must be one of: {', '.join(options)}.")
+        raise Stop(2, None, f"Input {name} must be one of: {', '.join(filter(None, options))}.")
     return values[name]
 
 
@@ -658,7 +658,7 @@ def parse_policy(values):
     if not re.fullmatch(r"[0-9]{1,6}", values["max-failed-runs"]):
         raise bad("max-failed-runs")
     policy["max_failed_runs"] = int(values["max-failed-runs"])
-    policy["on_identical"] = choice(values, "on-identical", ("warn", "block"))
+    policy["on_identical"] = choice(values, "on-identical", ("", "note", "warn", "block")) or None
     policy["require_timestamp"] = boolean(values, "require-timestamp")
     policy["require_immutable_baseline"] = choice(values, "require-immutable-baseline", ("auto", "true", "false"))
     anchor = values["anchor-baseline"].strip()
@@ -685,6 +685,8 @@ def parse_policy(values):
         used = [name for name in names if values[name] != POLICY_INPUTS[name]]
         if missing and used:
             raise Stop(2, None, f"Input {used[0]} needs {needs}.")
+    if policy["on_identical"] == "note" and policy["rule"] == "exact":
+        raise Stop(2, None, "Input on-identical: note needs rule: noise.")
     return policy
 
 
@@ -1301,7 +1303,7 @@ def artifact_files(data, name):
             files = [items.get(receipt), items.get(f"tallylock-{name}-gate.json")]
             if len(archive.infolist()) != 2 or None in files or any(
                     item.file_size > FILE_LIMIT or stat.S_IFMT(item.external_attr >> 16) not in (0, stat.S_IFREG)
-                    for item in files):
+                    or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for item in files):
                 raise refused_baseline()
             return receipt, *(archive.read(item) for item in files)
     except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, ValueError, OSError):
@@ -1989,7 +1991,9 @@ def gate_policy_args(st, policy, name, baseline, anchor, candidate, record=False
     """The tallylock gate options of a policy and a resolved baseline, shared by the check and attach."""
     args = ["--name", name, "--candidate-commit", candidate, "--on-lock-change", policy["on_lock_change"],
             "--on-tolerance-widen", policy["on_tolerance_widen"], "--max-failed-runs", str(policy["max_failed_runs"]),
-            "--on-identical", policy["on_identical"], "--on-no-baseline", policy["on_no_baseline"]]
+            "--on-no-baseline", policy["on_no_baseline"]]
+    if policy["on_identical"]:
+        args += ["--on-identical", policy["on_identical"]]
     if policy["allow_unknown"]:
         args += ["--allow-unknown", ",".join(policy["allow_unknown"])]
     if not policy["require_timestamp"]:
