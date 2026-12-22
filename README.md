@@ -16,7 +16,7 @@ It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every r
    git add evals/lock.json && git commit -m "Lock the eval cases"
    ```
 
-3. Save this as `.github/workflows/tallylock.yml`, change the lines that install and run your eval, and merge it into `main`. The push to `main` records the first baseline. Every pull request after that gets an answer.
+3. Save this as `.github/workflows/tallylock.yml`, change the lines that install and run your eval, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
 ```yaml
 name: TallyLock
@@ -25,10 +25,14 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  schedule:
+    - cron: '23 5 1 * *'
+  workflow_dispatch:
 permissions: {}
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read
@@ -47,21 +51,11 @@ jobs:
           command: '["python", "evals/run_eval.py"]'
           import: cases-jsonl-v1:results.jsonl
           baseline: branch
-  store:
-    needs: check
-    if: ${{ !cancelled() && github.event_name == 'push' }}
-    runs-on: ubuntu-24.04
-    concurrency:
-      group: tallylock-ledger
-      queue: max
-    permissions:
-      contents: write
-    steps:
-      - uses: TriplePassLabs/tallylock-action/store@2222222222222222222222222222222222222222 # v2.0.0
   comment:
     needs: check
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     concurrency:
       group: tallylock-comment-${{ github.event.pull_request.number }}
       queue: max
@@ -74,9 +68,12 @@ jobs:
         with:
           lock: evals/lock.json
           baseline: branch
+          check-result: ${{ needs.check.result }}
 ```
 
 4. Make the job `check` a required status check for `main`, in the repository's rules. Without that, a red check does not stop a merge.
+
+No job here can write to your repository. The monthly run on `main` is there because GitHub deletes artifacts after 90 days, and the last run on `main` is the baseline. In a public repository GitHub turns a schedule off after 60 days without activity. If a check then says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
 
 If your eval calls a model, give the key to the check step only:
 
@@ -106,6 +103,7 @@ In the comment:
           score-direction: higher
           dataset: evals/cases.csv
           baseline: branch
+          check-result: ${{ needs.check.result }}
 ```
 
 ### What the comment says
@@ -122,12 +120,15 @@ In the comment:
 
 The first line also says what limits the answer:
 
-- "this pull request changes the check itself": it changes the workflow file, the lock, the test set or the baseline file. Review that change first. The comment also lists every option that is not the default.
-- "against a baseline too old to confirm": GitHub no longer has the run that recorded the baseline.
-- "better than a baseline that had itself got worse at" a commit: the last push to `main` was itself worse than the one before it.
-- "baseline 3 commits older than the base": the newer commits on `main` have no recorded plan.
+- "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. The comment also lists every option that is not the default.
+- "better than a baseline that had itself got worse at" a commit: the last run on `main` was itself worse than the one before it. "That could not be compared itself" means that there was no run before it, or none that GitHub still has.
+- "baseline 3 commits older than the base": the newer commits on `main` have no recorded baseline.
+- "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
+- "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
 There is one comment for each gate `name`, updated in place. It answers only for the commit it names. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+
+The comment is there to read. The required check decides. That `github-actions[bot]` wrote a comment proves only that some workflow of your repository wrote it.
 
 ### Required checks
 
@@ -135,7 +136,7 @@ GitHub counts a skipped job as a success. So do not put an `if:` or a `paths:` f
 
 ### Forks
 
-A pull request from a fork gets a read-only token and no secrets. The check still runs when the eval needs no key. The comment job writes its text to the job summary instead, and succeeds. Never use `pull_request_target`: the action refuses it. Repository variables do not reach forks either, so write `name` and `ledger-branch` as plain text in the workflow.
+A pull request from a fork gets a read-only token and no secrets. The check still runs when the eval needs no key. The comment job writes its text to the job summary instead, and succeeds. Never use `pull_request_target`: the action refuses it. Repository variables do not reach forks either, so write inputs such as `name` as plain text in the workflow.
 
 A fork can change the workflow file in its own pull request, and then the check runs as the fork wrote it. Turn on [approval for workflow runs from outside contributors](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks), and read changes to `.github/workflows` before you approve.
 
@@ -153,7 +154,7 @@ Dependabot's runs get no Actions secrets, so an eval that needs a key cannot run
 
 ### Merge queue
 
-If `main` has a merge queue, add `merge_group:` under `on:`. The check then compares the queue's commit with the commit it goes on top of. `store` and `comment` do not run there.
+If `main` has a merge queue, add `merge_group:` under `on:`. The check then compares the queue's commit with the commit it goes on top of. `comment` does not run there.
 
 ## Check a release
 
@@ -238,6 +239,7 @@ jobs:
   publish:
     needs: release
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     environment: release
     permissions:
       contents: read
@@ -261,10 +263,12 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs or cases to tell. `rule: exact` brings back v1's rule and its report format.
 - `repeat` is 5 by default, not 1, and at least 3 in `mode: gate`. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`. Set `rule: exact` for that one release.
 - TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
-- New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown`, `dataset` and `store-job`.
+- New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
+- A check of a pull request no longer reads the ledger store. The store is for releases.
 - `baseline` is `release` by default. It means the same as v1's `release:previous`, which still works.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
-- `store` fails when there is nothing to store. v1 passed. It also refuses a plan that another run, event or commit made.
+- `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
+- Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
 - The history check reads git's own differences, and stored plans of other commits are not checked again on every run. In v1 each stored plan added about half a second to every check.
 
@@ -344,16 +348,16 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 3. Tracked files must be unchanged, or exit 3 `candidate_dirty` before anything runs.
 4. TallyLock is installed in a virtual environment with `pip install --require-hashes --only-binary :all: --no-deps` from this repository's requirements file, three tries.
 5. The baseline is found (see [Baselines](#baselines)).
-6. The ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. The stored plans are put into the working tree. TallyLock checks and merges those of this commit; the others are copied as they are.
+6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. The stored plans are put into the working tree. TallyLock checks and merges those of this commit; the others are copied as they are. Pull requests, merge queues and `baseline: branch` skip this step.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
 8. A missing RFC 3161 timestamp is requested again up to three times.
 9. The receipt file is exported, never with outputs, and verified.
 10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too, so no stored report says `pass` for a check that blocked.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
-12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`. On a push the plan is uploaded as `tallylock-<name>-ledger`, kept for 1 day.
+12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`. For the store, the plan is uploaded as `tallylock-<name>-ledger`, kept for 1 day.
 13. The step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors.
 
-With `baseline: branch`, a push to a branch is recorded and never blocked. It is still compared with the plan before it, and that answer is stored with the plan. This is how a later pull request can say that its baseline had itself got worse.
+With `baseline: branch`, a push to a branch, a scheduled run and a manual run are recorded and never blocked. Each is still compared with the baseline before it, and that answer goes into its gate report. This is how a later pull request can say that its baseline had itself got worse.
 
 ### `store`
 
@@ -361,7 +365,7 @@ It refuses pull request and merge queue events, downloads the plan, checks the b
 
 ### `comment`
 
-It checks out no code. From the check's artifact it takes one file, the receipt file, as data. It finds the baseline and the anchor again, installs TallyLock from the same hash-pinned file, runs the gate again in a step without a token, and writes the comment itself. So a forged gate report changes nothing. Case names are shown only inside code spans, so they cannot mention people or make links. It changes only a comment that `github-actions[bot]` wrote and that starts with its own marker. When the pull request has a newer head commit or another base branch by then, it writes nothing.
+It checks out no code. From the check's artifact it takes one file, the receipt file, as data. It finds the baseline and the anchor again, installs TallyLock from the same hash-pinned file, runs the gate again in a step without a token, and writes the comment itself. So a forged gate report changes nothing. What the pull request changes is read from the tested merge commit itself. Whether the check job passed comes from GitHub, through `check-result`. Case names are shown only inside code spans, so they cannot mention people or make links. It changes only a comment that `github-actions[bot]` wrote and that starts with its own marker, and reads that comment again right before it writes. When the pull request has a newer head commit or another base branch by then, it writes nothing.
 
 ### `attach`
 
@@ -372,37 +376,36 @@ It downloads `tallylock-<name>`, refuses a tag whose release is already publishe
 | `baseline` | Baseline | Bound to |
 |---|---|---|
 | `release` (default), the same as `release:previous` | the receipt file `tallylock-<name>-<plan8>.tallylock.json` on the newest earlier published release whose tag commit is an ancestor of the commit under test | that release's tag commit |
-| `branch` | the plan that a push to the pull request's base branch recorded in the ledger store | a commit of the base branch, confirmed by GitHub |
+| `branch` | the receipt file in the artifact of the last run of this workflow on the pull request's base branch | a commit of the base branch, by GitHub's own record of the run |
 | `release:<tag>` | the receipt file on the named release | that tag's commit |
 | `file:<path>` | a receipt file committed in the repository | its plan head, which must be an ancestor |
 | `none` | none; nothing is compared | |
 
 ### `baseline: branch`
 
-Someone who can push a branch can also push to the store branch, so a stored plan alone proves nothing. The check uses one only when GitHub's own records agree:
+The baseline is what this workflow recorded on the base branch itself. GitHub ties an artifact to the run that made it, and only the jobs of that run can make one. So nobody can plant a baseline by pushing a branch.
 
-- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a stored plan.
-- GitHub's API must know the run that recorded it: a push to that branch, at that commit, by the same workflow file, whose store job succeeded. That job is called `store` unless you set `store-job`.
-- The plan is read as it stood in that run's store commit, not at the tip of the store.
-- Two confirmed plans at one commit block (`branch_baseline_ambiguous`), and so does a recent plan that GitHub cannot confirm (`branch_baseline_unconfirmed`).
-- GitHub deletes old runs, after 90 days by default. When the run is gone and the commit is older than that, the plan is used, the first line says it is too old to confirm, and nothing is called better.
-- With no plan on that branch, the check passes with a warning only when the store holds no plan from a push to any branch. Otherwise it blocks with `branch_baseline_not_found`, or `branch_store_missing` when there is no store at all. If not, a pull request could get a green check on an empty branch and then change its base.
-
-Set the same `max-attempts`, `configs` and `setup` in every workflow that records a gate `name`.
+- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline. At one commit the newest run counts.
+- The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
+- The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. Anything else blocks with `baseline_refused`.
+- GitHub deletes artifacts after 90 days, or sooner if your settings say so. The monthly schedule makes a new one in time. With no baseline left, the check blocks with `branch_baseline_not_found`, or with `baseline_expired` when GitHub still says so. Run the workflow on the base branch, then run the check again.
+- The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch's own workflow file has no `baseline: branch` for this gate and no other branch has a baseline. Otherwise a pull request could get a green check on an empty branch and then change its base.
 
 When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example after a lock change, and the summary says so.
 
-On a tag push `baseline: branch` is refused. Use it on pull requests and pushes, and `release` on tags.
+On a tag `baseline: branch` is refused. Use `release` there.
 
 ### Releases
 
 Prereleases count for `release` only with `baseline-prereleases: true`. Two matching files on the chosen release is exit 2 `baseline_ambiguous`. With no baseline, the first release of a gate passes with a warning only when no release of any kind carries a receipt for this gate and no stored gate report for it passed. Otherwise it blocks under the default `on-no-baseline: first-only`.
 
+Set the same `max-attempts`, `configs` and `setup` in every workflow that records a gate `name`.
+
 With `require-immutable-baseline: auto` a mutable baseline release blocks when the repository has immutable releases on, and warns otherwise.
 
 ## What the ledger store keeps
 
-The store is an orphan branch, `tallylock-ledger` by default, in your repository. In a public repository it is public too. So by default (`ledger-store-content: auto`):
+The store keeps every attempt of your releases, so that a re-run cannot hide a bad one. It is an orphan branch, `tallylock-ledger` by default, in your repository. In a public repository it is public too. So by default (`ledger-store-content: auto`):
 
 - In a public repository each attempt is stored redacted: its manifest, result, records and case results, without `stdout.log`, `stderr.log` or the export files. A file `attempts/<id>/redacted.json` lists what was left out.
 - In a private repository each attempt is stored in full.
@@ -411,7 +414,9 @@ The store is an orphan branch, `tallylock-ledger` by default, in your repository
 
 The same rule covers the artifact that carries the plan from the check job to the store job, `tallylock-<name>-ledger`. Anyone who can read a public repository can download its artifacts until they expire. So when the content mode is redacted, the check uploads the plan only after `tallylock merge-ledger --redact` has removed the outputs, and the artifact is kept for 1 day in every mode. Set `ledger-store-content` to the same value on the check and on `store`: a redacted plan is never merged over a full one.
 
-The store grows with every push to `main`. Its size is the size of the case results of every run, without outputs in a public repository.
+The store grows with every release. Its size is the size of the case results of every run, without outputs in a public repository.
+
+Everyone who can write to the repository can push to this branch, and can also push tags and publish releases by hand. So the store does not protect a release from them. The rulesets below do more.
 
 ## Repository settings
 
@@ -452,7 +457,7 @@ All inputs are strings.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `mode` | `gate` | `gate` or `record`. `record` records, exports, verifies and uploads; it never compares or blocks, except for an invalid receipt or an error. With `baseline: branch`, a push to a branch is always recorded |
+| `mode` | `gate` | `gate` or `record`. `record` records, exports, verifies and uploads; it never compares or blocks, except for an invalid receipt or an error. With `baseline: branch`, a push, a scheduled run or a manual run on a branch is always recorded |
 | `name` | `release` | The gate's name, `[a-z0-9][a-z0-9-]{0,31}`. Names the artifacts, the release files and the comment, so one repository can run several gates |
 | `lock` | (empty) | Path of the lock file. `mode: gate` needs it, or `score-direction` |
 | `command` | (empty) | The eval command as a JSON array of 1 to 256 nonempty strings, for example `["deepeval","test","run","evals/test_arith.py"]`. Never run through a shell. `{seed}` becomes the attempt number. Never put secrets here: the command is in the plan and in every receipt |
@@ -461,7 +466,6 @@ All inputs are strings.
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
 | `dataset` | (empty) | The test set file, passed as `--dataset`, so a changed test set shows. For plain scores |
-| `store-job` | `store` | The name of the job that runs `store`, as the workflow page shows it, for example `caller / store` in a reusable workflow |
 | `max-attempts` | `100` | Passed as `--max-attempts` (part of the plan identity) |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
@@ -486,7 +490,7 @@ All inputs are strings.
 | `tsa` | `true` | Request RFC 3161 timestamps; `false` passes `--no-tsa` |
 | `tsa-urls` | (empty) | Newline-separated `--tsa` URLs; empty uses TallyLock's defaults |
 | `anchor` | `false` | `true` requests OpenTimestamps anchoring |
-| `ledger-store` | `branch` | `branch` or `none` |
+| `ledger-store` | `branch` | `branch` or `none`. Only checks of releases use the store: never a pull request, and never `baseline: branch` |
 | `ledger-branch` | `tallylock-ledger` | The store branch |
 | `allow-dirty` | `false` | Record even with changed tracked files; the gate then only warns |
 | `tallylock-version` | (empty) | A version this action ships a requirements file for; empty uses the newest |
@@ -514,20 +518,18 @@ With `command` and `import` the check runs the command under `tallylock run --lo
 | `baseline-sha256` | The baseline file's SHA-256, or empty |
 | `earlier-plans` | `N K`: plans of this gate since the baseline, and how many were blocked |
 
-Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when `ledger-store: branch` and the event is neither a pull request nor a merge queue. A release gets the first two files under the same names.
+Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when the store is used. A release gets the first two files under the same names.
 
-Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous`, `checkout_mismatch` and `shallow_clone` (exit 2); `candidate_dirty` before the eval runs, `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store`, `ledger_store_missing`, `branch_baseline_not_found`, `branch_baseline_unconfirmed`, `branch_baseline_ambiguous` and `branch_store_missing` (exit 3); `replay_prior_unavailable` (exit 5).
+Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous`, `checkout_mismatch` and `shallow_clone` (exit 2); `candidate_dirty` before the eval runs, `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store`, `ledger_store_missing`, `branch_baseline_not_found`, `baseline_expired` and `baseline_refused` (exit 3); `replay_prior_unavailable` (exit 5).
 
 ### Inputs of comment
 
 | Input | Default | Meaning |
 |---|---|---|
 | `name` | `release` | The gate's name, as given to the check. One comment for each name |
+| `check-result` | (empty) | Required: `${{ needs.check.result }}`, where `check` is the job that ran the check. Without it the comment could say that a failed check passed |
 | `lock` | (empty) | Same value as the check, so that a pull request that changes the lock is named. Give this or `score-direction` |
 | `dataset` | (empty) | Same value as the check, so that a pull request that changes the test set is named |
-| `store-job` | `store` | Same value as the check |
-| `ledger-store` | `branch` | Same value as the check |
-| `ledger-branch` | `tallylock-ledger` | Same value as the check |
 | `tallylock-version` | (empty) | As for the check |
 | `baseline` | `release` | Same value as the check |
 | `baseline-prereleases` | `false` | Same value as the check |
@@ -630,8 +632,11 @@ The eval is code in the check job. It runs with the job's read-only token and th
 What remains:
 
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code. Every comment says so.
-- A pull request that changes the workflow file, the lock, the test set or the baseline file is named in the first line. A change of the eval's own code, or of a workflow or script that the workflow calls, is not. Read such changes in the review.
-- Someone with write access can delete the comment, rewrite the store when no ruleset stops them, or publish a weak release that then becomes the anchor. Turn on the settings above.
+- A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
+- Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
+- Someone with write access can delete the comment, run `main` again until its result is weak, or delete its runs. A weak run is compared with the one before it, and the first line says so. Without runs the check blocks.
+- For releases, people with write access are trusted. They can push to the store branch, push a tag, or publish a weak release that then becomes the anchor. The settings above make that harder.
+- When the words `baseline: branch` are not in the workflow file itself, because it calls a workflow of another repository, a base branch without any run left looks like a first adoption. Then the check passes with a warning and says "not compared". Set `on-no-baseline: block` there after the first run.
 - A check job taken over by its eval can choose not to record, or forge the plan that `store` merges. That is why `store` accepts only a ledger that verifies and only appends to it.
 
 [DESIGN_V2.md](DESIGN_V2.md) has the threat table.
@@ -650,10 +655,11 @@ With nothing changed and independent runs, one comparison calls something worse 
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- Every push adds a plan to the store, and every plan makes later checks a little slower. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
+- Every release adds a plan to the store, and every plan makes later releases a little slower to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
-- The comment can differ from the check when the store changed between the two jobs. It names the baseline it used.
-- GitHub lists at most 3,000 changed files of a pull request. With more, the first line says that the pull request changes the check itself.
+- The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
+- With a matrix, `needs.check.result` covers every check of the matrix. When one of them fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
+- A baseline must hold at most 16 MiB in one receipt file, and an artifact 40 MiB.
 - A repository can post a limited number of comments an hour. The comment job tries three times and then fails, with its text in the job summary.
 - Cost blocks as `unknown` whenever the baseline has any case with unknown cost, until the data is fixed or `allow-unknown: cost` is set.
 - Linux runners only. Self-hosted runners on public repositories are not recommended.
