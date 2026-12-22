@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -42,6 +43,7 @@ OLDEST = (0, 3)
 # tallylock gate's verdict heading, which the noise rule ends with a word such as ", better", and the first trust
 # sentence for a report the action blocks after a pass.
 PASS_HEADING = re.compile(r"^## TallyLock release check: passed[^\n]*$", re.M)
+HEADING = re.compile(r"^(## TallyLock release check: (?:passed|blocked), )([a-z ]+)\.$", re.M)
 BLOCKED_HEADING = "## TallyLock release check: blocked."
 BLOCKED_TRUST = ("This check compared the claims in two receipt files under the locked rules: at least one gated "
                  "claim was worse than the baseline's, could not be compared, or the check did not complete.")
@@ -50,7 +52,8 @@ STAMPED = ("stamped", "partial")
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
 CHECK_INPUTS = {
     "mode": "gate", "name": "release", "lock": "", "command": "", "import": "", "repeat": "5", "configs": "",
-    "setup": "", "dataset": "", "max-attempts": "100", "baseline": "release", "baseline-prereleases": "false",
+    "setup": "", "dataset": "", "store-job": "store", "max-attempts": "100", "baseline": "release",
+    "baseline-prereleases": "false",
     "on-no-baseline": "first-only", "allow-unknown": "", "on-lock-change": "block", "on-tolerance-widen": "block",
     "max-failed-runs": "0", "on-identical": "warn", "require-timestamp": "true",
     "require-immutable-baseline": "auto", "anchor-baseline": "", "rule": "noise", "on-unclear": "warn",
@@ -80,8 +83,8 @@ STORE_INPUTS = {"name": "release", "ledger-branch": "tallylock-ledger", "ledger-
 ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "", "prerelease": "false",
                  "publish": "true", "tallylock-version": "", **POLICY_INPUTS, "sign": "false",
                  "sign-private-repository": "false"}
-COMMENT_INPUTS = {"name": "release", **POLICY_INPUTS, "ledger-store": "branch", "ledger-branch": "tallylock-ledger",
-                  "tallylock-version": ""}
+COMMENT_INPUTS = {"name": "release", "lock": "", "dataset": "", **POLICY_INPUTS, "store-job": "store",
+                  "ledger-store": "branch", "ledger-branch": "tallylock-ledger", "tallylock-version": ""}
 
 # One fixed sentence per reason code, for annotations and the fallback summary. Never text from a file.
 SENTENCES = {
@@ -117,8 +120,16 @@ SENTENCES = {
     "setup_changed": "The recorded setups differ, so the scores cannot be compared.",
     "dataset_unknown": "TallyLock was not told which test set was used, so it cannot see if it changed. Set the "
                        "input dataset.",
-    "branch_baseline_not_found": "The ledger store holds plans of the base branch, but none at the merge base or "
-                                 "before it. Update the pull request with the base branch.",
+    "branch_baseline_not_found": "The ledger store holds plans of pushes for this gate, but none for the base branch "
+                                 "at the commit this change starts from or before it. Update the pull request with "
+                                 "the base branch, or push a commit to the base branch.",
+    "branch_baseline_unconfirmed": "The newest stored plan of the base branch cannot be tied to push runs that GitHub "
+                                   "knows, so it is not used as a baseline. The next push to the base branch records "
+                                   "a new one.",
+    "branch_baseline_ambiguous": "The ledger store holds two plans of the base branch for this gate at one commit, so "
+                                 "neither is the baseline. The next push to the base branch records a new one.",
+    "branch_store_missing": "This workflow has already run on a push, but there is no ledger store branch. Check the "
+                            "store job of that run, then run this check again.",
     "anchor_wrong_commit": "The anchor release could not be bound to an ancestor of the candidate commit.",
     "earlier_plans_blocked": "Earlier plans since the baseline were blocked.",
     "baseline_ambiguous": "The baseline release carries more than one receipt file for this gate.",
@@ -166,13 +177,19 @@ NOTES = {
                       "compared.",
     "anchor_left_out": "The last release could not be compared with this commit (for example, another lock or too few "
                        "runs), so it was not used as a second baseline.",
+    "anchor_mutable": "The last release is not immutable, and this repository requires an immutable baseline, so it "
+                      "was not used as a second baseline.",
     "branch_push": "baseline is branch and this is a push, so the plan was recorded as a baseline for pull requests. "
-                   "Nothing was compared.",
-    "branch_not_found": "The ledger store holds plans of the base branch, but none at the merge base or before it, so "
-                        "nothing was compared.",
+                   "This never blocks a push.",
+    "branch_not_found": "The ledger store holds plans of pushes for this gate, but none for the base branch at the "
+                        "commit this change starts from or before it, so nothing was compared.",
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
                         "was read.",
 }
+
+
+# Events whose commit is a merge into a base branch.
+MERGES = ("pull_request", "merge_group")
 
 
 class Stop(Exception):
@@ -553,6 +570,7 @@ def check_inputs():
     out["configs"] = [safe_path(item, "configs") for item in lines(values["configs"])]
     out["setup"] = safe_path(values["setup"], "setup") if values["setup"] else None
     out["dataset"] = safe_path(values["dataset"], "dataset") if values["dataset"] else None
+    out["store_job"] = store_job(values)
     if out["import"] and not out["command"]:
         if values["repeat"] not in (CHECK_INPUTS["repeat"], "1") or out["configs"] or out["setup"] or out["dataset"]:
             raise Stop(2, None, "With import and no command, TallyLock records one existing export: repeat, configs, "
@@ -592,7 +610,7 @@ def branch_baseline(inp):
     event, ref = env("GITHUB_EVENT_NAME"), env("GITHUB_REF")
     if event == "push" and ref.startswith("refs/heads/"):
         inp["mode"], inp["branch_push"] = "record", True
-    elif ref.startswith("refs/tags/") or event != "pull_request" and inp["mode"] != "record":
+    elif ref.startswith("refs/tags/") or event not in MERGES and inp["mode"] != "record":
         raise Stop(2, None, "baseline: branch compares pull requests and records pushes to a branch. Use baseline: "
                             "release for a tag.")
 
@@ -652,6 +670,12 @@ def parse_policy(values):
     return policy
 
 
+def store_job(values):
+    if not re.fullmatch(r"[^\x00-\x1f\x7f]{1,200}", values["store-job"]):
+        raise bad("store-job")
+    return values["store-job"]
+
+
 def decimal(values, name):
     """An unsigned decimal in TallyLock's spelling, which has no zeros at the end: 0.10 becomes 0.1."""
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,18})?", values[name]):
@@ -660,16 +684,23 @@ def decimal(values, name):
 
 
 def pull_facts():
-    """The pull request of this event, from the event file the runner wrote: never from an input or an artifact."""
+    """The pull request or merge group of this event, from the event file the runner wrote: never from an input or an
+    artifact. number is None for a merge group."""
     try:
-        pull = json.loads(Path(env("GITHUB_EVENT_PATH")).read_text(encoding="utf-8"))["pull_request"]
-        number, head, base = pull["number"], pull["head"]["sha"], pull["base"]["ref"]
-        source = (pull["head"].get("repo") or {}).get("full_name")
+        event = json.loads(Path(env("GITHUB_EVENT_PATH")).read_text(encoding="utf-8"))
+        if env("GITHUB_EVENT_NAME") == "merge_group":
+            number, head, base = None, event["merge_group"]["head_sha"], event["merge_group"]["base_ref"]
+            base, source = base.removeprefix("refs/heads/"), env("GITHUB_REPOSITORY")
+        else:
+            pull = event["pull_request"]
+            number, head, base = pull["number"], pull["head"]["sha"], pull["base"]["ref"]
+            source = (pull["head"].get("repo") or {}).get("full_name")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        raise Stop(5, None, "The event file of this pull request could not be read.") from None
-    if (type(number) is not int or number < 1 or not COMMIT_RE.fullmatch(str(head)) or not isinstance(base, str)
+        raise Stop(5, None, "The event file of this run could not be read.") from None
+    if (not (number is None or type(number) is int and number > 0) or not COMMIT_RE.fullmatch(str(head))
+            or not isinstance(base, str)
             or run([tool("git"), "check-ref-format", f"refs/heads/{base}"]).returncode != 0):
-        raise Stop(5, None, "The event file of this pull request could not be read.")
+        raise Stop(5, None, "The event file of this run could not be read.")
     return {"number": number, "head": head, "base_ref": f"refs/heads/{base}",
             "fork": str(source).lower() != env("GITHUB_REPOSITORY").lower()}
 
@@ -743,9 +774,9 @@ def check_pre(st):
     st.update(inputs=inp)
     if inp.get("branch_push"):
         st.note("branch_push")
-    branch = inp["mode"] == "gate" and inp["baseline"] == "branch"
-    if branch:
+    if env("GITHUB_EVENT_NAME") in MERGES:
         st.update(pull=pull_facts())
+    if inp["baseline"] == "branch":
         tool("gh")
     releases = inp["mode"] == "gate" and (inp["baseline"].startswith("release:") or inp["anchor_baseline"])
     if releases or (inp["ledger_store"] == "branch" and inp["ledger_store_content"] == "auto"):
@@ -763,8 +794,8 @@ def check_checkout(st):
         raise Stop(2, "checkout_mismatch", "The checked-out commit is not the commit of this event. Check out "
                                            "the event's commit; for a tag, that is the tagged commit.")
     st.update(candidate=candidate)
-    wants_history = inp["mode"] == "gate" and (inp["baseline"].startswith(("release:", "branch"))
-                                               or inp["anchor_baseline"])
+    wants_history = inp.get("branch_push") or inp["mode"] == "gate" and (
+        inp["baseline"].startswith(("release:", "branch")) or inp["anchor_baseline"])
     if wants_history and git("rev-parse", "--is-shallow-repository") != "false":
         raise Stop(2, "shallow_clone", "Check out with fetch-depth: 0. The baseline needs the full history.")
 
@@ -930,64 +961,91 @@ def release_baseline(st, inp, token, spec, name, candidate, current_tag, commits
             out["store_tip_state"] = "null"
         elif isinstance(tip, str) and COMMIT_RE.fullmatch(tip):
             out["store_tip"], out["store_tip_state"] = tip, "set"
-    # B-3: immutable baseline.
+    out["immutable"], out["require_immutable"] = immutability(st, inp, rel, token)
+    return out, None
+
+
+def immutability(st, inp, rel, token):
+    """B-3: ("true" or "false" for this release, whether the policy requires an immutable one)."""
     setting = gh_json(["api", f"repos/{env('GITHUB_REPOSITORY')}/immutable-releases"], token)
     enabled = setting.get("enabled") if isinstance(setting, dict) and isinstance(setting.get("enabled"),
                                                                                  bool) else None
     released_immutable = rel.get("immutable") is True
-    verified = released_immutable and gh(["release", "verify", tag], token).returncode == 0
-    out["immutable"] = "true" if verified else "false"
+    verified = released_immutable and gh(["release", "verify", rel["tag_name"]], token).returncode == 0
     rule = inp["require_immutable_baseline"]
-    if rule == "true":
-        out["require_immutable"] = True
-    elif rule == "false":
-        out["require_immutable"] = False
+    if rule in ("true", "false"):
+        required = rule == "true"
     elif enabled is not None:
-        out["require_immutable"] = enabled
+        required = enabled
     else:
-        out["require_immutable"] = released_immutable
+        required = released_immutable
         if not released_immutable:
             st.note("immutable_unreadable")
-    return out, None
+    return "true" if verified else "false", required
 
 
 def check_baseline(st):
     data = st.load()
-    inp = data["inputs"]
+    inp, pull, candidate, token = data["inputs"], data.get("pull"), data["candidate"], env("TL_TOKEN")
+    base = None
+    if pull and git("rev-parse", "--is-shallow-repository") == "false":
+        base = base_commit(candidate, pull, None)
+        st.update(base=base, changed=changed_here(inp, git_changes(base, candidate)))
+    elif pull and inp["baseline"].startswith("file:"):
+        raise Stop(2, "shallow_clone", "Check out with fetch-depth: 0. A pull request's baseline file is read at the "
+                                       "commit it starts from.")
+    if inp["baseline"] != "branch" or not (inp["mode"] == "gate" or inp.get("branch_push")):
+        branch = None
+    else:
+        # A-2: the baseline comes from the store, so the store is opened here; the restore step uses the same copy.
+        store = open_store(st.path("store"), inp["ledger_branch"], token)
+        st.update(opened=[store.tip, store.tree and str(store.tree)])
+        branch = {"store": store, "runs": Runs(token, inp["store_job"]), "cwd": None, "base": base,
+                  "ref": pull["base_ref"] if pull else env("GITHUB_REF")}
     if inp["mode"] != "gate":
         st.update(baseline={"kind": "record"}, anchor=None)
+        if branch:
+            st.update(before=plan_before(st, inp, candidate, data["tallylock"], branch))
         return
-    token = env("TL_TOKEN")
-    if inp["baseline"] == "branch":
-        # A-2: the baseline comes from the store, so the store is opened here; the restore step uses the same copy.
-        tip, tree = open_store(st.path("store"), inp["ledger_branch"], token)
-        st.update(opened=[tip, tree and str(tree)])
-        fetch_commits(None, [data["pull"]["base_ref"] + ":" + BASE_REF], token)
-        tested_merge(data["candidate"], data["pull"]["head"], None)
-        branch = {"base_ref": data["pull"]["base_ref"], "tree": tree, "cwd": None}
-    else:
-        branch = None
     current = env("GITHUB_REF_NAME") if env("GITHUB_REF").startswith("refs/tags/") else None
-    baseline, anchor = resolve_baseline(st, inp, inp["name"], token, data["candidate"], current, data["tallylock"],
-                                        Commits(True, token), branch)
+    baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, current, data["tallylock"],
+                                        Commits(True, token), branch, base)
     st.update(baseline=baseline, anchor=anchor)
 
 
-def resolve_baseline(st, policy, name, token, candidate, current, tallylock, commits, branch=None):
-    """Part 3: the baseline and the anchor of a policy, for the check (local clone), attach and comment (API)."""
+def plan_before(st, inp, candidate, tallylock, branch):
+    """A push to the base branch is compared with the branch's plan before it, so that a later pull request can say
+    what its own baseline was worth. Nothing here stops the push from being recorded."""
+    parents = (git("rev-parse", f"{candidate}^@") or "").split()
+    if not parents or not branch["store"].tip:
+        return {"kind": "branch_missing", "found": False}
+    try:
+        return stored_baseline(st, inp, inp["name"], tallylock, **{**branch, "base": parents[0]})
+    except Stop as stop:
+        if stop.code == 2:
+            raise
+        print(f"The plan before this push could not be read: {stop.message or SENTENCES.get(stop.reason)}", flush=True)
+        return {"kind": "unknown"}
+
+
+def resolve_baseline(st, policy, name, token, candidate, current, tallylock, commits, branch=None, base=None):
+    """Part 3: the baseline and the anchor of a policy, for the check (local clone), attach and comment (API). base is
+    the first parent of a pull request's test merge: its files are read there, never at the candidate."""
     spec = policy["baseline"]
     if spec == "none":
         baseline = {"kind": "not_requested"}
     elif spec == "branch":
-        baseline = stored_baseline(st, policy, name, candidate, tallylock, **branch)
+        baseline = stored_baseline(st, policy, name, tallylock, **branch)
     elif spec.startswith("file:"):
         relative = spec[len("file:"):]
-        if commits.checkout:
+        if base:
+            path = file_at(relative, base, st.path("baseline"), token, commits.checkout)
+        elif commits.checkout:
             path = Path(relative)
             if not path.is_file() or path.is_symlink():
                 raise Stop(2, None, "The baseline file named by input baseline does not exist.")
         else:
-            path = remote_file(relative, candidate, st.path("baseline"), token)
+            path = file_at(relative, candidate, st.path("baseline"), token, False)
         facts, intact = file_facts(tallylock, path)
         head = (facts or {}).get("head")
         ancestor = False
@@ -1021,8 +1079,10 @@ def resolve_baseline(st, policy, name, token, candidate, current, tallylock, com
 
 # Baselines a gate compares with, as opposed to the reasons for having none.
 COMPARED = ("file", "release", "branch")
-# Where the action keeps the base branch's tip and the commit under test, out of the way of branches and tags.
-BASE_REF, TESTED_REF = "refs/tallylock/base", "refs/tallylock/tested"
+# Where the comment job keeps the commit under test.
+TESTED_REF = "refs/tallylock/tested"
+# GitHub deletes workflow runs after 90 days by default.
+RUNS_KEPT_DAYS = 90
 
 
 def fetch_commits(cwd, refs, token, *extra):
@@ -1030,53 +1090,207 @@ def fetch_commits(cwd, refs, token, *extra):
     done = run([tool("git"), "fetch", "-q", "--no-tags", *extra, repo_url(), *(f"+{ref}" for ref in refs)], cwd=cwd,
                extra=auth_env(token))
     if done.returncode != 0:
-        raise Stop(5, None, "Could not fetch the commits of the base branch.")
+        raise Stop(5, None, "Could not fetch the commits of this pull request and its base.")
 
 
-def tested_merge(candidate, head, cwd):
-    """GITHUB_SHA must be the pull request's head commit or a merge of it."""
-    if head not in (candidate, *(git("rev-parse", f"{candidate}^@", cwd=cwd) or "").split()):
-        raise Stop(2, None, "The tested commit is not a test merge of this pull request's head commit.")
+def base_commit(candidate, pull, cwd):
+    """The commit the tested change is merged into: the first parent. For a pull request GITHUB_SHA must be GitHub's
+    test merge, whose second parent is the head commit of the event."""
+    parents = (git("rev-parse", f"{candidate}^@", cwd=cwd) or "").split()
+    if pull["number"] is None:
+        if not parents:
+            raise Stop(2, None, "The merge group's commit has no parent.")
+    elif len(parents) != 2 or parents[1] != pull["head"]:
+        raise Stop(2, None, "The tested commit is not GitHub's test merge of this pull request's head commit.")
+    return parents[0]
 
 
-def stored_baseline(st, policy, name, candidate, tallylock, base_ref, tree, cwd):
-    """A-2: the stored plan of the base branch at the merge base or its nearest first-parent ancestor. cwd is the
-    git folder that holds the commits: the clone in the check, a folder without files in comment."""
-    merge_base = git("merge-base", candidate, BASE_REF, cwd=cwd)
-    if not merge_base:
-        raise Stop(2, None, "The pull request and its base branch have no common commit.")
-    plans = pushed_plans(tree, name, base_ref, policy["allow_dirty"]) if tree else {}
-    chain = (git("rev-list", "--first-parent", merge_base, cwd=cwd) or "").split()
-    behind = next((index for index, commit in enumerate(chain) if commit in plans), None)
-    if behind is None:
-        return {"kind": "branch_missing", "found": bool(plans), "merge_base": merge_base}
-    commit = chain[behind]
-    plan_id = min(plans[commit])[1]
+def git_changes(base, candidate):
+    """The paths a change touches, both sides of a rename included."""
+    result = run([tool("git"), "diff", "--name-only", "--no-renames", "-z", base, candidate])
+    if result.returncode != 0:
+        raise Stop(5, None, "Could not read what this pull request changes.")
+    return set(result.stdout.decode("utf-8", "replace").split("\0"))
+
+
+def workflow_path():
+    """This workflow's file, from GITHUB_WORKFLOW_REF: OWNER/REPO/PATH@REF."""
+    path = env("GITHUB_WORKFLOW_REF").removeprefix(env("GITHUB_REPOSITORY") + "/").split("@")[0]
+    return path if re.fullmatch(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml", path) else None
+
+
+def changed_here(inp, paths):
+    """The parts of the check itself among the paths a pull request changes, in fixed words."""
+    baseline = inp["baseline"][len("file:"):] if inp["baseline"].startswith("file:") else None
+    watched = (("the workflow file", workflow_path()), ("the lock", inp.get("lock")),
+               ("the test set", inp.get("dataset")), ("the baseline file", baseline))
+    return [words for words, path in watched if path and posixpath.normpath(path) in paths]
+
+
+# A-2: the baseline from the store. A stored gate report only claims to come from a push. GitHub's own records decide.
+
+class Runs:
+    """What GitHub's Actions API says about workflow runs, asked once for each."""
+
+    def __init__(self, token, job):
+        self.token, self.job, self.known = token, job, {}
+
+    def push(self, run_id, attempt):
+        """{branch, commit, workflow} of a push run whose store job succeeded in this attempt, "gone" when GitHub has
+        no such run any more, or None when it was another event or the store job did not succeed."""
+        key = (run_id, attempt)
+        if key not in self.known:
+            self.known[key] = self.ask(run_id, attempt)
+        return self.known[key]
+
+    def ask(self, run_id, attempt):
+        value = api_or_missing(f"actions/runs/{run_id}", self.token)
+        if value is None:
+            return "gone"
+        if value.get("event") != "push" or not COMMIT_RE.fullmatch(str(value.get("head_sha"))):
+            return None
+        pages = api_or_missing(f"actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100", self.token, "--paginate",
+                               "--slurp")
+        jobs = [job for page in pages or [] for job in page.get("jobs") or []]
+        if not any(job.get("name") == self.job and job.get("conclusion") == "success" for job in jobs):
+            return None
+        return {"branch": value.get("head_branch"), "commit": value["head_sha"],
+                "workflow": str(value.get("path")).split("@")[0]}
+
+    def any_push(self):
+        """Whether this workflow ever ran on a push, to any branch."""
+        path = workflow_path()
+        if path is None:
+            raise Stop(5, None, "GITHUB_WORKFLOW_REF does not name this workflow's file.")
+        name = urllib.parse.quote(path.split("/")[-1])
+        value = api_or_missing(f"actions/workflows/{name}/runs?event=push&per_page=1", self.token)
+        return bool(value and value.get("total_count"))
+
+
+def api_or_missing(path, token, *flags):
+    """The API's answer, or None when it says 404. Any other failure stops the job, so that an outage never looks
+    like a run that is gone."""
+    result = gh(["api", *flags, f"repos/{env('GITHUB_REPOSITORY')}/{path}"], token)
+    text = result.stderr.decode("utf-8", "replace")
+    if result.returncode != 0 and "HTTP 404" in text:
+        return None
+    if result.returncode != 0 and "HTTP 403" in text and "rate limit" not in text:
+        raise Stop(2, None, "GitHub did not let this job read workflow runs or pull requests. The check needs "
+                            "permissions: actions: read, and comment needs pull-requests: write too.")
+    try:
+        value = json.loads(result.stdout.decode("utf-8")) if result.returncode == 0 else None
+    except ValueError:
+        value = None
+    if not isinstance(value, (dict, list)):
+        raise Stop(5, None, "The GitHub API could not be read.")
+    return value
+
+
+def stored_baseline(st, policy, name, tallylock, store, runs, ref, base, cwd):
+    """The plan a push to ref recorded at base or its nearest first-parent ancestor. cwd is the git folder that holds
+    the commits: the clone in the check, a folder without files in comment."""
+    claims = push_claims(store.tree, name) if store.tip else []
+    here = {}
+    for claim in claims:
+        if claim["ref"] == ref and (claim["clean"] or policy["allow_dirty"]):
+            here.setdefault(claim["head"], {}).setdefault(claim["plan"], []).append(claim)
+    chain = (git("rev-list", "--first-parent", base, cwd=cwd) or "").split()
+    for behind, commit in enumerate(chain):
+        found = [(plan, *plan_state(plan, own, store, runs, commit, cwd)) for plan, own in here.get(commit, {}).items()]
+        confirmed = [item for item in found if item[1] == "confirmed"]
+        gone = [item for item in found if item[1] == "gone"]
+        if any(item[1] == "unclean" for item in found) or gone and not confirmed and not aged(commit, cwd):
+            raise Stop(3, "branch_baseline_unconfirmed", SENTENCES["branch_baseline_unconfirmed"])
+        chosen = confirmed or gone
+        if len(chosen) > 1:
+            raise Stop(3, "branch_baseline_ambiguous", SENTENCES["branch_baseline_ambiguous"])
+        if chosen:
+            plan, _, at, claim = chosen[0]
+            return {"kind": "branch", "commit": commit, "base": base, "behind": behind, "plan": plan,
+                    "old": not confirmed, **export_plan(st, name, tallylock, store, plan, at, claim)}
+    if not store.tip and runs.any_push():
+        raise Stop(3, "branch_store_missing", SENTENCES["branch_store_missing"])
+    # A report of a push to any branch, true or not, means that this is no first adoption: a pull request must not
+    # get a green check on a branch without plans and then change its base.
+    return {"kind": "branch_missing", "found": bool(claims), "base": base}
+
+
+def aged(commit, cwd):
+    """Whether a commit is older than GitHub keeps workflow runs."""
+    seconds = git("show", "-s", "--format=%ct", commit, cwd=cwd)
+    return bool(seconds) and time.time() - int(seconds) > RUNS_KEPT_DAYS * 86400
+
+
+def push_claims(tree, name):
+    """The stored reports of this gate that say a push to a branch made them."""
+    claims = []
+    folder = Path(tree)/".tallylock"/"plans"
+    for plan in sorted(folder.iterdir()) if folder.is_dir() else ():
+        info = read_plan(plan/"manifest.json") if HEX64_RE.fullmatch(plan.name) else None
+        for path in gate_files(plan, name) if info else ():
+            report = stored_report(path)
+            context = (report or {}).get("context") or {}
+            if (context.get("event") == "push" and str(context.get("ref")).startswith("refs/heads/")
+                    and report["candidate"].get("plan_id") == plan.name):
+                run_id, attempt, _ = path.name.split("-", 2)
+                claims.append({"plan": plan.name, "head": info["head"], "clean": info["clean"], "ref": context["ref"],
+                               "run": int(run_id), "attempt": int(attempt), "file": path.name})
+    return claims
+
+
+def plan_state(plan, claims, store, runs, commit, cwd):
+    """(state, store commit, claim) of a plan that claims a push at commit. Its runs were added by store commits, and
+    each of those must belong to a push of this commit that GitHub confirms, up to the one that is read.
+    confirmed: read it there. gone: GitHub no longer has the run. unclean: a confirmed push stored it on top of runs
+    nobody can explain. None: GitHub contradicts the claim."""
+    own = {(claim["run"], claim["attempt"]): claim for claim in claims}
+
+    def confirms(key):
+        answer = runs.push(*key)
+        if not isinstance(answer, dict) or commit_of(answer["commit"], cwd=cwd) != commit:
+            return False
+        return key not in own or (answer["workflow"] == workflow_path()
+                                  and f"refs/heads/{answer['branch']}" == own[key]["ref"])
+    at = claim = None
+    for store_commit, keys in store.additions(plan):
+        good = [key for key in keys if confirms(key)]
+        if not good:
+            lost = next((own[key] for key in keys if key in own and runs.push(*key) == "gone"), None)
+            if claim is None and lost:
+                return "gone", store_commit, lost
+            break
+        at = store_commit
+        claim = next((own[key] for key in good if key in own), claim)
+    if claim:
+        return "confirmed", at, claim
+    return ("unclean" if any(confirms(key) for key in own) else None), None, None
+
+
+def export_plan(st, name, tallylock, store, plan, at, claim):
+    """The receipt file of a stored plan as it stood at one store commit, and what its own check said about it."""
+    tree = st.path("baseline-tree")
+    extract_commit(store.gitdir, at, tree)
     # export reads a repository, and the store's files alone are enough for it.
     if run([tool("git"), "init", "-q"], cwd=tree).returncode != 0:
         raise Stop(5, None, "Could not read the ledger store.")
     st.path("baseline").mkdir(parents=True, exist_ok=True)
-    path = st.path("baseline", f"tallylock-{name}-{plan_id[:8]}.tallylock.json")
-    code, _ = tallylock_json(tallylock, ["export", plan_id, "--format", "receipt", "--out", path], cwd=tree)
+    path = st.path("baseline", f"tallylock-{name}-{plan[:8]}.tallylock.json")
+    path.unlink(missing_ok=True)
+    code, _ = tallylock_json(tallylock, ["export", plan, "--format", "receipt", "--out", path], cwd=tree)
     if code != 0 or not path.is_file():
         raise Stop(5, None, "The base branch's stored plan could not be exported. See the step log.")
-    return {"kind": "branch", "file": str(path), "sha256": sha256_file(path), "commit": commit, "plan": plan_id,
-            "merge_base": merge_base, "behind": behind}
+    report = stored_report(tree/".tallylock"/"plans"/plan/"gates"/claim["file"]) or {}
+    state = ((report.get("action") or {}).get("branch_state") or {}).get("state")
+    return {"file": str(path), "sha256": sha256_file(path), "state": state if state in OWN_STATES else None}
 
 
-def pushed_plans(tree, name, ref, allow_dirty):
-    """The stored plans a push to ref recorded for this gate: {head commit: [(plan number, plan ID), ...]}."""
-    found = {}
-    folder = Path(tree)/".tallylock"/"plans"
-    for plan in sorted(folder.iterdir()) if folder.is_dir() else ():
-        info = read_plan(plan/"manifest.json") if HEX64_RE.fullmatch(plan.name) else None
-        if info is None or not (info["clean"] or allow_dirty):
-            continue
-        reports = [stored_report(path) for path in gate_files(plan, name)]
-        if any(report["context"].get("event") == "push" and report["context"].get("ref") == ref
-               and report["candidate"].get("plan_id") == plan.name for report in reports if report):
-            found.setdefault(info["head"], []).append((info["number"], plan.name))
-    return found
+# What a push's own comparison with the plan before it said.
+OWN_STATES = ("fine", "worse", "unknown", "first")
+
+
+def own_state(claims):
+    states = set(claims.values())
+    return "worse" if "worse" in states else "unknown" if states & {"unknown", "not_comparable"} else "fine"
 
 
 def gate_files(plan, name):
@@ -1104,18 +1318,25 @@ def last_release_anchor(st, policy, name, candidate, token, commits):
     chosen = next((item for item in facts if len(item["matching"]) == 1), None)
     if chosen is None:
         return None
+    immutable, required = immutability(st, policy, chosen["rel"], token)
+    if required and immutable != "true":
+        st.note("anchor_mutable")
+        return None
     path = download_asset(chosen["tag"], chosen["matching"][0], st.path("anchor"), token)
     return {"file": str(path), "tag": chosen["tag"], "commit": chosen["commit"], "ancestor": True, "auto": True}
 
 
-def remote_file(relative, ref, folder, token):
-    """A file of the repository at a commit, through the contents API (attach checks out no code)."""
+def file_at(relative, ref, folder, token, checkout):
+    """A file of the repository at a commit: from the clone, or through the contents API where there is none."""
     folder.mkdir(parents=True, exist_ok=True)
-    quoted = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
-    result = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{env('GITHUB_REPOSITORY')}/contents/"
-                 f"{quoted}?ref={ref}"], token)
+    if checkout:
+        result = run([tool("git"), "show", f"{ref}:{posixpath.normpath(relative)}"])
+    else:
+        quoted = "/".join(urllib.parse.quote(part) for part in relative.split("/"))
+        result = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{env('GITHUB_REPOSITORY')}/contents/"
+                     f"{quoted}?ref={ref}"], token)
     if result.returncode != 0:
-        raise Stop(2, None, "The baseline file named by input baseline does not exist at the tagged commit.")
+        raise Stop(2, None, f"The baseline file named by input baseline does not exist at commit {ref[:8]}.")
     path = folder/"baseline.tallylock.json"
     path.write_bytes(result.stdout)
     return path
@@ -1175,24 +1396,47 @@ def fetch_store(gitdir, branch, token):
     return commit_of("refs/remotes/store/tip", cwd=gitdir)
 
 
+class Store:
+    """The ledger store with its history checked: its tip, a folder with the tip's files, and what each store commit
+    added. tip is None when there is no store branch."""
+
+    def __init__(self, gitdir, tip=None, tree=None, added=()):
+        self.gitdir, self.tip, self.tree, self.added = gitdir, tip, tree, added
+
+    def additions(self, plan):
+        """[(store commit, [(run, attempt), ...]), ...]: the commits that added runs to a plan, oldest first, each
+        with the gate reports it added there."""
+        out = []
+        for commit, plan_id, name in self.added:
+            if plan_id != plan:
+                continue
+            if not out or out[-1][0] != commit:
+                out.append((commit, [], []))
+            report = re.fullmatch(r"gates/([0-9]{1,20})-([0-9]{1,10})-.*\.json", name)
+            if report:
+                out[-1][1].append((int(report.group(1)), int(report.group(2))))
+            elif name == "ledger.jsonl":
+                out[-1][2].append(name)
+        return [(commit, keys) for commit, keys, ledger in out if ledger]
+
+
 def open_store(work, branch, token):
-    """The ledger store, its history checked: (tip, folder with the tip's files), or (None, None) without one."""
     tip = fetch_store(work/"git", branch, token)
     if tip is None:
-        return None, None
-    history_check(work/"git", tip)
+        return Store(work/"git")
+    added = history_check(work/"git", tip)
     extract_commit(work/"git", tip, work/"tree")
-    return tip, work/"tree"
+    return Store(work/"git", tip, work/"tree", added)
 
 
-PLAN_FILE_RE = re.compile(r"\.tallylock/plans/[0-9a-f]{64}/(.+)\Z")
+PLAN_FILE_RE = re.compile(r"\.tallylock/plans/([0-9a-f]{64})/(.+)\Z")
 
 
 def history_check(gitdir, tip):
     """S-2: each first-parent store commit may only add to the one before it. Read from git's own differences, so the
     cost is a few milliseconds a commit: under .tallylock/plans a commit may add plain files and append whole lines
     to a plan's ledger.jsonl. Anything else there is a rewrite. Whether the tip itself is a valid store is
-    checked by TallyLock when its plans are merged or exported."""
+    checked by TallyLock when its plans are merged or exported. Returns [(store commit, plan, file), ...]."""
     rewritten = Stop(3, "ledger_store_rewritten", SENTENCES["ledger_store_rewritten"])
     unreadable = Stop(5, None, "Could not check the history of the ledger store branch.")
     started = time.monotonic()
@@ -1202,9 +1446,10 @@ def history_check(gitdir, tip):
                 "--no-renames", "--no-abbrev"], cwd=gitdir, data=pairs.encode("ascii"))
     if not commits or diff.returncode != 0:
         raise unreadable
-    appended = []
+    appended, added, commit = [], [], None
     for line in diff.stdout.decode("ascii", "replace").splitlines():
         if not line.startswith(":"):
+            commit = line.strip()
             continue
         fields, _, path = line[1:].partition("\t")
         old_mode, new_mode, old, new, status = fields.split(" ")
@@ -1216,14 +1461,16 @@ def history_check(gitdir, tip):
         match = PLAN_FILE_RE.fullmatch(path)
         if not match or not new_mode.startswith("100"):
             raise rewritten
-        if status == "M" and match.group(1) == "ledger.jsonl" and old_mode.startswith("100"):
+        if status == "M" and match.group(2) == "ledger.jsonl" and old_mode.startswith("100"):
             appended.append((old, new))
         elif status != "A":
             raise rewritten
+        added.append((commit, *match.groups()))
     for older, newer in blob_pairs(gitdir, appended, unreadable):
         if not newer.startswith(older) or older and not older.endswith(b"\n"):
             raise rewritten
     print(f"History check: {len(commits)} store commits in {time.monotonic() - started:.2f} s.", flush=True)
+    return added
 
 
 def blob_pairs(gitdir, pairs, unreadable):
@@ -1280,7 +1527,11 @@ def check_restore(st):
     mode, why = content_mode(inp["ledger_store_content"], token)
     st.update(content=[mode, why])
     # baseline: branch opened the store one step earlier.
-    tip, tree = data["opened"] if "opened" in data else open_store(st.path("store"), inp["ledger_branch"], token)
+    if "opened" in data:
+        tip, tree = data["opened"]
+    else:
+        store = open_store(st.path("store"), inp["ledger_branch"], token)
+        tip, tree = store.tip, store.tree
     from_release = baseline.get("kind") == "release"
     if tip is None:
         if from_release:
@@ -1542,11 +1793,28 @@ def check_gate(st):
         st.update(unknown_plans=[item[:8] for item in unknown])
         if inp["on_earlier_blocked"] == "block":
             blocks.append("earlier_plan_unknown_head")
-    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), baseline)
+    own = push_state(st, data, context) if data.get("before") else None
+    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), baseline, data.get("changed") or (), own)
     canonical(data["tallylock"], raw, report_path)
     st.update(gate_code=code, gate_report=str(report_path))
     for reason in blocks:
         st.fail(3, reason)
+
+
+def push_state(st, data, context):
+    """What a push to the base branch did to the branch: its plan compared with the plan before it. This is stored
+    with the plan and never blocks the push."""
+    inp, before = data["inputs"], data["before"]
+    if before["kind"] != "branch":
+        return {"state": "unknown" if before["kind"] == "unknown" else "first", "commit": None}
+    result = gate_run(st, data["tallylock"], data["receipt"], inp, inp["name"], before, None, data["candidate"],
+                      context, [])
+    try:
+        state = own_state(json.loads(result.stdout)["claims"]) if result.returncode in (0, 3) else "unknown"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        state = "unknown"
+    st.update(own=[state, before["commit"]])
+    return {"state": state, "commit": before["commit"]}
 
 
 def run_context(candidate, baseline):
@@ -1586,8 +1854,8 @@ def gate_run(st, tallylock, receipt, policy, name, baseline, anchor, candidate, 
 
 
 def missing_baseline_blocks(st, policy, baseline):
-    """A-2: plans of the base branch exist, but none at the merge base or before it. The gate sees no baseline and
-    calls that a first adoption, so the action blocks it itself."""
+    """A-2: the store holds plans of pushes, but none for this base at this commit or before it. The gate sees no
+    baseline and calls that a first adoption, so the action blocks it itself."""
     if baseline["kind"] != "branch_missing" or not baseline["found"]:
         return []
     if policy["on_no_baseline"] == "pass":
@@ -1597,7 +1865,7 @@ def missing_baseline_blocks(st, policy, baseline):
 
 
 # tallylock gate knows baselines from releases and from files, not from a branch. These are its sentences about
-# those, and what is true for a branch baseline. test/t5_branch.py fails when a sentence of the gate changes.
+# those, and what is true for a branch baseline. test/tb_branch.py fails when a sentence of the gate changes.
 FIRST_ADOPTION = ("No release of any kind carries a receipt file for this gate and the ledger store holds no passing "
                   "gate report for it, so this is a first adoption. No claim was compared.")
 FILE_TRUST = "The baseline is a receipt file chosen by the team and committed in the repository."
@@ -1615,13 +1883,15 @@ def branch_wording(baseline):
     return []
 
 
+def commits_older(count):
+    return f"{count} commit{'' if count == 1 else 's'} older than the base"
+
+
 def branch_distance(baseline):
     """Where a branch baseline sits: fixed words, commit IDs and a number."""
-    behind = baseline["behind"]
-    if behind == 0:
-        return f"commit {baseline['commit'][:8]}, the merge base"
-    return (f"commit {baseline['commit'][:8]}, {behind} commit{'' if behind == 1 else 's'} behind the merge base "
-            f"{baseline['merge_base'][:8]}")
+    at = f"commit {baseline['commit'][:8]}, "
+    return at + (f"{commits_older(baseline['behind'])} commit {baseline['base'][:8]}" if baseline["behind"]
+                 else "the base commit")
 
 
 def reword(text, wording):
@@ -1630,12 +1900,29 @@ def reword(text, wording):
     return text
 
 
-def action_verdict(raw, blocks, summary, baseline):
+def headline(word, baseline, changed):
+    """The gate's answer with what limits it (A-2): fixed words, commit IDs and a number."""
+    old, state = baseline.get("old"), baseline.get("state")
+    if changed:
+        text = ("worse, and this" if word == "worse" else "this") + " pull request changes the check itself"
+    elif word == "better" and old:
+        text = "not worse"
+    elif word == "better" and state in ("worse", "unknown"):
+        what = "had itself got worse" if state == "worse" else "could not be compared itself"
+        text = f"better than a baseline that {what} at {baseline['commit'][:8]}"
+    else:
+        text = word
+    text += ", against a baseline too old to confirm" if old else ""
+    return text + (f", baseline {commits_older(baseline['behind'])}" if baseline.get("behind") else "")
+
+
+def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
     """Write the action's own verdict into the gate report before anything uploads or stores it.
 
     B-1a and G-18 read only the verdict of a stored report, and attach reads the uploaded one, so a block the
     action adds after tallylock gate (earlier_plan_unknown_head) must change the verdict itself: the report then
-    says blocked, lists the reason with severity block, and keeps tallylock's own verdict under action."""
+    says blocked, lists the reason with severity block, and keeps tallylock's own verdict under action. own is what a
+    push's comparison with the plan before it said (plan_before)."""
     try:
         report = json.loads(raw)
     except ValueError:
@@ -1645,22 +1932,28 @@ def action_verdict(raw, blocks, summary, baseline):
     gate, wording = report.get("verdict"), branch_wording(baseline)
     report["action"] = {"verdict": "blocked" if blocks else gate, "gate_verdict": gate, "reasons": blocks}
     if baseline["kind"] in ("branch", "branch_missing"):
-        report["action"]["branch_baseline"] = {key: baseline.get(key) for key in ("commit", "merge_base", "behind")}
+        report["action"]["branch_baseline"] = {key: baseline.get(key) for key in ("commit", "base", "behind", "old",
+                                                                                  "state")}
+    if own:
+        report["action"]["branch_state"] = own
+    if changed:
+        report["action"]["changes_check"] = list(changed)
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
     trust[:] = [reword(line, wording) for line in trust]
     for item in report.get("reasons") or []:
         item["detail"] = reword(item["detail"], wording)
-    text = reword(summary.read_text(encoding="utf-8"), wording) if summary.is_file() else None
+    text = reword(summary.read_text(encoding="utf-8"), wording) if summary.is_file() else ""
+    text = HEADING.sub(lambda match: f"{match.group(1)}{headline(match.group(2), baseline, changed)}.", text, count=1)
     if blocks:
         report["verdict"], report["code"] = "blocked", 3
         report["reasons"] = list(report.get("reasons") or []) + [
             {"code": code, "severity": "block", "claim": None, "detail": SENTENCES[code]} for code in blocks]
         lines = "".join(f"- Blocked: `{code}`. {SENTENCES[code]}\n" for code in blocks)
-        text = text and PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
+        text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
         if gate == "pass" and trust:
-            text = text and text.replace(trust[0], BLOCKED_TRUST, 1)
+            text = text.replace(trust[0], BLOCKED_TRUST, 1)
             trust[0] = BLOCKED_TRUST
-    if text is not None:
+    if text:
         summary.write_text(text, encoding="utf-8")
     return json.dumps(report).encode("utf-8")
 
@@ -1779,7 +2072,13 @@ def check_summary(st):
         effect = "blocks" if data.get("code") == 3 else "is a warning"
         notes.append("Earlier plans whose head commit this repository cannot resolve, counted as earlier plans of "
                      f"unknown ancestry ({effect}): plan " + ", plan ".join(data["unknown_plans"]) + ".")
-    if env("GITHUB_EVENT_NAME") == "pull_request" and "pr_not_stored" not in data.get("notes", []):
+    if data.get("own"):
+        words = {"fine": "not worse", "worse": "worse", "unknown": "could not be compared"}
+        notes.append(f"Compared with this branch's plan before it, at commit {data['own'][1][:8]}: "
+                     f"{words[data['own'][0]]}. Pull requests that use this plan as their baseline will say so.")
+    if data.get("changed"):
+        notes.append(f"This pull request changes the check itself: {', '.join(data['changed'])}.")
+    if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
         if report is None:
             notes.append(NOTES["pr_not_stored"])
     if notes:
@@ -1800,8 +2099,7 @@ def check_paths(st):
               "ledger-dir": ""}
     plan_id = data.get("plan_id")
     plan_dir = Path(".tallylock")/"plans"/plan_id if plan_id else None
-    if (inp.get("ledger_store") == "branch" and env("GITHUB_EVENT_NAME") not in ("pull_request",
-                                                                               "pull_request_target")
+    if (inp.get("ledger_store") == "branch" and env("GITHUB_EVENT_NAME") not in (*MERGES, "pull_request_target")
             and plan_dir is not None and plan_dir.is_dir()):
         staging = temp_root()/"tallylock"/f"ledger-upload-{name}"
         shutil.rmtree(staging, ignore_errors=True)
@@ -1861,7 +2159,7 @@ def check_outputs(st):
 # Store (6.2).
 
 def store_pre(st):
-    if env("GITHUB_EVENT_NAME") in ("pull_request", "pull_request_target"):
+    if env("GITHUB_EVENT_NAME") in (*MERGES, "pull_request_target"):
         raise Stop(2, None, "The store never runs on pull request events: a pull request check is not stored.")
     values = raw_inputs(STORE_INPUTS)
     if not NAME_RE.fullmatch(values["name"]):
@@ -1902,15 +2200,17 @@ def store_merge(st):
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     if layout is None:
-        tip = fetch_store(work/"git", inp["ledger_branch"], token)
-        st.update(nothing=True, tip=tip or "")
-        return
+        # A store job that succeeded means that a plan was stored: later pull requests rely on that (A-2).
+        st.update(nothing=True)
+        raise Stop(3, None, "The check left no plan to store, so nothing was stored. See the check job.")
     plan, report = layout
     tallylock = install(inp["requirements"], inp["version"])
     mode, why = content_mode(inp["content"], token)
     # The plan, with this run's gate report under gates/, as a ledger folder FROM (S-3 copies new gates/ files).
     source = work/"from"
-    shutil.copytree(plan, source/".tallylock"/"plans"/plan.name, symlinks=True)
+    # Its gates/ folder is left out: those reports are in the store already, and only this job writes new ones.
+    shutil.copytree(plan, source/".tallylock"/"plans"/plan.name, symlinks=True,
+                    ignore=lambda folder, _: ["gates"] if Path(folder) == plan else [])
     if report is not None:
         try:
             value = json.loads(report.read_text(encoding="utf-8"))
@@ -1922,7 +2222,7 @@ def store_merge(st):
         if not from_this_run(value.get("context"), plan):
             raise Stop(5, None, "The gate report in the ledger artifact is not from this workflow run and commit.")
         gates = source/".tallylock"/"plans"/plan.name/"gates"
-        gates.mkdir(exist_ok=True)
+        gates.mkdir()
         shutil.copyfile(report, gates/f"{env('GITHUB_RUN_ID')}-{env('GITHUB_RUN_ATTEMPT')}-{inp['name']}.json")
     for attempt in (1, 2):
         result = store_once(st, tallylock, work, source, plan.name, mode, token, inp)
@@ -2271,19 +2571,24 @@ def attach_outputs(st):
 # candidate receipt, and decides everything else itself.
 
 EARLIER = "<!-- tallylock-action earlier -->"
-STATE_RE = re.compile(r"<!-- tallylock-action answers: shown=([0-9]{1,20})\.([0-9]{1,4}) dropped=([0-9]{1,9})(.*) -->")
+STATE_RE = re.compile(r"<!-- tallylock-action answers: shown=([0-9]{1,20})\.([0-9]{1,4}) dropped=([0-9]{1,9})\."
+                      r"([0-9]{1,9}) edited=([01])(.*) -->")
 ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})")
 VERDICT_WORDS = {"pass": "passed", "blocked": "blocked", "error": "did not complete"}
 ANSWERS_KEPT, ANSWERS_LISTED = 100, 10
 # GitHub takes 65,536 characters. Counting bytes keeps well under that.
 COMMENT_LIMIT = 60000
 RECEIPT_LIMIT = 16 * 1024 * 1024
-COMMENT_NOTES = ("anchor_left_out", "anchor_skipped", "branch_not_found", "artifact_refused")
+COMMENT_NOTES = ("anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found", "artifact_refused")
 
 
 def comment_pre(st):
     if env("GITHUB_EVENT_NAME") == "pull_request_target":
         raise Stop(2, None, "Never run a check of a pull request on pull_request_target.")
+    if env("GITHUB_EVENT_NAME") == "merge_group":
+        # A merge queue runs the workflow for a commit that belongs to no single pull request.
+        st.update(idle=True)
+        return
     if env("GITHUB_EVENT_NAME") != "pull_request":
         raise Stop(2, None, "comment runs on pull_request events only.")
     if list((temp_root()/"tallylock").glob("check-*")):
@@ -2294,9 +2599,14 @@ def comment_pre(st):
         raise Stop(2, None, "Input name must be 1 to 32 of a-z, 0-9 and -, starting with a letter or digit.")
     tool("git")
     tool("gh")
-    inp = {"name": values["name"], "mode": "gate", **parse_policy(values),
+    inp = {"name": values["name"], "mode": "gate", **parse_policy(values), "store_job": store_job(values),
+           "lock": safe_path(values["lock"], "lock") if values["lock"] else None,
+           "dataset": safe_path(values["dataset"], "dataset") if values["dataset"] else None,
            "ledger_store": choice(values, "ledger-store", ("branch", "none")),
-           "ledger_branch": branch_name(values["ledger-branch"])}
+           "ledger_branch": branch_name(values["ledger-branch"]), "raw": values}
+    if bool(inp["lock"]) == bool(inp["score_direction"]):
+        raise Stop(2, None, "Give comment the same lock or the same score-direction as the check, so that it can tell "
+                            "whether the pull request changes the check itself.")
     if inp["rule"] != "noise":
         raise Stop(2, None, "comment needs rule: noise. The exact rule writes no comment.")
     branch_baseline(inp)
@@ -2312,33 +2622,47 @@ def comment_install(st):
 
 
 def comment_resolve(st):
-    """The baseline and the anchor, from the store branch and the releases. A reason that blocks the check blocks
-    here too, and the comment says it."""
+    """The baseline and the anchor, from the store branch, the releases and GitHub's records of the runs. A reason
+    that blocks the check blocks here too, and the comment says it."""
     data = st.load()
     inp, pull, token, candidate = data["inputs"], data["pull"], env("TL_TOKEN"), env("GITHUB_SHA")
     if not COMMIT_RE.fullmatch(candidate):
         raise Stop(5, None, "GITHUB_SHA is not a commit ID.")
     commits = st.path("commits")
     git_init(commits)
-    fetch_commits(commits, [f"{candidate}:{TESTED_REF}", f"{pull['base_ref']}:{BASE_REF}", "refs/tags/*:refs/tags/*"],
-                  token, "--filter=tree:0")
-    tested_merge(candidate, pull["head"], commits)
+    fetch_commits(commits, [f"{candidate}:{TESTED_REF}", "refs/tags/*:refs/tags/*"], token, "--filter=tree:0")
+    base = base_commit(candidate, pull, commits)
+    st.update(base=base, changed=pull_changes(inp, pull["number"], token))
     try:
-        tip, tree = (open_store(st.path("store"), inp["ledger_branch"], token) if inp["ledger_store"] == "branch"
-                     else (None, None))
+        store = (open_store(st.path("store"), inp["ledger_branch"], token) if inp["ledger_store"] == "branch"
+                 else Store(None))
         baseline, anchor = resolve_baseline(
             st, inp, inp["name"], token, candidate, None, data["tallylock"], Commits(True, token, commits),
-            {"base_ref": pull["base_ref"], "tree": tree, "cwd": commits})
+            {"store": store, "runs": Runs(token, inp["store_job"]), "ref": pull["base_ref"], "base": base,
+             "cwd": commits}, base)
         if baseline["kind"] == "release" and inp["ledger_store"] == "branch":
-            if tip is None:
+            if store.tip is None:
                 raise Stop(3, "ledger_store_missing")
-            release_in_store(st, baseline, tip, tree)
+            release_in_store(st, baseline, store.tip, store.tree)
     except Stop as stop:
         if stop.code != 3:
             raise
         st.update(stopped=stop.reason)
         return
-    st.update(baseline=baseline, anchor=anchor, tree=tree and str(tree))
+    st.update(baseline=baseline, anchor=anchor, tree=store.tree and str(store.tree))
+
+
+def pull_changes(inp, number, token):
+    """The parts of the check that the pull request changes, by GitHub's list of its files. GitHub lists 3,000 files
+    at most; when some are missing from the list, that is said instead."""
+    pull = api_or_missing(f"pulls/{number}", token) or {}
+    pages = api_or_missing(f"pulls/{number}/files?per_page=100", token, "--paginate", "--slurp") or []
+    files = [item for page in pages for item in page]
+    changed = changed_here(inp, {path for item in files for path in (item.get("filename"),
+                                                                    item.get("previous_filename"))})
+    if type(pull.get("changed_files")) is not int or len(files) < pull["changed_files"]:
+        changed.append("more files than GitHub lists")
+    return changed
 
 
 def artifact_receipt(st, name):
@@ -2384,10 +2708,6 @@ def comment_gate(st):
               made_in=receipt_attempt(receipt))
 
 
-def fixed_answer(name, word, verdict, lines):
-    return "\n\n".join([f"### TallyLock ({name}): {word}, check {VERDICT_WORDS[verdict]}", *lines]) + "\n"
-
-
 def outside_code(line):
     """What a line of Markdown holds outside code spans, without backslash escapes. An open code span keeps its
     backticks."""
@@ -2422,41 +2742,64 @@ def shown_safely(text, name):
     return bool(re.match(rf"### TallyLock \({re.escape(name)}\): [a-z ]+, check (?:passed|blocked)\n", text))
 
 
+def safe_code(value, limit=100):
+    """Text that somebody else chose, as a code span: printable ASCII, and anything else as an escape."""
+    text = value if len(value) <= limit else value[:limit - 3] + "..."
+    text = re.sub(r"[^ -~]", lambda match: match.group().encode("unicode_escape").decode("ascii"), text)
+    fence = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
+    pad = " " if text[:1] in ("`", " ", "") or text[-1:] in ("`", " ") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def chosen_options(raw):
+    """Every policy option that is not the default, as code spans. baseline: branch has its own sentence."""
+    return [safe_code(f"{name}: {raw[name]}") for name, default in POLICY_INPUTS.items()
+            if raw[name] != default and (name, raw[name]) != ("baseline", "branch")]
+
+
 def answer_text(st, data):
     """(verdict, word, text): this job's answer, without the earlier ones."""
-    inp, pull, baseline = data["inputs"], data["pull"], data.get("baseline") or {}
+    inp, pull, baseline, changed = data["inputs"], data["pull"], data.get("baseline") or {}, data.get("changed") or []
     name, verdict, path = inp["name"], data.get("verdict"), st.path("comment.md")
     notes = [NOTES[key] for key in COMMENT_NOTES if key in data.get("notes", [])]
     if data.get("stopped"):
         verdict, word = "blocked", "not compared"
-        text = fixed_answer(name, word, verdict, [SENTENCES[data["stopped"]]])
+        body = SENTENCES[data["stopped"]]
     elif verdict is None or data.get("code"):
         verdict, word = "error", "no answer"
-        lines = ["The comment job could not decide. See its log."] if data.get("code") else [
-            "The check left no receipt file for this commit, so there is nothing to compare. See the check's log."]
-        text = fixed_answer(name, word, verdict, lines)
+        body = "The comment job could not decide. See its log." if data.get("code") else (
+            "The check left no receipt file for this commit, so there is nothing to compare. See the check's log.")
     else:
         text = reword(path.read_text(encoding="utf-8"), branch_wording(baseline))
-        safe = shown_safely(text, name)
-        heading, _, rest = text.partition("\n")
-        match = re.search(r": ([a-z ]{1,24}), check [a-z]+\Z", heading)
-        word = match.group(1) if match else "not compared"
-        if data["blocks"]:
-            heading = fixed_answer(name, word, verdict, []).strip()
-            rest = "".join(f"\n- Blocked: {SENTENCES[code]}\n" for code in data["blocks"]) + rest
-        text = f"{heading}\n{rest}" if safe else fixed_answer(name, word, verdict, [
-            "The details were left out, because they held text that is not safe to show in a comment. The job "
-            "summary of the check has them."])
-    facts = [f"This answers for commit {pull['head'][:8]}."]
+        first, _, body = text.partition("\n")
+        match = re.search(r": ([a-z ]{1,24}), check [a-z]+\Z", first)
+        word = "not compared" if data["blocks"] or not match else match.group(1)
+        if headline(word, baseline, changed) != word:
+            body = body.replace("| better |", "| not worse |")
+        if not shown_safely(text, name):
+            body = ("The details were left out, because they held text that is not safe to show in a comment. The job "
+                    "summary of the check has them.")
+        body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]), body.strip("\n")])
+    heading = f"### TallyLock ({name}): {headline(word, baseline, changed)}, check {VERDICT_WORDS[verdict]}"
+    where = f"merged into {safe_code(pull['base_ref'].removeprefix('refs/heads/'))}"
+    if data.get("base"):
+        where += f" at {data['base'][:8]}"
+    facts = [f"This answers only for commit {pull['head'][:8]}, {where}."]
     if baseline.get("kind") == "branch":
-        facts.append(f"The baseline is the base branch's plan at {branch_distance(baseline)}.")
+        facts.append(f"The baseline is that branch's plan at {branch_distance(baseline)}.")
     made_in = data.get("made_in")
     if made_in and made_in != int(env("GITHUB_RUN_ATTEMPT")):
         facts.append(f"The receipt is from attempt {made_in} of this run.")
     if verdict != "error":
         facts.append("The receipt was made by a job that ran this pull request's code, so it is only as honest as "
                      "that code.")
-    return verdict, word, "\n\n".join([text.rstrip("\n"), *notes, " ".join(facts)]) + "\n"
+    if changed:
+        notes.insert(0, f"This pull request changes {', '.join(changed)}. Review that change first: it decides what "
+                        "this check can say.")
+    options = chosen_options(inp["raw"])
+    if options:
+        notes.append(f"Options that are not the default: {', '.join(options)}.")
+    return verdict, word, "\n\n".join([heading, body, *notes, " ".join(facts)]) + "\n"
 
 
 def marker(name):
@@ -2468,22 +2811,25 @@ def first_line(body):
 
 
 def read_answers(body):
-    """(shown key, dropped count, answers) from the second line of our own comment. A line a person changed counts
-    as no earlier answers."""
+    """The hidden second line of our own comment: the answer that is shown, how many were dropped and how many of
+    those had blocked, whether somebody else ever edited the comment, and the answers. A line that cannot be read
+    counts as edited."""
     second = (body or "").replace("\r", "").split("\n")[1:2]
     match = STATE_RE.fullmatch(second[0]) if second else None
     if not match:
-        return None, 0, []
-    found = [ANSWER_RE.fullmatch(item) for item in match.group(4).split("; ")[1:]]
-    answers = [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5)) for item in found if item]
-    return (int(match.group(1)), int(match.group(2))), int(match.group(3)), answers
+        return {"shown": None, "dropped": (0, 0), "edited": body is not None, "answers": []}
+    found = [ANSWER_RE.fullmatch(item) for item in match.group(6).split("; ")[1:]]
+    return {"shown": (int(match.group(1)), int(match.group(2))), "dropped": (int(match.group(3)), int(match.group(4))),
+            "edited": match.group(5) == "1" or None in found,
+            "answers": [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5)) for item in found if item]}
 
 
-def compose(name, text, answer, body):
+def compose(name, text, answer, body, edited=False):
     """The whole comment. body is our comment as it stands, or None. Two answers for one commit: the text of the
     newest run and attempt is shown, whoever finishes last, and the others stay as lines."""
-    shown, dropped, answers = read_answers(body)
-    answers = sorted({**{item[:2]: item for item in answers}, answer[:2]: answer}.values())
+    state = read_answers(body)
+    shown, dropped, edited = state["shown"], state["dropped"], edited or state["edited"]
+    answers = sorted({**{item[:2]: item for item in state["answers"]}, answer[:2]: answer}.values())
     newest = max(item for item in answers if item[2] == answer[2])
     if newest[:2] != answer[:2] and newest[:2] == shown:
         text = body.replace("\r", "").split("\n", 2)[2].rpartition(f"\n{EARLIER}\n")[0] or text
@@ -2491,39 +2837,52 @@ def compose(name, text, answer, body):
         shown = answer[:2]
     while len(answers) > ANSWERS_KEPT:
         spare = [item for item in answers if item[:2] not in (shown, answer[:2])]
-        answers.remove(next((item for item in spare if item[3] == "pass"), spare[0]))
-        dropped += 1
-    state = "".join(f"; {run}.{attempt} {commit} {verdict} {word}" for run, attempt, commit, verdict, word in answers)
-    head = (f"{marker(name)}\n<!-- tallylock-action answers: shown={shown[0]}.{shown[1]} dropped={dropped}{state} "
-            "-->\n")
-    tail = f"\n{EARLIER}\n" + earlier_answers(shown, dropped, answers, answer[2])
+        gone = next((item for item in spare if item[3] == "pass"), spare[0])
+        answers.remove(gone)
+        dropped = (dropped[0] + 1, dropped[1] + (gone[3] == "blocked"))
+    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}" for run, attempt, commit, verdict, word in answers)
+    head = (f"{marker(name)}\n<!-- tallylock-action answers: shown={shown[0]}.{shown[1]} dropped={dropped[0]}."
+            f"{dropped[1]} edited={int(edited)}{listed} -->\n")
+    tail = f"\n{EARLIER}\n" + earlier_answers(shown, dropped, edited, answers, answer[2])
     return head + cut(text.rstrip("\n"), COMMENT_LIMIT - len((head + tail).encode("utf-8"))) + tail
 
 
-def earlier_answers(shown, dropped, answers, commit):
-    """A-5: a line for each other answer for the same commit, blocked ones first, so a re-run hides nothing."""
+def counted(count, noun):
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def earlier_answers(shown, dropped, edited, answers, commit):
+    """A-5: a line for each other answer for the same commit, blocked ones first, so a re-run hides nothing, and one
+    line for the earlier commits of the pull request, so a new commit hides nothing either."""
     others = [item for item in answers if item[2] == commit and item[:2] != shown]
+    before = [item for item in answers if item[2] != commit]
     known = {item[:2] for item in answers}
     lost = [attempt for attempt in range(1, min(shown[1], 1000)) if (shown[0], attempt) not in known]
-    lines = []
+    parts, rows = [], []
     server = env("GITHUB_SERVER_URL", "https://github.com")
     for run_id, attempt, _, verdict, word in sorted(others, key=lambda item: (item[3] != "blocked", -item[0],
                                                                              -item[1]))[:ANSWERS_LISTED]:
         name = f"run {run_id}, attempt {attempt}"
         if server.startswith("https://"):
             name = f"[{name}]({server}/{env('GITHUB_REPOSITORY')}/actions/runs/{run_id}/attempts/{attempt})"
-        lines.append(f"- {word.replace('-', ' ')}, check {VERDICT_WORDS[verdict]}: {name}")
-    if others:
-        blocked = sum(item[3] == "blocked" for item in others)
-        lines.insert(0, f"Other answers for this commit: {len(others)}, {blocked} blocked.\n")
+        rows.append(f"- {word.replace('-', ' ')}, check {VERDICT_WORDS[verdict]}: {name}")
     if len(others) > ANSWERS_LISTED:
-        lines.append(f"- and {len(others) - ANSWERS_LISTED} more")
+        rows.append(f"- and {len(others) - ANSWERS_LISTED} more")
+    if others:
+        parts += [f"Other answers for this commit: {len(others)}, {sum(item[3] == 'blocked' for item in others)} "
+                  "blocked.", "\n".join(rows)]
+    if before:
+        parts.append(f"Earlier commits of this pull request: {counted(len(before), 'answer')} for "
+                     f"{counted(len({item[2] for item in before}), 'commit')}, "
+                     f"{sum(item[3] == 'blocked' for item in before)} blocked.")
     if lost:
-        lines.append(("\n" if lines else "") + f"Attempts of this run that left no answer here: {len(lost)}.")
-    if dropped:
-        lines.append(("\n" if lines else "")
-                     + f"Older answers on this pull request that are no longer kept: {dropped}.")
-    return "\n" + "\n".join(lines) + "\n" if lines else ""
+        parts.append(f"Attempts of this run that left no answer here: {len(lost)}.")
+    if dropped[0]:
+        parts.append(f"Older answers on this pull request that are no longer kept: {dropped[0]}, {dropped[1]} "
+                     "blocked.")
+    if edited:
+        parts.append("Somebody else edited this comment, so earlier answers may be missing or changed.")
+    return "\n" + "\n\n".join(parts) + "\n" if parts else ""
 
 
 def cut(text, limit):
@@ -2570,14 +2929,15 @@ def post_once(st, token, name, pull, answer, text):
     now = comment_call(st, token, "GET", f"pulls/{pull['number']}")
     if now is None:
         return None
-    if (now.get("head") or {}).get("sha") != pull["head"]:
+    if ((now.get("head") or {}).get("sha") != pull["head"]
+            or f"refs/heads/{(now.get('base') or {}).get('ref')}" != pull["base_ref"]):
         return "moved", None
     listing = f"issues/{pull['number']}/comments"
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
     own = own_comments(pages, name)
-    body = compose(name, text, answer, own[0]["body"] if own else None)
+    body = compose(name, text, answer, own[0]["body"] if own else None, bool(own) and edited_by_other(token, own[0]))
     if own and own[0]["body"].replace("\r", "").strip() == body.strip():
         return "posted", own[0]
     if own:
@@ -2601,7 +2961,24 @@ def post_once(st, token, name, pull, answer, text):
         if not own:
             comment_call(st, token, "DELETE", f"issues/comments/{written['id']}")
         return None
-    return ("posted", oldest) if answer in read_answers(oldest["body"])[2] else None
+    return ("posted", oldest) if answer in read_answers(oldest["body"])["answers"] else None
+
+
+EDITOR_QUERY = "query($id:ID!){node(id:$id){... on IssueComment{editor{__typename login}}}}"
+
+
+def edited_by_other(token, comment):
+    """Whether the last edit of our comment was somebody else's. Our own next edit hides it, so the answer is kept in
+    the comment. When GitHub does not say, that is not held against anybody."""
+    result = gh(["api", "graphql", "-f", f"query={EDITOR_QUERY}", "-f", f"id={comment.get('node_id')}"], token,
+                read=False)
+    try:
+        editor = json.loads(result.stdout.decode("utf-8"))["data"]["node"]["editor"]
+    except (ValueError, KeyError, TypeError):
+        print("Who edited the comment last could not be read.", flush=True)
+        return False
+    return editor is not None and (editor.get("__typename"), str(editor.get("login")).removesuffix("[bot]")) != (
+        "Bot", "github-actions")
 
 
 def comment_post(st):
@@ -2630,12 +3007,15 @@ def comment_post(st):
 
 POSTED = {"fork": "This pull request comes from a fork, so this job's token can only read, and the answer is here "
                   "instead of in a comment.",
-          "moved": "The pull request has a newer head commit than the one checked here, so its comment stays as it is.",
+          "moved": "The pull request has another head commit or another base branch than the one checked here, so its "
+                   "comment stays as it is.",
           "posted": "The same answer is in the pull request's comment."}
 
 
 def comment_outputs(st):
     data = st.load()
+    if data.get("idle"):
+        append_summary("A merge queue commit belongs to no single pull request, so there is no comment to write.\n")
     path = st.path("answer.md")
     if path.is_file():
         append_summary(path.read_text(encoding="utf-8") + "\n"
@@ -2691,6 +3071,8 @@ def main(argv):
             if not (data.get("venv_digest") and data.get("tallylock")) or tree_digest(
                     Path(data["tallylock"]).parent.parent) != data["venv_digest"]:
                 raise Stop(5, None, "The TallyLock install changed after the eval ran, so the check stopped.")
+        if data.get("idle") and phase != "outputs":
+            return 0
         code = PHASES[kind][phase](st)
         return code if isinstance(code, int) else 0
     except Stop as stop:

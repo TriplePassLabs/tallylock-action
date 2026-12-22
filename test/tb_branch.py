@@ -39,7 +39,8 @@ def inputs(report, venv):
              "Input on-unclear needs rule: noise"),
             ("a score option without score-direction", tag, {**release, "score-tolerance": "0.1"},
              "Input score-tolerance needs score-direction"),
-            ("score-direction with a lock", tag, {**release, "score-direction": "higher"}, "for an eval without a lock"),
+            ("score-direction with a lock", tag, {**release, "score-direction": "higher"}, "for an eval without a "
+             "lock"),
             ("no lock and no score-direction", tag, {**release, **NO_LOCK}, "score-direction: higher or lower"),
             ("an unknown rule", tag, {**release, "rule": "loud"}, "Input rule must be one of"),
             ("min-detectable: 0", tag, {**release, "min-detectable": "0"}, "Input min-detectable"),
@@ -56,14 +57,16 @@ def inputs(report, venv):
 
 
 def branch(report, venv):
+    """Record on a push, compare a pull request."""
     project = pulls.Project(WORK, "branch", venv)
+    note = project.repo/"notes.txt"
 
-    # Nothing is stored yet.
+    # Nothing is stored yet, and the workflow never ran on a push.
     first = project.pull()
     result = project.check(project.pull_event(first, 100))
     ok = (result.code == 0 and reasons(result).get("no_baseline") == "warn"
-          and "holds no usable plan of the base branch" in result.summary and "release of any kind" not in result.summary
-          and result.outputs["baseline-commit"] == "")
+          and "holds no usable plan of the base branch" in result.summary
+          and "release of any kind" not in result.summary and result.outputs["baseline-commit"] == "")
     report.check("a pull request before any stored plan passes with a warning that names the base branch", ok,
                  f"{result!r} {result.summary[:900]}")
     result = project.check(project.pull_event(first, 101), {"on-no-baseline": "block"})
@@ -72,25 +75,32 @@ def branch(report, venv):
     refused = project.store(project.pull_event(first, 102))
     report.check("store refuses a pull request event (exit 2)", refused.failed
                  and "never runs on pull request events" in refused.log, repr(refused))
+    project.run_record(103, event="push", head_branch="main", head_sha=first.merge)
+    result = project.check(project.pull_event(first, 104))
+    report.check("no store branch although this workflow has run on a push: blocked", result.code == 3
+                 and result.outputs["reasons"] == "branch_store_missing", repr(result))
+    project.run_record(103, jobs=None)
 
     start = project.commit("before the first plan")
     one = project.commit("the first recorded commit")
     check, store = project.record(110)
-    context = gate_report(check).get("context", {})
+    found = gate_report(check)
     ok = (check.code == 0 and check.outputs["verdict"] == "recorded" and not store.failed
-          and context.get("event") == "push" and context.get("ref") == "refs/heads/main"
+          and found["context"]["event"] == "push" and found["context"]["ref"] == "refs/heads/main"
+          and found["action"]["branch_state"] == {"state": "first", "commit": None}
           and "recorded as a baseline for pull requests" in check.summary)
-    report.check("a push to main with baseline: branch is recorded and stored, not compared", ok, f"{check!r} {store!r}")
+    report.check("a push to main with baseline: branch is recorded and stored", ok, f"{check!r} {store!r} {found}")
     plan_one = check.outputs["plan-id"]
 
-    same = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("no change to the model\n"))
+    same = project.pull(edit=lambda: note.write_text("no change to the model\n"))
     result = project.check(project.pull_event(same, 120))
     found = gate_report(result)
     ok = (result.code == 0 and result.outputs["pass-rate"] == "not_worse" and result.outputs["baseline-commit"] == one
           and found["baseline"]["plan_id"] == plan_one and found["action"]["branch_baseline"]["behind"] == 0
-          and f"stored plan at commit {one[:8]}, the merge base" in result.summary
-          and "chosen by the team" not in result.summary + json.dumps(found) and "no clear change" in result.summary)
-    report.check("no change: passes against the plan of the merge base, and the wording is about the branch", ok,
+          and f"stored plan at commit {one[:8]}, the base commit" in result.summary
+          and "chosen by the team" not in result.summary + json.dumps(found)
+          and result.summary.startswith("## TallyLock release check: passed, no clear change.\n"))
+    report.check("no change: passes against the plan of the base commit, and the wording is about the branch", ok,
                  f"{result!r} {found.get('trust')} {result.summary[:1500]}")
 
     worse = project.pull(fail=SIX)
@@ -105,80 +115,224 @@ def branch(report, venv):
     report.check("a check that could not see a loss of min-detectable blocks with too_few_runs", ok,
                  f"{few!r} {few.summary[:600]}")
 
+    # A merge queue tests its own commit, here a squash: one parent.
+    group = project.pull(edit=lambda: note.write_text("in the queue\n"))
+    result = project.check(project.group_event(group.head, 123))
+    ok = result.code == 0 and result.outputs["baseline-commit"] == one and result.outputs["verdict"] == "pass"
+    report.check("a merge queue commit is compared like a pull request", ok, f"{result!r} {result.log[-300:]}")
+    refused = project.store(project.group_event(group.head, 124))
+    report.check("store refuses a merge queue event (exit 2)", refused.failed
+                 and "never runs on pull request events" in refused.log, repr(refused))
+
     # The next pushes are not recorded, so the baseline is an older commit of the first-parent chain.
     project.commit("not recorded, one")
     two = project.commit("not recorded, two")
-    later = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("later\n"))
+    later = project.pull(edit=lambda: note.write_text("later\n"))
     result = project.check(project.pull_event(later, 130))
     ok = (result.code == 0 and result.outputs["baseline-commit"] == one
-          and f"commit {one[:8]}, 2 commits behind the merge base {two[:8]}" in result.summary)
-    report.check("the nearest recorded ancestor is used, and its distance is shown", ok,
+          and f"commit {one[:8]}, 2 commits older than the base commit {two[:8]}" in result.summary
+          and "no clear change, baseline 2 commits older than the base." in result.summary.splitlines()[0])
+    report.check("the nearest recorded ancestor is used, and the headline says how old it is", ok,
                  f"{result!r} {result.summary[:1500]}")
 
-    # Plans that must never be a baseline. Each would be nearer, or first in order, and each has failing cases.
-    tip = project.tip()
-    side = project.pull(fail=SIX)  # its head is a commit of main's history only through a second parent
+    # A plan of another branch, at a commit that main merges later.
+    side = project.pull(fail=SIX)
     h.sh(["git", "push", "-q", "-f", f"file://{project.bare}", f"{side.head}:refs/heads/feature"], cwd=project.repo)
     h.sh(["git", "branch", "-q", "-f", "feature", side.head], cwd=project.repo)
     project.record(140, ref="refs/heads/feature")
     h.sh(["git", "merge", "-q", "--no-ff", "-m", "merge the feature", side.head], cwd=project.repo)
-    project.model(fail=[])
-    merged = project.commit("undo the feature")
-    after = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("after\n"))
+    project.commit("undo the feature", fail=[])
+    after = project.pull(edit=lambda: note.write_text("after\n"))
     result = project.check(project.pull_event(after, 141))
     report.check("a plan of another branch is no baseline, even when that commit was merged",
-                 result.outputs["baseline-commit"] == one and result.code == 0, f"{result!r} {merged[:8]}")
-    for case, edit in (
-            ("whose event is not push", {"event": "workflow_dispatch"}),
-            ("whose ref is a tag", {"ref": "refs/tags/v1"}), ("without a context", None)):
-        project.put_back(tip)
-        check, _ = project.record(150, env={"FIXTURE_FAIL": json.dumps(SIX)})
-        plan = check.outputs["plan-id"]
+                 result.outputs["baseline-commit"] == one and result.code == 0, repr(result))
 
-        def forge(folder, plan=plan, edit=edit):
-            path = folder/plan/"gates"/"150-1-release.json"
-            value = json.loads(path.read_text())
-            value["context"] = {**value["context"], **edit} if edit else None
-            path.write_text(json.dumps(value))
-        # The bytes of a stored report cannot change (S-2), so the planted plan is a new store commit from the old tip.
-        planted = project.base/"planted"
-        shutil.rmtree(planted, ignore_errors=True)
-        h.sh(["git", "clone", "-q", "--branch", pulls.BRANCH, f"file://{project.bare}", planted])
-        project.put_back(tip)
-        forge(planted/".tallylock"/"plans")
-        project.edit_store(lambda folder: shutil.copytree(planted/".tallylock"/"plans"/plan, folder/plan))
-        result = project.check(project.pull_event(after, 151))
-        report.check(f"a planted plan {case} is no baseline", result.outputs["baseline-commit"] == one
-                     and result.code == 0, f"{result!r}")
-    project.put_back(tip)
-
-    # Two plans at one commit: the lower plan number, whatever its results.
-    check_a, _ = project.record(160)
-    check_b, _ = project.record(161, inputs={"max-attempts": "99"})
-    result = project.check(project.pull_event(after, 162))
-    found = gate_report(result)
-    ok = (check_a.outputs["plan-id"] != check_b.outputs["plan-id"] and result.outputs["baseline-commit"] == merged
-          and found["baseline"]["plan_id"] == check_a.outputs["plan-id"])
-    report.check("two plans at one commit: the lower plan number is the baseline", ok, repr(result))
-
-    # A pull request that branched off before the first plan, tested against that old base.
-    old = project.pull(base=start, edit=lambda: (project.repo/"notes.txt").write_text("old\n"))
-    result = project.check(project.pull_event(old, 170))
+    # Finding 2 of review r1: green on a branch without plans, then the base is changed to main.
+    h.sh(["git", "push", "-q", f"file://{project.bare}", f"{start}:refs/heads/quiet"], cwd=project.repo)
+    h.sh(["git", "branch", "-q", "quiet", start], cwd=project.repo)
+    quiet = project.pull(into="quiet", fail=SIX)
+    result = project.check(project.pull_event(quiet, 170))
     found = gate_report(result)
     ok = (result.code == 3 and result.outputs["reasons"] == "branch_baseline_not_found"
           and found["verdict"] == "blocked" and "TallyLock release check: blocked." in result.summary
           and "Update the pull request with the base branch" in result.summary)
-    report.check("plans exist but none at the merge base or before it: blocked", ok,
+    report.check("a base branch without plans is no first adoption once any branch has one: blocked", ok,
                  f"{result!r} {result.summary[:600]}")
-    result = project.check(project.pull_event(old, 171), {"on-no-baseline": "pass"})
+    result = project.check(project.pull_event(quiet, 171), {"on-no-baseline": "pass"})
     report.check("on-no-baseline: pass lets it through with a note", result.code == 0
-                 and "none at the merge base or before it, so nothing was compared" in result.summary, repr(result))
+                 and "or before it, so nothing was compared" in result.summary, repr(result))
 
-    # The event must match the tested commit.
-    result = project.check({**project.pull_event(after, 172), "GITHUB_EVENT_PATH": project.pull_event(
-        pulls.Pull(one, after.merge), 173)["GITHUB_EVENT_PATH"]})
-    report.check("a tested commit that is not a merge of the head commit is refused (exit 2)", result.code == 2
-                 and "not a test merge" in result.log, repr(result))
+    # The tested commit must be GitHub's test merge of the event's head commit.
+    for case, wrong in (("another head commit", pulls.Pull(one, after.merge)),
+                        ("one parent only", pulls.Pull(after.head, after.head))):
+        result = project.check(project.pull_event(wrong, 172))
+        report.check(f"a tested commit with {case} is refused (exit 2)", result.code == 2
+                     and "not GitHub's test merge" in result.log, repr(result))
+
+
+def confirmed(report, venv):
+    """Only GitHub's own records make a stored plan a baseline (finding 1 of review r1)."""
+    project = pulls.Project(WORK, "confirmed", venv)
+    note = project.repo/"notes.txt"
+    one = project.commit("the first recorded commit")
+    project.record(110)
+    old_tip = project.tip()
+    project.run_record(120, event="pull_request", head_branch="topic", head_sha=one)
+
+    # A plan at the next commit with six failing cases: what somebody who wants a weak baseline would plant.
+    two = project.commit("the next commit")
+    check, _ = project.record(130, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    weak = project.plans_at(project.tip(), "weak")/check.outputs["plan-id"]
+    project.run_record(130, jobs=None)
+    good = [{"name": "store", "conclusion": "success"}]
+    project.run_record(131, event="push", head_branch="main", head_sha=two, jobs=[{
+        "name": "store", "conclusion": "failure"}, {"name": "other", "conclusion": "success"}])
+    project.run_record(132, event="push", head_branch="main", head_sha=two, jobs=good, path=".github/workflows/x.yml")
+    project.run_record(133, event="push", head_branch="feature", head_sha=two, jobs=good)
+    project.run_record(134, event="workflow_dispatch", head_branch="main", head_sha=two, jobs=good)
+    bad = project.pull(fail=SIX)
+    for case, gate, expected in (
+            ("a run that was a pull request", "120-1", one), ("a push of another commit", "110-1", one),
+            ("a push whose store job failed", "131-1", one), ("a push of another workflow file", "132-1", one),
+            ("a push of another branch", "133-1", one), ("a dispatch", "134-1", one),
+            ("an attempt that never was", "110-2", one), ("a run GitHub does not know", "999-1", None)):
+        project.put_back(old_tip)
+        project.plant(weak, {f"{gate}-release.json": {"run_id": gate.split("-")[0]}})
+        result = project.check(project.pull_event(bad, 140))
+        if expected:
+            ok = result.code == 3 and result.outputs["baseline-commit"] == one and "claim_worse" in reasons(result)
+        else:
+            ok = result.code == 3 and result.outputs["reasons"] == "branch_baseline_unconfirmed"
+        report.check(f"a planted plan that names {case} is no baseline", ok, f"{result!r} {reasons(result)}")
+
+    # The real push of that commit, then failing runs added to its plan by hand.
+    project.put_back(old_tip)
+    check, _ = project.record(150)
+    real_tip = project.tip()
+    project.record(151, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    longer = project.plans_at(project.tip(), "longer")/check.outputs["plan-id"]
+    project.put_back(real_tip)
+    project.plant(longer, {"998-1-release.json": {"run_id": "998"}})
+    result = project.check(project.pull_event(bad, 160))
+    found = gate_report(result)
+    ok = (result.code == 3 and result.outputs["baseline-commit"] == two and found["baseline"]["completed"] == 3
+          and "claim_worse" in reasons(result))
+    report.check("runs added to a real plan by hand are not read: the plan is taken at its own store commit", ok,
+                 f"{result!r} {found.get('baseline')}")
+
+    # Failing runs planted before the real push stores its own.
+    three = project.commit("a third commit")
+    check, _ = project.record(170, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    early = project.plans_at(project.tip(), "early")/check.outputs["plan-id"]
+    project.put_back(real_tip)
+    project.plant(early, {"997-1-other.json": {"run_id": "997"}})
+    project.run_record(170, jobs=None)
+    check, store = project.record(171)
+    topic = project.pull(edit=lambda: note.write_text("x\n"))
+    result = project.check(project.pull_event(topic, 172))
+    ok = (not store.failed and "6 runs" in check.outputs["claim-set"] and result.code == 3
+          and result.outputs["reasons"] == "branch_baseline_unconfirmed")
+    report.check("a real plan that already held runs from nowhere blocks", ok, f"{check!r} {store!r} {result!r}")
+    project.put_back(real_tip)
+
+    # A release run of the same commit stores the plan first (git push --follow-tags), then the push of main.
+    h.sh(["git", "tag", "v1.0.0", three], cwd=project.repo)
+    h.sh(["git", "push", "-q", f"file://{project.bare}", "v1.0.0"], cwd=project.repo)
+    project.record(180, ref="refs/tags/v1.0.0", inputs={"baseline": "none"})
+    project.record(181)
+    result = project.check(project.pull_event(topic, 182))
+    found = gate_report(result)
+    ok = (result.code == 0 and result.outputs["baseline-commit"] == three and found["baseline"]["completed"] == 6)
+    report.check("a tag push of the same commit that stored first is a confirmed part of the plan", ok,
+                 f"{result!r} {found.get('baseline')}")
+
+    # A second plan at the same commit, confirmed too.
+    tip = project.tip()
+    project.record(190, inputs={"max-attempts": "99"})
+    result = project.check(project.pull_event(topic, 191))
+    report.check("two confirmed plans at one commit block", result.code == 3
+                 and result.outputs["reasons"] == "branch_baseline_ambiguous", repr(result))
+    project.put_back(tip)
+
+    # GitHub cannot be read. That is never the same as a run that is gone.
+    (project.gh/"faults.json").write_text(json.dumps([{"call": "GET actions/runs/", "error": "gh: HTTP 502: Bad "
+                                                       "Gateway", "times": 99}]))
+    result = project.check(project.pull_event(topic, 192))
+    report.check("an API outage is exit 5", result.code == 5 and result.outputs["reasons"] == "", repr(result))
+    (project.gh/"faults.json").write_text(json.dumps([{"call": "GET actions/runs/", "error": "gh: Resource not "
+                                                       "accessible by integration (HTTP 403)", "times": 99}]))
+    result = project.check(project.pull_event(topic, 193))
+    report.check("a token without actions: read is exit 2 and names it", result.code == 2
+                 and "actions: read" in result.log, repr(result))
+    (project.gh/"faults.json").unlink()
+
+    # The run is gone, and the commit is old enough for that to be normal.
+    aged = pulls.Project(WORK, "aged", venv)
+    aged.commit("an old commit", fail=SIX, date="2026-01-05T12:00:00Z")
+    aged.record(200)
+    aged.run_record(200, jobs=None)
+    topic = aged.pull(fail=[])
+    result = aged.check(aged.pull_event(topic, 201))
+    line = result.summary.splitlines()[0]
+    ok = (result.code == 0 and line == "## TallyLock release check: passed, not worse, against a baseline too old to "
+                                       "confirm." and gate_report(result)["action"]["branch_baseline"]["old"])
+    report.check("a run GitHub deleted, at an old commit: used, called too old to confirm, and never better", ok,
+                 f"{result!r} {line}")
+
+
+def weak(report, venv):
+    """A push that made the branch worse is a weak baseline (finding 6 of review r1)."""
+    project = pulls.Project(WORK, "weak", venv)
+    project.record(300)
+    worse = project.commit("a push that breaks six cases", fail=SIX)
+    check, store = project.record(301)
+    found = gate_report(check)
+    ok = (check.code == 0 and check.outputs["verdict"] == "recorded" and not store.failed
+          and found["action"]["branch_state"]["state"] == "worse"
+          and "plan before it, at commit" in check.summary and "worse. Pull requests that use" in check.summary)
+    report.check("a push that got worse is recorded, never blocked, and stores that state", ok,
+                 f"{check!r} {found.get('action')} {check.summary[-900:]}")
+    topic = project.pull(fail=[])
+    result = project.check(project.pull_event(topic, 302))
+    line = result.summary.splitlines()[0]
+    report.check("a pull request that repairs it is better than a baseline that had itself got worse", result.code == 0
+                 and line == "## TallyLock release check: passed, better than a baseline that had itself got worse at "
+                             f"{worse[:8]}.", f"{result!r} {line}")
+
+
+def own(report, venv):
+    """A pull request that changes the check itself (finding 3 of review r1)."""
+    project = pulls.Project(WORK, "own", venv)
+    workflow = project.repo/pulls.WORKFLOW
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: TallyLock\n")
+    base = project.commit("the workflow")
+    project.record(400)
+    event = project.pull_event(project.pull(edit=lambda: workflow.write_text("name: Mine\n")), 401)
+    result = project.check(event)
+    line = result.summary.splitlines()[0]
+    ok = (result.code == 0 and line.endswith("passed, this pull request changes the check itself.")
+          and "changes the check itself: the workflow file." in result.summary
+          and gate_report(result)["action"]["changes_check"] == ["the workflow file"])
+    report.check("a changed workflow file is named in place of no clear change", ok, f"{result!r} {line}")
+    result = project.check(project.pull_event(project.pull(edit=lambda: project.make_lock("mine")), 402))
+    report.check("a changed lock is named", "the lock" in gate_report(result)["action"]["changes_check"],
+                 repr(result))
+
+    # A baseline file is read where the pull request starts, not where it ends.
+    weak_file, good_file = project.base/"weak.json", project.base/"good.json"
+    result = project.check(project.push_event(403), {"baseline": "none"})
+    shutil.copyfile(result.outputs["receipt"], good_file)
+    result = project.check(project.push_event(404), {"baseline": "none"}, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    shutil.copyfile(result.outputs["receipt"], weak_file)
+    target = project.repo/"baseline.tallylock.json"
+    project.commit("a baseline file", edit=lambda: shutil.copyfile(good_file, target))
+    topic = project.pull(edit=lambda: shutil.copyfile(weak_file, target), fail=SIX)
+    result = project.check(project.pull_event(topic, 405), {"baseline": "file:baseline.tallylock.json"})
+    found = gate_report(result)
+    ok = (result.code == 3 and "claim_worse" in reasons(result) and found["baseline"]["head"] == base
+          and "the baseline file" in found["action"]["changes_check"])
+    report.check("a pull request cannot bring its own baseline file", ok, f"{result!r} {reasons(result)}")
 
 
 def forged(report, venv):
@@ -203,8 +357,21 @@ def forged(report, venv):
     store = project.store({**github, "GITHUB_SHA": h.sh(["git", "rev-parse", "main"], cwd=project.repo)})
     report.check("store refuses a plan recorded at another commit than the pushed one", store.failed
                  and "not from this workflow run and commit" in store.log, repr(store))
+    nothing = project.store(project.push_event(202, ref="refs/heads/dev"))
+    report.check("store fails when there is nothing to store, so that its success means a stored plan", nothing.failed
+                 and nothing.code == 3 and "Nothing to store" in nothing.summary, repr(nothing))
     refs = h.sh(["git", "for-each-ref", "--format=%(refname)"], cwd=project.bare)
     report.check("nothing of that reached the store", pulls.BRANCH not in refs, refs)
+    github = project.push_event(203, ref="refs/heads/dev")
+    project.check(github)
+    plan = next((project.base/"artifacts-203"/"tallylock-release-ledger"/"plans").iterdir())
+    (plan/"gates").mkdir()
+    shutil.copyfile(project.base/"artifacts-203"/"tallylock-release"/"tallylock-release-gate.json",
+                    plan/"gates"/"1-1-release.json")
+    store = project.store(github)
+    names = sorted(path.name for path in (project.plans_at(project.tip())/plan.name/"gates").iterdir())
+    report.check("a gates folder in the artifact is left out of the store", not store.failed
+                 and names == ["203-1-release.json"], f"{store!r} {names}")
 
 
 def history(report, venv):
@@ -336,8 +503,8 @@ def main():
     WORK.mkdir(parents=True)
     report = h.Report("T-B")
     venv = pulls.make_venv(WORK)
-    parts = {"inputs": inputs, "branch": branch, "forged": forged, "history": history, "anchor": anchor,
-             "plain": plain}
+    parts = {"inputs": inputs, "branch": branch, "confirmed": confirmed, "weak": weak, "own": own, "forged": forged,
+             "history": history, "anchor": anchor, "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

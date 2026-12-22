@@ -7,6 +7,14 @@ inputs:
     description: 'The gate''s name, as given to the check. One comment per name.'
     required: false
     default: 'release'
+  lock:
+    description: 'Same value as the check, so that a pull request that changes the lock is named. Give this or score-direction.'
+    required: false
+    default: ''
+  dataset:
+    description: 'Same value as the check, so that a pull request that changes the test set is named.'
+    required: false
+    default: ''
   baseline:
     description: 'release, branch, release:<tag>, file:<path> or none. Same value as the check: comment decides again with it.'
     required: false
@@ -83,6 +91,10 @@ inputs:
     description: 'Tracked changes only warn. Same value as the check.'
     required: false
     default: 'false'
+  store-job:
+    description: 'The name of the job that runs store. Same value as the check.'
+    required: false
+    default: 'store'
   ledger-store:
     description: 'branch or none. Same value as the check.'
     required: false
@@ -96,7 +108,7 @@ inputs:
     required: false
     default: ''
   token:
-    description: 'The job''s own GITHUB_TOKEN, with contents: read and pull-requests: write.'
+    description: 'The job''s own GITHUB_TOKEN, with contents: read, actions: read and pull-requests: write.'
     required: false
     default: ${{ github.token }}
 
@@ -115,6 +127,9 @@ runs:
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}
+        TL_LOCK: ${{ inputs.lock }}
+        TL_DATASET: ${{ inputs.dataset }}
+        TL_STORE_JOB: ${{ inputs.store-job }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
         TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}

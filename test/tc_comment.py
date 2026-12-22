@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -28,8 +29,8 @@ REFUSED = ["line one\nline two\n# heading", "right to left \u202e txet \u2066x\u
 
 
 def visible(body):
-    """The comment without its two hidden lines."""
-    return body.split("\n", 2)[2]
+    """The comment without its hidden lines."""
+    return body.split("\n", 2)[2].replace("\n<!-- tallylock-action earlier -->\n", "\n")
 
 
 def outside(body):
@@ -94,7 +95,9 @@ def life(report, venv):
     first = visible(body).splitlines()[0]
     ok = (red.code == 3 and result.code == 0 and result.outputs["verdict"] == "blocked"
           and first == "### TallyLock (release): worse, check blocked" and body.startswith(MARKER + "\n")
-          and f"commit {base[:8]}, the merge base" in body and f"commit {topic.head[:8]}" in body
+          and f"that branch's plan at commit {base[:8]}, the base commit" in body
+          and f"answers only for commit {topic.head[:8]}, merged into `main` at {base[:8]}." in body
+          and "Options that are not the default: `require-timestamp: false`." in body and "Earlier commits" not in body
           and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1)" in body
           and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1#artifacts)" in body
           and "- `case-10`" in body and "only as honest as that code" in body
@@ -116,6 +119,7 @@ def life(report, venv):
     body = now[-1]["body"]
     ok = (result.code == 0 and len(now) == 5 and "no clear change, check passed" in visible(body).splitlines()[0]
           and f"commit {topic.head[:8]}" in body and "Other answers for this commit" not in body
+          and "Earlier commits of this pull request: 1 answer for 1 commit, 1 blocked." in body
           and len(project.calls("POST")) == 2)
     report.check("a new commit updates the same comment instead of adding one", ok, f"{result!r} {body}")
 
@@ -144,7 +148,8 @@ def life(report, venv):
     project.check(event)
     project.comment(event)
     body = project.comments()[-1]["body"]
-    ok = "Other answers" not in between and "Other answers for this commit: 2, 1 blocked." in body
+    ok = ("Other answers" not in between and "Other answers for this commit: 2, 1 blocked." in body
+          and "Earlier commits of this pull request: 4 answers for 3 commits, 2 blocked." in between)
     report.check("going back to an earlier commit brings its earlier answers back", ok, f"{between}\n{body}")
 
     # Runs that finish out of order, on one commit: 221 is done first, then 220 with a red answer.
@@ -170,8 +175,13 @@ def life(report, venv):
     result = project.comment(event)
     ok = (result.code == 0 and project.comments() == before and result.outputs["comment-url"] == ""
           and len(project.calls("PATCH")) + len(project.calls("POST")) == calls
-          and "newer head commit than the one checked here" in result.summary)
+          and "another head commit or another base branch than the one checked here" in result.summary)
     report.check("nothing is written when the head is no longer the checked commit", ok, f"{result!r} {result.summary}")
+    project.head(newest, base="other")
+    result = project.comment(project.pull_event(newest, 231))
+    report.check("nothing is written when the base branch is no longer the checked one", result.code == 0
+                 and project.comments() == before and "another base branch" in result.summary, repr(result))
+    project.head(newest)
 
     # The check made nothing: the comment must not keep an old answer for the new commit.
     event = project.pull_event(newest, 240)
@@ -195,16 +205,117 @@ def life(report, venv):
     report.check("a receipt of an earlier attempt is named, and so is an attempt without an answer", ok,
                  f"{result!r} {body}")
 
-    # A person edited the hidden line.
-    now = project.comments()
-    now[-1]["body"] = now[-1]["body"].replace("answers: shown=", "answers: shown=x")
-    (project.gh/"comments.json").write_text(json.dumps(now))
+    # A person with write access edits the comment: the bot's next edit hides that on GitHub, so the comment says it.
+    edited = "Somebody else edited this comment, so earlier answers may be missing or changed."
+
+    def edit_by(login, change=lambda text: text):
+        now = project.comments()
+        now[-1]["body"], now[-1]["editor"] = change(now[-1]["body"]), login
+        (project.gh/"comments.json").write_text(json.dumps(now))
+    unedited = body
+    edit_by("somebody", lambda text: re.sub(r"; [0-9.]+ [0-9a-f]{40} blocked [a-z-]+", "", text))
     event = project.pull_event(newest, 260)
     project.check(event)
     result = project.comment(event)
     body = project.comments()[-1]["body"]
-    report.check("a hidden line that cannot be read counts as no earlier answers", result.code == 0
-                 and len(project.comments()) == 5 and "Other answers" not in body, f"{result!r} {body}")
+    report.check("an answer removed by hand: the comment says that somebody else edited it", result.code == 0
+                 and edited in body and edited not in unedited and len(project.comments()) == 5, f"{result!r} {body}")
+    result = project.comment(project.pull_event(newest, 261))
+    report.check("and it still says so after the action's own next edit", edited in project.comments()[-1]["body"],
+                 f"{result!r}")
+    edit_by(BOT, lambda text: text.replace("answers: shown=", "answers: shown=x"))
+    event = project.pull_event(newest, 262)
+    project.check(event)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    report.check("a hidden line that cannot be read counts as edited", result.code == 0
+                 and len(project.comments()) == 5 and "Other answers" not in body and edited in body,
+                 f"{result!r} {body}")
+
+
+def review(report, venv):
+    """What the design review asked for: the comment never says better or no clear change without its limits."""
+    project = pulls.Project(WORK, "review", venv)
+    workflow, note = project.repo/pulls.WORKFLOW, project.repo/"notes.txt"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: TallyLock\n")
+    project.commit("the workflow")
+    project.record(500)
+
+    def shown(pull, run_id, inputs=None, checked=None):
+        (project.gh/"comments.json").unlink(missing_ok=True)
+        event = project.pull_event(pull, run_id)
+        project.check(event, checked)
+        result = project.comment(event, inputs)
+        body = project.comments()[-1]["body"] if project.comments() else result.log[-900:]
+        return result, visible(body).splitlines()[0], body
+
+    topic = project.pull(edit=lambda: workflow.write_text("name: Mine\n"))
+    result, line, body = shown(topic, 501)
+    report.check("a pull request that changes the workflow file is named in place of no clear change",
+                 line == "### TallyLock (release): this pull request changes the check itself, check passed"
+                 and "This pull request changes the workflow file. Review that change first" in body,
+                 f"{result!r} {body}")
+    topic = project.pull(edit=lambda: workflow.write_text("name: Mine\n"), fail=SIX)
+    result, line, body = shown(topic, 502)
+    report.check("and next to worse", line == "### TallyLock (release): worse, and this pull request changes the check "
+                 "itself, check blocked", f"{result!r} {body}")
+    topic = project.pull(edit=lambda: note.write_text("one\n"))
+    project.head(topic, files=[{"filename": "a.md"}, {"filename": "moved.json", "previous_filename":
+                                                      "evals/lock.json"}])
+    result, line, body = shown(topic, 503)
+    report.check("a lock that was renamed away is named", "changes the lock." in body and "changes the check itself"
+                 in line, f"{result!r} {body}")
+    many = [{"filename": f"{number}.md"} for number in range(5)]
+    project.head(topic, files=[*many, {"filename": "evals/names.json"}])
+    (project.gh/"comments.json").unlink()
+    result = project.comment(project.pull_event(topic, 503), {"dataset": "evals/names.json"}, label="paged",
+                             env={"MOCK_GH_PAGE": "2"})
+    body = project.comments()[-1]["body"]
+    report.check("a test set on a later page of the files is named", "changes the test set." in body,
+                 f"{result!r} {body}")
+    project.head(topic, files=many, changed_files=3001)
+    result, line, body = shown(topic, 504)
+    report.check("a pull request with more files than GitHub lists is never called fine", "changes the check itself"
+                 in line and "more files than GitHub lists" in body, f"{result!r} {body}")
+    project.head(topic)
+    options = {"min-detectable": "0.5", "on-unclear": "block"}
+    result, line, body = shown(topic, 505, options, options)
+    report.check("every option that is not the default is printed", "no clear change" in line
+                 and "`on-unclear: block`, `min-detectable: 0.5`, `require-timestamp: false`." in body,
+                 f"{result!r} {body}")
+
+    # The base branch itself got worse, and two commits later nothing was recorded.
+    worse = project.commit("six cases break on main", fail=SIX)
+    project.record(510)
+    project.commit("not recorded")
+    topic = project.pull(fail=[])
+    result, line, body = shown(topic, 511)
+    report.check("better than a weak push is not called better", line == "### TallyLock (release): better than a "
+                 f"baseline that had itself got worse at {worse[:8]}, baseline 1 commit older than the base, check "
+                 "passed" and "| better |" not in body and "| not worse |" in body, f"{result!r} {body}")
+    # GitHub no longer has the run, and the commit is not old: the check and the comment block.
+    project.run_record(510, jobs=None)
+    result, line, body = shown(topic, 512)
+    report.check("a plan that GitHub cannot confirm blocks, and the comment says why", line == "### TallyLock "
+                 "(release): not compared, check blocked" and "cannot be tied to push runs that GitHub knows" in body
+                 and result.outputs["verdict"] == "blocked", f"{result!r} {body}")
+
+    # A merge queue, and inputs that do not match a check.
+    calls = len((project.gh/"calls.log").read_text().splitlines())
+    result = project.comment(project.group_event(topic.head, 520))
+    ok = (result.code == 0 and "no comment to write" in result.summary and not result.failed
+          and len((project.gh/"calls.log").read_text().splitlines()) == calls)
+    report.check("in a merge queue the comment job succeeds and does nothing", ok, f"{result!r} {result.summary}")
+    result = project.comment(project.pull_event(topic, 521), {"lock": ""})
+    report.check("comment without a lock or score-direction is refused (exit 2)", result.code == 2
+                 and "same lock or the same score-direction" in result.log, repr(result))
+    (project.gh/"faults.json").write_text(json.dumps([{"call": "GET pulls/7/files", "error": "gh: Resource not "
+                                                       "accessible by integration (HTTP 403)", "times": 9}]))
+    result = project.comment(project.pull_event(topic, 522))
+    body = project.comments()[-1]["body"]
+    report.check("when the files of the pull request cannot be read there is no answer (exit 2)", result.code == 2
+                 and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
 
 
 def hostile(report, venv):
@@ -339,7 +450,8 @@ def trouble(report, venv):
     faults()
 
     # Another job of this pull request creates its comment between our list and our create.
-    rival = f"{MARKER}\n<!-- tallylock-action answers: shown=390.1 dropped=0; 390.1 {topic.head} blocked worse -->\nx"
+    rival = (f"{MARKER}\n<!-- tallylock-action answers: shown=390.1 dropped=0.0 edited=0; 390.1 {topic.head} blocked "
+             "worse -->\nx")
     (project.gh/"comments.json").unlink(missing_ok=True)
     (project.gh/"race.json").write_text(json.dumps(rival))
     result = project.comment(event, label="race")
@@ -347,6 +459,14 @@ def trouble(report, venv):
     ok = (result.code == 0 and len(now) == 1 and now[0]["id"] == 101 and "1, 1 blocked" in now[0]["body"]
           and len(project.calls("DELETE")) == 1)
     report.check("two jobs that create at once end with one comment that has both answers", ok, f"{result!r} {now}")
+
+    project.comment(event, label="before-graphql")
+    faults({"call": "GRAPHQL", "error": "gh: HTTP 502: Bad Gateway", "times": 1})
+    result = project.comment(event, label="graphql")
+    report.check("an unknown last editor is not held against anybody", result.code == 0
+                 and "Somebody else edited" not in project.comments()[-1]["body"]
+                 and "could not be read" in result.log, repr(result))
+    faults()
 
     result = attempt("other-login", env={"MOCK_GH_LOGIN": "my-app[bot]"})
     report.check("another token's comment could not be found again, so it is removed (exit 2)", result.code == 2
@@ -366,7 +486,7 @@ def trouble(report, venv):
     result = project.comment(fork, label="fork")
     ok = (result.code == 0 and project.comments() == before and "worse, check blocked" in result.summary
           and "comes from a fork" in result.summary and not any(project.calls(name) for name in (
-              "GET", "POST", "PATCH", "DELETE")) and result.outputs["verdict"] == "blocked")
+              "POST", "PATCH", "DELETE")) and result.outputs["verdict"] == "blocked")
     report.check("a fork: the same text in the job summary, no call that writes, and success", ok, f"{result!r}")
 
     for name, github, sentence in (
@@ -386,6 +506,39 @@ def trouble(report, venv):
     report.check("nothing the job prints is a workflow command", not acted, repr(acted))
 
 
+def readme(report, venv):
+    """The README's own commands and pull request workflow, run as they are written. Only the eval is this fixture's."""
+    text = (h.ROOT/"README.md").read_text()
+    first = re.search(r"```yaml\n(.*?)```", text, re.S).group(1)
+    given = {}
+    for kind, body in re.findall(r"uses: TriplePassLabs/tallylock-action(/[a-z]+)?@\S+ # \S+\n((?:        .*\n)*)", first):
+        pairs = re.findall(r"^          ([a-z-]+): (.*)$", body, re.M)
+        given[kind or "/check"] = {key: value[1:-1] if value.startswith("'") else value for key, value in pairs}
+    lock_command = re.search(r"^   (tallylock lock new .*)$", text, re.M).group(1)
+    project = pulls.Project(WORK, "readme", venv)
+    h.sh(["python3", "evals/run_eval.py", "--seed", "2", "--cases"], cwd=project.repo)
+    (project.repo/"evals"/"lock.json").unlink()
+    h.sh([venv/"bin"/"tallylock", *shlex.split(lock_command)[1:]], cwd=project.repo)
+    (project.repo/"results.jsonl").unlink()
+    (project.repo/".gitignore").write_text("results.jsonl\n")
+    project.commit("the README's lock")
+    # The defaults of the action, repeat 5 included. Only timestamps are off, because nothing here may need the network.
+    inputs = {**given["/check"], "command": json.dumps([*h.COMMAND, "--cases"]), "repeat": "5"}
+    check, store = project.record(600, inputs=inputs)
+    report.check("the README's lock command and workflow record a baseline on a push to main", store.failed is False
+                 and check.outputs["verdict"] == "recorded" and sorted(given) == ["/check", "/comment", "/store"],
+                 f"{check!r} {store!r} {given} {check.log[-600:]}")
+    for fail, line in ((SIX, "worse, check blocked"), ([], "no clear change, check passed")):
+        topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text(line), fail=fail)
+        event = project.pull_event(topic, 601 + len(fail))
+        result = project.check(event, inputs)
+        project.comment(event, given["/comment"])
+        body = project.comments()[-1]["body"]
+        report.check(f"and answer a pull request: {line}", visible(body).splitlines()[0]
+                     == f"### TallyLock (release): {line}" and "5 baseline runs and 5 candidate runs" in body,
+                     f"{result!r} {body}")
+
+
 def pieces(report, venv):
     """The parts that a whole run reaches only after a hundred others."""
     action = load_action()
@@ -400,9 +553,11 @@ def pieces(report, venv):
         body = action.compose("release", f"### TallyLock (release): text {number}\n\n{'long line ' * 9000}\n", answer,
                               body)
         limit = max(limit, len(body.encode("utf-8")))
-    shown, dropped, answers = action.read_answers(body)
+    state = action.read_answers(body)
+    shown, dropped, answers = state["shown"], state["dropped"], state["answers"]
     red = [item for item in answers if item[3] == "blocked"]
-    ok = (len(answers) == 100 and dropped == 200 and shown == (300, 1) and len(red) == 30 and limit <= 60000
+    ok = (len(answers) == 100 and dropped == (200, 0) and shown == (300, 1) and len(red) == 30 and limit <= 60000
+          and not state["edited"] and "no longer kept: 200, 0 blocked." in body
           and "Other answers for this commit" in body and "29 blocked" in body and "- and " in body
           and "The rest was cut to fit a comment" in body)
     report.check("300 answers: the comment stays under the limit and no red answer is dropped for a green one", ok,
@@ -425,15 +580,33 @@ def pieces(report, venv):
     state = action.State("comment")
     state.save({})
     state.path("comment.md").write_text(head + "Broken: @org/team <img src=x>\n")
-    data = {"inputs": {"name": "release"}, "pull": {"head": commit}, "baseline": {"kind": "none"}, "verdict": "blocked",
-            "blocks": []}
+    raw = {**action.POLICY_INPUTS, "baseline": "file:a`b @org\n.json"}
+    data = {"inputs": {"name": "release", "raw": raw}, "pull": {"head": commit, "base_ref": "refs/heads/@org/`x`<b>"},
+            "base": other, "baseline": {"kind": "none"}, "verdict": "blocked", "blocks": []}
     verdict, word, text = action.answer_text(state, data)
-    report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word) == ("blocked", "worse")
-                 and text.startswith("### TallyLock (release): worse, check blocked\n") and "@" not in text
-                 and "not safe to show" in text, text)
+    report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word)
+                 == ("blocked", "worse") and text.startswith("### TallyLock (release): worse, check blocked\n")
+                 and not re.search("[@<`]", outside(text)) and "not safe to show" in text, text)
+    report.check("branch names and options from the workflow stay inside code spans", "merged into ``@org/`x`<b>`` at"
+                 in text and "``baseline: file:a`b @org\\n.json``" in text, text)
     verdict, word, text = action.answer_text(state, {**data, "blocks": ["branch_baseline_not_found"]})
     report.check("a reason the action adds changes the verdict line", text.startswith(
-        "### TallyLock (release): worse, check blocked\n") and verdict == "blocked", text)
+        "### TallyLock (release): not compared, check blocked\n") and verdict == "blocked", text)
+    at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "old": False, "state": "fine"}
+    for word, more, changed, expected in (
+            ("better", {}, [], "better"), ("better", {"state": "first"}, [], "better"),
+            ("better", {"state": None}, [], "better"),
+            ("better", {"state": "worse"}, [], "better than a baseline that had itself got worse at aaaaaaaa"),
+            ("better", {"state": "unknown"}, [],
+             "better than a baseline that could not be compared itself at aaaaaaaa"),
+            ("worse", {"state": "worse"}, [], "worse"),
+            ("better", {"old": True}, [], "not worse, against a baseline too old to confirm"),
+            ("no clear change", {"old": True, "behind": 3}, [],
+             "no clear change, against a baseline too old to confirm, baseline 3 commits older than the base"),
+            ("better", {"state": "worse"}, ["the lock"], "this pull request changes the check itself"),
+            ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself")):
+        found = action.headline(word, {**at, **more}, changed)
+        report.check(f"headline for {word}, {more}, {changed}", found == expected, found)
 
 
 def main():
@@ -441,7 +614,8 @@ def main():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     report = h.Report("T-C")
-    parts = {"pieces": pieces, "life": life, "hostile": hostile, "trouble": trouble}
+    parts = {"pieces": pieces, "readme": readme, "life": life, "review": review, "hostile": hostile,
+             "trouble": trouble}
     wanted = os.environ.get("PARTS", " ".join(parts)).split()
     venv = pulls.make_venv(WORK) if wanted != ["pieces"] else None
     for name in wanted:

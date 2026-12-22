@@ -3,7 +3,7 @@
 model.json holds "fail" (cases that fail in every run), "flaky" (cases that fail when the seed is odd) and "score".
 evals/names.json holds the case names. No network. FIXTURE_FAIL, a JSON list of case names, makes more cases fail:
 a re-run of one commit can then give another result, as a flaky model does. --plain prints a score line instead of
-writing a DeepEval test run.
+writing a DeepEval test run, and --cases writes results.jsonl, one line a case.
 """
 import argparse
 import json
@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--seed", required=True)
     parser.add_argument("--out", default=".deepeval/.latest_run_full.json")
     parser.add_argument("--plain", action="store_true")
+    parser.add_argument("--cases", action="store_true")
     parser.add_argument("--other", action="store_true", help="changes nothing but the command")
     args = parser.parse_args()
     model = json.loads((HERE/"model.json").read_text(encoding="utf-8"))
@@ -34,6 +35,11 @@ def main():
     if int(args.seed) % 2:
         failing |= set(model["flaky"])
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    run = f"{commit[:12]} seed {args.seed} run {os.environ.get('GITHUB_RUN_ID')}.{os.environ.get('GITHUB_RUN_ATTEMPT')}"
+    if args.cases:
+        lines = [json.dumps({"case": name, "pass": name not in failing, "run": run}) for name in names]
+        Path("results.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return 0
     rows = []
     for order, name in enumerate(names):
         ok = name not in failing
@@ -47,7 +53,6 @@ def main():
     print(f"{passed} of {len(names)} cases passed (seed {args.seed}).")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    run = f"{commit[:12]} seed {args.seed} run {os.environ.get('GITHUB_RUN_ID')}.{os.environ.get('GITHUB_RUN_ATTEMPT')}"
     out.write_text(json.dumps({
         "testCases": rows, "conversationalTestCases": [], "metricsScores": [], "identifier": f"fixture {run}",
         "testPassed": passed, "testFailed": len(names) - passed, "runDuration": 0.0, "evaluationCost": 0.0}),

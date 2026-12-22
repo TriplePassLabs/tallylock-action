@@ -42,6 +42,10 @@ inputs:
     description: 'The test set file, passed as --dataset, so a changed test set shows. For plain scores.'
     required: false
     default: ''
+  store-job:
+    description: 'The name of the job that runs store, as the workflow page shows it. baseline: branch uses a stored plan only when that job succeeded.'
+    required: false
+    default: 'store'
   max-attempts:
     description: 'Passed as --max-attempts (part of the plan identity).'
     required: false
@@ -155,7 +159,7 @@ inputs:
     required: false
     default: ''
   token:
-    description: 'Token for gh release reads and the ledger store fetch.'
+    description: 'Token that reads releases, workflow runs (actions: read) and the ledger store.'
     required: false
     default: ${{ github.token }}
 
@@ -221,6 +225,7 @@ runs:
         TL_CONFIGS: ${{ inputs.configs }}
         TL_SETUP: ${{ inputs.setup }}
         TL_DATASET: ${{ inputs.dataset }}
+        TL_STORE_JOB: ${{ inputs.store-job }}
         TL_MAX_ATTEMPTS: ${{ inputs.max-attempts }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}

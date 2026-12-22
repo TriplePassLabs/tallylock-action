@@ -13,6 +13,7 @@ import harness as h  # noqa: E402
 
 SERVER = "https://github.invalid"
 BRANCH = "tallylock-ledger"
+WORKFLOW = ".github/workflows/tallylock.yml"
 # Timestamps off: nothing here may need the network except the install.
 OFF = {"require-timestamp": "false"}
 LOCKED = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT}
@@ -21,7 +22,7 @@ PLAIN = {"command": json.dumps([*h.COMMAND, "--plain"]), "score-direction": "hig
 
 def make_venv(work):
     """TallyLock from the newest requirements file of this action, once for every check job."""
-    path = max((h.ROOT/"requirements").glob("tallylock-*.txt"))
+    path = h.newest_requirements()
     h.sh([sys.executable, "-m", "venv", work/"venv"])
     h.sh([work/"venv"/"bin"/"python", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--require-hashes",
           "--only-binary", ":all:", "--no-deps", "-r", path])
@@ -29,8 +30,8 @@ def make_venv(work):
 
 
 class Pull:
-    def __init__(self, head, merge):
-        self.head, self.merge = head, merge
+    def __init__(self, head, merge, base="main"):
+        self.head, self.merge, self.base = head, merge, base
 
 
 class Project:
@@ -67,20 +68,24 @@ class Project:
         path = self.repo/"evals"/"model.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
 
-    def commit(self, message, edit=None, **values):
-        """A commit on main, pushed."""
+    def commit(self, message, edit=None, date=None, **values):
+        """A commit on main, pushed. date sets when it was made."""
         if edit:
             edit()
         if values:
             self.model(**values)
         sha = h.commit(self.repo, message)
+        if date:
+            h.sh(["git", "commit", "-q", "--amend", "--no-edit", "--allow-empty"], cwd=self.repo,
+                 extra={"GIT_COMMITTER_DATE": date})
+            sha = h.sh(["git", "rev-parse", "HEAD"], cwd=self.repo)
         h.sh(["git", "push", "-q", "-f", f"file://{self.bare}", "main"], cwd=self.repo)
         return sha
 
-    def pull(self, base=None, edit=None, behind=None, **values):
-        """A pull request head on top of behind (default base) and GitHub's test merge of it into base."""
-        base = base or h.sh(["git", "rev-parse", "main"], cwd=self.repo)
-        h.sh(["git", "checkout", "-q", "--detach", behind or base], cwd=self.repo)
+    def pull(self, base=None, edit=None, into="main", **values):
+        """A pull request head on top of base (default: the tip of the branch into) and GitHub's test merge of it."""
+        base = base or h.sh(["git", "rev-parse", into], cwd=self.repo)
+        h.sh(["git", "checkout", "-q", "--detach", base], cwd=self.repo)
         if edit:
             edit()
         if values:
@@ -91,14 +96,30 @@ class Project:
         h.sh(["git", "merge", "-q", "--no-ff", "-m", "test merge", head], cwd=self.repo)
         merge = h.sh(["git", "rev-parse", "HEAD"], cwd=self.repo)
         h.sh(["git", "checkout", "-q", "main"], cwd=self.repo)
-        found = Pull(head, merge)
+        found = Pull(head, merge, into)
         h.sh(["git", "push", "-q", "-f", f"file://{self.bare}", f"{merge}:refs/pull/7/merge",
               f"{head}:refs/pull/7/head"], cwd=self.repo)
         self.head(found)
         return found
 
-    def head(self, pull):
-        (self.gh/"pulls.json").write_text(json.dumps({"7": pull.head}))
+    def head(self, pull, **more):
+        """What GitHub says about pull request 7 now."""
+        names = h.sh(["git", "diff", "--name-only", f"{pull.merge}^1", pull.merge], cwd=self.repo).splitlines()
+        value = {"head": pull.head, "base": pull.base, "files": [{"filename": name} for name in names], **more}
+        (self.gh/"pulls.json").write_text(json.dumps({"7": value}))
+
+    def run_record(self, run_id, attempt=1, **values):
+        """What GitHub's Actions API says about a run; a None value removes it."""
+        path = self.gh/"runs.json"
+        runs = json.loads(path.read_text()) if path.exists() else {}
+        if values.get("jobs", "") is None:
+            runs.pop(str(run_id), None)
+        else:
+            run = runs.setdefault(str(run_id), {"path": WORKFLOW, "jobs": {}})
+            run["run_attempt"] = max(attempt, run.get("run_attempt", 0))
+            run["jobs"][str(attempt)] = values.pop("jobs", [{"name": "store", "conclusion": None}])
+            run.update(values)
+        path.write_text(json.dumps(runs))
 
     # Jobs.
 
@@ -119,17 +140,27 @@ class Project:
         sha = sha or h.sh(["git", "rev-parse", ref], cwd=self.repo)
         github = h.github_env(self.repo, sha=sha, event=event, run_id=str(run_id), attempt=str(attempt),
                               server=SERVER)
-        return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2]}
+        return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2],
+                "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@{ref}"}
 
-    def pull_event(self, pull, run_id, attempt=1, fork=False, base="main"):
+    def pull_event(self, pull, run_id, attempt=1, fork=False):
         path = self.base/f"event-{run_id}-{attempt}.json"
         source = "somebody/demo" if fork else "owner/demo"
         path.write_text(json.dumps({"pull_request": {"number": 7, "head": {"sha": pull.head, "repo": {
-            "full_name": source}}, "base": {"ref": base}}}))
+            "full_name": source}}, "base": {"ref": pull.base}}}))
         github = h.github_env(self.repo, sha=pull.merge, event="pull_request", run_id=str(run_id),
                               attempt=str(attempt), server=SERVER)
         return {**github, "GITHUB_REF": "refs/pull/7/merge", "GITHUB_REF_NAME": "7/merge",
-                "GITHUB_EVENT_PATH": str(path)}
+                "GITHUB_EVENT_PATH": str(path), "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@refs/pull/7/merge"}
+
+    def group_event(self, sha, run_id):
+        """A merge queue's commit for main."""
+        path = self.base/f"event-{run_id}-1.json"
+        path.write_text(json.dumps({"merge_group": {"head_sha": sha, "base_ref": "refs/heads/main"}}))
+        github = h.github_env(self.repo, sha=sha, event="merge_group", run_id=str(run_id), server=SERVER)
+        ref = "refs/heads/gh-readonly-queue/main/pr-7"
+        return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref[len("refs/heads/"):],
+                "GITHUB_EVENT_PATH": str(path), "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@{ref}"}
 
     def check(self, github, inputs=None, env=None):
         run_id, attempt = github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"]
@@ -141,16 +172,22 @@ class Project:
         return self.job("store", github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], github, None, self.venv).run(
             "store/action.yml", self.base, inputs)
 
-    def record(self, run_id, ref="refs/heads/main", inputs=None, sha=None, env=None):
-        """A push to a branch: check, then store."""
-        github = self.push_event(run_id, ref=ref, sha=sha)
-        return self.check(github, inputs, env), self.store(github)
+    def record(self, run_id, ref="refs/heads/main", inputs=None, sha=None, env=None, attempt=1):
+        """A push of a branch: check, then store, with GitHub's record of the run."""
+        github = self.push_event(run_id, attempt, ref=ref, sha=sha)
+        self.run_record(run_id, attempt, event="push", head_branch=github["GITHUB_REF_NAME"],
+                        head_sha=github["GITHUB_SHA"])
+        check, store = self.check(github, inputs, env), self.store(github)
+        self.run_record(run_id, attempt, jobs=[{"name": "check", "conclusion": "success"}, {
+            "name": "store", "conclusion": "failure" if store.failed else "success"}])
+        return check, store
 
     def comment(self, github, inputs=None, env=None, label="comment", before=None):
         job = self.job(label, github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], github, env)
         if before:
             before(job)
-        result = job.run("comment/action.yml", self.base, {"baseline": "branch", **OFF, **(inputs or {})})
+        given = {} if (inputs or {}).get("score-direction") else {"lock": "evals/lock.json"}
+        result = job.run("comment/action.yml", self.base, {"baseline": "branch", **OFF, **given, **(inputs or {})})
         state = job.temp/"tallylock"/f"comment-{(inputs or {}).get('name', 'release')}"/"state.json"
         result.state = json.loads(state.read_text()) if state.exists() else {}
         return result
@@ -175,6 +212,30 @@ class Project:
         h.sh(["git", "add", "-A"], cwd=path)
         h.sh(["git", "commit", "-q", "-m", message], cwd=path)
         h.sh(["git", "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}"], cwd=path)
+
+    def plant(self, folder_of, gate, edit=None):
+        """Copy a plan folder into the store by hand and add gate reports to it: {file name: change of the context}.
+        Reports that are stored already stay as they are."""
+        def add(folder):
+            target = folder/folder_of.name
+            value = json.loads(sorted((folder_of/"gates").iterdir())[0].read_text())
+            shutil.copytree(folder_of, target, dirs_exist_ok=True, ignore=lambda *_: ["gates"])
+            (target/"gates").mkdir(exist_ok=True)
+            for name, change in gate.items():
+                report = {**value, "context": {**value["context"], **change}}
+                (target/"gates"/name).write_text(json.dumps(report))
+            if edit:
+                edit(target)
+        self.edit_store(add, "planted by hand")
+
+    def plans_at(self, commit, name="kept"):
+        """The plans folder of the store as it stood at a store commit, copied out."""
+        path = self.base/name
+        shutil.rmtree(path, ignore_errors=True)
+        h.sh(["git", "clone", "-q", "--no-checkout", f"file://{self.bare}", path])
+        h.sh(["git", "fetch", "-q", "origin", commit], cwd=path)
+        h.sh(["git", "checkout", "-q", "--detach", commit], cwd=path)
+        return path/".tallylock"/"plans"
 
     def tip(self):
         return h.sh(["git", "rev-parse", f"refs/heads/{BRANCH}"], cwd=self.bare)

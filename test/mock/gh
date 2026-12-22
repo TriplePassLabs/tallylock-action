@@ -6,7 +6,9 @@ whose tags the commits endpoint resolves. MOCK_GH_PRIVATE says whether the repos
 MOCK_GH_IMMUTABLE_SETTING is "true", "false" or "" (the setting cannot be read: HTTP 403), and
 MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published.
 
-Pull requests live in pulls.json ({number: head commit}) and comments in comments.json. MOCK_GH_PAGE is the page size
+Pull requests live in pulls.json ({number: {head, base, changed_files, files}}), workflow runs in runs.json ({run ID:
+{event, head_branch, head_sha, path, run_attempt, jobs: {attempt: [{name, conclusion}]}}}), and comments in
+comments.json, each with the login of its last editor. MOCK_GH_PAGE is the page size
 of a comment list and MOCK_GH_LOGIN the login a new comment gets. faults.json is a list of {"call": "METHOD path
 prefix", "error": text, "times": n, "after": true when the call does its work and then fails}. race.json is a comment
 another job creates just before the next POST.
@@ -66,7 +68,7 @@ def store(name, value):
 def new_comment(comments, body, login):
     number = max([item["id"] for item in comments] + [100]) + 1
     user = {"login": login, "type": "Bot" if "[bot]" in login else "User"}
-    comments.append({"id": number, "body": body, "user": user,
+    comments.append({"id": number, "node_id": f"IC_{number}", "body": body, "user": user,
                      "html_url": f"https://github.invalid/{REPO}/pull/7#issuecomment-{number}"})
     return comments[-1]
 
@@ -89,10 +91,7 @@ def talk(method, path, args):
         fail("gh: Validation Failed: body is too long (maximum is 65536 characters) (HTTP 422)")
     fault(f"{method} {path}", False)
     if path.startswith("pulls/"):
-        head = stored("pulls.json", {}).get(path[len("pulls/"):])
-        if head is None:
-            fail("gh: Not Found (HTTP 404)")
-        answer = {"number": int(path[len("pulls/"):]), "head": {"sha": head}}
+        answer = pull(path.split("/")[1])
     elif method == "GET":
         size = int(os.environ.get("MOCK_GH_PAGE", "100"))
         answer = [comments[index:index + size] for index in range(0, len(comments), size)] or [[]]
@@ -111,7 +110,7 @@ def talk(method, path, args):
             comments.remove(found)
             answer = None
         else:
-            found["body"] = body
+            found["body"], found["editor"] = body, "github-actions[bot]"
             answer = found
         store("comments.json", comments)
     fault(f"{method} {path}", True)
@@ -120,7 +119,49 @@ def talk(method, path, args):
     out(answer)
 
 
+def pull(number):
+    found = stored("pulls.json", {}).get(number)
+    if found is None:
+        fail("gh: Not Found (HTTP 404)")
+    return {"number": int(number), "head": {"sha": found["head"]}, "base": {"ref": found["base"]},
+            "changed_files": found.get("changed_files", len(found["files"]))}
+
+
+def records(path, args):
+    """Workflow runs, a pull request and its files."""
+    fault(f"GET {path}", False)
+    parts, runs = path.split("/"), stored("runs.json", {})
+    if parts[0] == "pulls" and len(parts) == 2:
+        out(pull(parts[1]))
+    if parts[0] == "pulls":
+        files = stored("pulls.json", {})[parts[1]]["files"]
+        size = int(os.environ.get("MOCK_GH_PAGE", "100"))
+        out([files[index:index + size] for index in range(0, len(files), size)] or [[]])
+    if parts[:2] == ["actions", "workflows"]:
+        found = [run for run in runs.values() if run["path"].split("@")[0].endswith("/" + parts[2])
+                 and run["event"] == "push"]
+        out({"total_count": len(found), "workflow_runs": []})
+    run = runs.get(parts[2])
+    if run is None or len(parts) == 6 and parts[4] not in run["jobs"]:
+        fail("gh: Not Found (HTTP 404)")
+    if len(parts) == 6:
+        out([{"total_count": len(run["jobs"][parts[4]]), "jobs": run["jobs"][parts[4]]}])
+    shown = ("event", "head_branch", "head_sha", "path", "run_attempt")
+    out({"id": int(parts[2]), **{key: run[key] for key in shown}})
+
+
+def graphql(args):
+    fault("GRAPHQL", False)
+    node = next(item for item in args if item.startswith("id="))[3:]
+    found = next(item for item in stored("comments.json", []) if item.get("node_id") == node)
+    editor = found.get("editor")
+    out({"data": {"node": {"editor": editor and {"__typename": "Bot" if "[bot]" in editor else "User",
+                                                "login": editor.removesuffix("[bot]")}}}})
+
+
 def api(args):
+    if args[0] == "graphql":
+        graphql(args)
     if "-H" in args:
         index = args.index("-H")
         args = args[:index] + args[index + 2:]
@@ -131,6 +172,8 @@ def api(args):
     path = next(item for item in args if not item.startswith("--")).split("?")[0]
     releases = load()
     prefix = f"repos/{REPO}"
+    if path.startswith((f"{prefix}/actions/", f"{prefix}/pulls/")):
+        records(path[len(prefix) + 1:], args)
     if path == prefix:
         private = os.environ.get("MOCK_GH_PRIVATE", "true") == "true"
         out({"full_name": REPO, "private": private,
@@ -147,7 +190,8 @@ def api(args):
                              capture_output=True, text=True).stdout.strip()
         if not sha:
             fail("gh: Not Found (HTTP 404)")
-        kind = subprocess.run(["git", "cat-file", "-t", sha], cwd=git_dir, capture_output=True, text=True).stdout.strip()
+        kind = subprocess.run(["git", "cat-file", "-t", sha], cwd=git_dir, capture_output=True,
+                              text=True).stdout.strip()
         out({"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}})
     if path.startswith(f"{prefix}/git/tags/"):
         result = subprocess.run(["git", "cat-file", "-p", path[len(f"{prefix}/git/tags/"):]],
