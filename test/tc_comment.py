@@ -707,6 +707,32 @@ def readme(report, venv):
                      == f"### TallyLock (release): {line}" and "5 baseline runs and 5 candidate runs" in body,
                      f"{result!r} {body}")
 
+    # "When your cases change": its commands as they are written, and what it quotes.
+    part = text.split("### When your cases change\n")[1].split("\n### ")[0]
+    commands = [shlex.split(line) for line in re.search(r"```sh\n(.*?)```", part, re.S).group(1).splitlines()]
+    report.check("the section on changed cases deletes the old lock and gives the options of the first one",
+                 commands == [["rm", "evals/lock.json"], ["python", "evals/run_eval.py"], shlex.split(lock_command)],
+                 str(commands))
+    names = project.repo/"evals"/"names.json"
+    before = json.loads(names.read_text())
+
+    def renew(now):
+        names.write_text(json.dumps(now))
+        h.sh(commands[0], cwd=project.repo)
+        h.sh(["python3", *commands[1][1:], "--seed", "2", "--cases"], cwd=project.repo)
+        h.sh([venv/"bin"/"tallylock", *commands[2][1:]], cwd=project.repo)
+    for run_id, case, now, code, said, more in (
+            (620, "added", [*before, "case-31"], 0, "this pull request changes the check itself", "of 30 cases"),
+            (621, "removed", before[:-1], 3, "not compared, and this pull request changes the check itself",
+             "1 case is gone")):
+        event = project.pull_event(project.pull(edit=lambda: renew(now)), run_id)
+        result = project.check(event, inputs)
+        project.comment(event, given["/comment"])
+        body = visible(project.comments()[-1]["body"])
+        ended = "check blocked" if code else "check passed"
+        report.check(f"a case {case}: the first line is what the section says", result.code == code and body.splitlines(
+            )[0] == f"### TallyLock (release): {said}, {ended}" and more in body and f'"{said}"' in part
+            and (not code or f'"{more}"' in part), f"{result!r} {body}")
 
     # How many runs a small set needs, when no case is flaky.
     said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "

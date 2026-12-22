@@ -120,7 +120,7 @@ In the comment:
 | the baseline runs disagree with each other | A few very bad runs of `main` pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record `main` again](#record-main-again). The last release can have such runs too: "the anchor runs" | passes, unless `on-unclear: block` |
 | not enough runs | The check could not have seen a real loss. It does not say that something got worse | blocks |
 | the cost is not known | Some tasks have no recorded cost, or no run finished a task | blocks |
-| not compared | There was nothing to compare with, and the comment says why | passes only for a first adoption |
+| not compared | There was nothing to compare with, and the comment says why | blocks, except for a first adoption and with `on-lock-change: accept` |
 | no answer | The check left no receipt file. See its log | failed |
 
 The first line also says what limits the answer:
@@ -136,6 +136,29 @@ The first line also says what limits the answer:
 There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and whether a push, the schedule or a person started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides. That `github-actions[bot]` wrote a comment proves only that some workflow of your repository wrote it.
+
+### When your cases change
+
+To add cases, put them into your eval and write a new lock in the same pull request. TallyLock never writes over a lock, so delete the old one first, and give the same options as the last time:
+
+```sh
+rm evals/lock.json
+python evals/run_eval.py
+tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
+```
+
+The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line says "this pull request changes the check itself", because the lock is a part of the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it.
+
+To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment says what changed, for example "1 case is gone". Make this change in a pull request of its own, so that it hides nothing else. There are two ways to merge it:
+
+- Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
+- Or a person who may bypass the rule merges it.
+
+The next run of `main` records the first baseline with the new lock. Until it is done, every other pull request blocks with `baseline_old_lock`, also with `accept`. Run those checks again after it. The last release still has the old lock, so it is not used as the anchor, and your next release needs `on-lock-change: accept` in its `check` and `attach`.
+
+A case is known by its name only. When you change what a case asks or expects, the check compares the new version with the old one. If it fails now, the comment lists it as broken.
+
+An eval that prints one number has no lock. A changed `dataset` blocks with `setup_changed`, and no option accepts it, so a person who may bypass the rule has to merge it.
 
 ### Required checks
 
@@ -404,7 +427,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 - The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch does not have the workflow file, or has it with `release`, `release:<tag>`, `file:<path>` or `none` written out as every `baseline`, and while no branch has a baseline. An expression counts as a branch baseline, and so does the use of a reusable workflow or of an action from your own repository (`uses: ./...`), because the file does not show what they do. Otherwise a missing baseline would give a green check.
 - A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
 
-When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example after a lock change, and the summary says so.
+When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](#when-your-cases-change), and the summary says so.
 
 #### Record `main` again
 
@@ -493,7 +516,7 @@ All inputs are strings.
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
 | `on-no-baseline` | `first-only` | `block`, `first-only` or `pass` |
 | `allow-unknown` | (empty) | Comma list of claim types allowed to be `unknown`: `pass_rate`, `cost`, `interventions` |
-| `on-lock-change` | `block` | `block` or `accept` |
+| `on-lock-change` | `block` | `block` or `accept`: what happens when the lock [lost a case or changed a rule](#when-your-cases-change) |
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
@@ -542,7 +565,7 @@ With `command` and `import` the check runs the command under `tallylock run --lo
 
 Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when the store is used. A release gets the first two files under the same names.
 
-Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous`, `checkout_mismatch` and `shallow_clone` (exit 2); `candidate_dirty` before the eval runs, `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store`, `ledger_store_missing`, `branch_baseline_not_found`, `baseline_expired` and `baseline_refused` (exit 3); `replay_prior_unavailable` (exit 5).
+Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous`, `checkout_mismatch` and `shallow_clone` (exit 2); `candidate_dirty` before the eval runs, `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store`, `ledger_store_missing`, `branch_baseline_not_found`, `baseline_expired`, `baseline_refused` and `baseline_old_lock` (exit 3); `replay_prior_unavailable` (exit 5).
 
 ### Inputs of comment
 
