@@ -1893,20 +1893,28 @@ def push_state(st, data, context):
     inp, (older, same) = data["inputs"], data["before"]
 
     def against(before):
-        if not before or before["kind"] != "branch":
-            return "unknown" if before and (before["kind"] == "unknown" or before["reason"]) else "first"
+        """fine, worse, unknown, or None when there is nothing to compare with."""
+        if not before or before["kind"] == "branch_missing":
+            return None
+        if before["kind"] == "unknown":
+            return "unknown"
         result = gate_run(st, data["tallylock"], data["receipt"], inp, inp["name"], before, None, data["candidate"],
                           context, [])
         try:
             return own_state(json.loads(result.stdout)) if result.returncode in (0, 3) else "unknown"
         except (ValueError, KeyError, TypeError, AttributeError):
             return "unknown"
-    state, commit = against(older), (older or {}).get("commit")
-    if same and state != "worse":
-        again = against(same)
-        if again == "worse" or state != "fine":
-            # As good as another run of this commit says no more than that run could say of itself.
-            state, commit = same.get("state") or "unknown" if again == "fine" else again, same.get("commit")
+    found, theirs = [against(older), against(same)], (same or {}).get("state") or "unknown"
+    if "worse" in found or found[0] != "fine" and theirs == "worse":
+        state = "worse"
+    elif "unknown" in found:
+        state = "unknown"
+    elif found[0] is None and found[1]:
+        # As good as another run of this commit says no more than that run could say of itself.
+        state = theirs
+    else:
+        state = found[0] or ("unknown" if older and older["reason"] else "first")
+    commit = ((older if found[0] == state else same or older) or {}).get("commit")
     if commit:
         st.update(own=[state, commit])
     return {"state": state, "commit": commit}
