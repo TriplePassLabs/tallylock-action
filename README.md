@@ -4,19 +4,26 @@ This GitHub Action runs your eval a few times on every pull request, compares it
 
 It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every run is recorded, and every answer comes with a receipt file that anyone can check again.
 
+What it costs, and what leaves the runner:
+
+- **Your model bill.** The eval runs 5 times for each push to a pull request and each push to `main`, each time somebody edits a pull request's title or text, and once a month. [Fewer runs](#how-many-cases-and-runs) are possible.
+- **Nothing else.** The action is free and needs no account. In a private repository, GitHub counts the minutes.
+- **A hash, never your data.** Two public timestamp services get a hash of each run. The names and results of your cases are in your repository's artifacts, for everybody who can read the repository.
+
 ## Check every pull request
 
-1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
-2. Lock the list of cases, once, and commit the lock:
+1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with exit code 1 when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
+2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and TallyLock's own records out of your commits:
 
    ```sh
    pip install tallylock
    python evals/run_eval.py
    tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
-   git add evals/lock.json && git commit -m "Lock the eval cases"
+   printf '\nresults.jsonl\n.tallylock/\n' >> .gitignore
+   git add evals .gitignore && git commit -m "Lock the eval cases"
    ```
 
-3. Save this as `.github/workflows/tallylock.yml`, change the lines that install and run your eval, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
+3. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. Then merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
 ```yaml
 name: TallyLock
@@ -73,7 +80,7 @@ jobs:
 
 4. Make the job `check` a required status check for `main`, in the repository's rules. Without that, a red check does not stop a merge.
 
-No job here can write to your repository. The monthly run on `main` is there because GitHub deletes artifacts after 90 days, and the last run on `main` is the baseline. In a public repository GitHub turns a schedule off after 60 days without activity. If a check then says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
+No job here can write to your repository. The last run on `main` is the baseline, and the monthly run is there because GitHub deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity. If a check says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
 
 If your eval calls a model, give the key to the check step only:
 
@@ -82,11 +89,39 @@ If your eval calls a model, give the key to the check step only:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-How many cases and runs? The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. More runs always help. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
+### Try it before you push
+
+The same comparison runs on your computer. Record the version you have:
+
+```sh
+tallylock run --repeat 5 --no-tsa --no-anchor --lock evals/lock.json --import cases-jsonl-v1:results.jsonl -- python evals/run_eval.py
+tallylock score
+tallylock export PLAN --format receipt --out before.json
+```
+
+In place of `PLAN` write the ID that `tallylock score` shows. Now make your change and commit it. Then give the same three commands again, with the new ID and `after.json`, and compare:
+
+```sh
+tallylock gate after.json --baseline before.json --no-require-timestamp --name release --comment-md comment.md
+```
+
+`comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would block.
+
+### Questions
+
+**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
+
+**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none of them is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
+
+**How do we take a bad case out without an admin?** In a pull request of its own, take the case out, write a new lock, and set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge. The commands are under [When your cases change](#when-your-cases-change).
+
+**Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep the `setup-python` step, because the action itself runs on Python.
+
+**What if a timestamp service is down?** One of the two is enough. When both are down, a pull request is checked as always, and the job summary says that the timestamp is missing. A release blocks until you run it again later, because its receipt file has to show when the runs were made. `require-timestamp` changes that.
 
 ### An eval that prints one number
 
-No cases, only a score? Let your eval print it on a line of its own. In Python: `print(f"tallylock: score={passed / total}")`. Leave out the lock, and say which way is better. In the check:
+No cases, only a score? Let your eval print it on a line of its own. In Python: `print(f"tallylock: score={passed / total}")`. It must end with exit code 0. Leave out the lock, and say which way is better. In the check:
 
 ```yaml
         with:
@@ -106,11 +141,13 @@ In the comment:
           check-result: ${{ needs.check.result }}
 ```
 
+If the command names what you compare, for example `--model B`, set `on-command-change: accept` in both. Otherwise every new model blocks as another command.
+
 ### What the comment says
 
 | First line | What it means | Check |
 |---|---|---|
-| worse | A drop that noise does not explain. The broken cases are listed | blocks |
+| worse | A drop that noise does not explain. The comment lists the cases that broke, or else those that passed less often | blocks |
 | worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
 | no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
 | better | A rise that noise does not explain, and nothing got worse | passes |
@@ -133,9 +170,13 @@ The first line also says what limits the answer:
 - "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
-There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and whether a push, the schedule or a person started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides. That `github-actions[bot]` wrote a comment proves only that some workflow of your repository wrote it.
+
+### How many cases and runs
+
+The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
 
 ### When your cases change
 
@@ -303,72 +344,11 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
 - Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
-- The history check reads git's own differences, and stored plans of other commits are not checked again on every run. In v1 each stored plan added about half a second to every check.
+- Stored plans of other commits are not checked again on every run. In v1 each one added about half a second.
 
 ## Signed labels (`sign: true`)
 
-`attach` can sign the receipt file with the release job's own workflow identity and attach the signed label as a third asset, `tallylock-<name>-<plan8>.tallylock.label.sigstore.json`. A signed label is a Sigstore bundle: a keyless signature over the receipt file's exact bytes, with the statement "tested by the builder", recorded in Sigstore's public transparency log. See [Sign a receipt](https://github.com/TriplePassLabs/tallylock#sign-a-receipt).
-
-The release job of the example becomes:
-
-```yaml
-  release:
-    needs: [check, store]
-    if: ${{ needs.check.outputs.verdict == 'pass' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment: release
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - name: Create the release with the receipt and a signed label attached
-        uses: TriplePassLabs/tallylock-action/attach@2222222222222222222222222222222222222222 # v2.0.0
-        with:
-          store-tip: ${{ needs.store.outputs.tip }}
-          sign: 'true'
-```
-
-What `sign: 'true'` does, after the re-gate passed and before the draft exists:
-
-1. It runs only on a tag push of the tag being released (`sign_needs_tag_push`, exit 2 otherwise).
-2. In a private or internal repository it stops with exit 2 (`sign_private_repository`) unless `sign-private-repository: 'true'`: signing writes the repository's name, the workflow path, the tag and the commit to a public log, where they stay forever.
-3. It installs TallyLock with the signing extra from `requirements/sign/tallylock-<version>.txt`, hash-pinned like the base install. A version with no signing file is exit 2 (`sign_not_shipped`).
-4. It peels the tag through the GitHub API, up to four tag objects deep, and requires the commit to be the candidate plan's commit (exit 3 otherwise).
-5. It runs `tallylock label sign` with the job's OIDC token and the tag statement, then the reader's own check, `tallylock label verify ... --github OWNER/REPO --repository-id N --allow-declared-tag --tuf`. Both must pass, with the commit binding `matched` or `tag_declared`, or the job stops with exit 5. It allows a declared tag because step 4 has just peeled the tag through the GitHub API itself. If the API cannot be read the job stops with exit 5; if the tag peels to another commit, or to something that is not a commit, it stops with exit 3.
-6. It uploads the receipt file, the gate report and the label, never with `--clobber`, and runs `gh release verify-asset` on all three when the release is immutable.
-
-Any signing failure (Sigstore unreachable, no token, a failed check) fails the release job before the draft is created. Nothing is published, and a re-run of the release job retries. The release is never published without its label: an immutable release cannot take one afterwards. Without `permissions: id-token: write` the job stops with `no_identity_token`.
-
-Only the release job needs `id-token: write`. The check job, which runs your eval, must never have it; the action also removes the token request variables from the eval's environment. The gate never reads a label, and the baseline finder never takes a label for a receipt.
-
-The certificate names `https://github.com/OWNER/REPO/.github/workflows/<file>@refs/tags/<tag>` under the issuer `https://token.actions.githubusercontent.com`. A reader checks the label with:
-
-```sh
-pipx install 'tallylock[sign]'
-tallylock label verify tallylock-release-3f2a9c1d.tallylock.json tallylock-release-3f2a9c1d.tallylock.label.sigstore.json --github OWNER/REPO
-```
-
-The job summary prints this command with the real names, the signer, the Rekor log entry and the commit binding. When the binding is `tag_declared` it adds `--allow-declared-tag`, which a reader needs for such a label because only the signer states where the tag points. If the TallyLock version the action installs has an older Sigstore trust root than the one used to sign, the summary also says which TallyLock version, or `--tuf`, a reader needs.
-
-A team that signs from a reusable workflow in another repository signs as that workflow; `--github` refuses it, and readers use `--identity` with that workflow's exact identity.
-
-### Checking a label with GitHub's tools
-
-The label has the same format as a GitHub artifact attestation: a Sigstore bundle with an in-toto statement over the receipt file's digest. `gh` checks it directly:
-
-```sh
-gh attestation verify tallylock-release-3f2a9c1d.tallylock.json --bundle tallylock-release-3f2a9c1d.tallylock.label.sigstore.json \
-  --repo OWNER/REPO --predicate-type https://triplepasslabs.com/tallylock/label/v1
-```
-
-`attach` does not store the label in GitHub's attestation store. A public repository can add it by hand, so that `gh attestation verify` finds it without `--bundle`, with the REST endpoint that `actions/attest` uses, from a job with `permissions: attestations: write`:
-
-```sh
-jq -n --slurpfile bundle LABEL '{bundle: $bundle[0]}' | gh api -X POST repos/OWNER/REPO/attestations --input -
-```
-
-In a private repository, GitHub's own attestations are signed by GitHub's Sigstore instance, which has no public log and a different trust root; a label from `attach` is always signed on Sigstore's public instance.
+`attach` can sign the receipt file with the release job's own identity, and add the signed label to the release as a third file. Set `sign: 'true'` on `attach`, and give the release job `id-token: write`. Signing writes the repository's name, the workflow path, the tag and the commit to a public log, where they stay forever. [SIGNED_LABELS.md](SIGNED_LABELS.md) has the job, what happens in it, and how a reader checks a label.
 
 ## How it works
 
@@ -381,16 +361,16 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 3. Tracked files must be unchanged, or exit 3 `candidate_dirty` before anything runs.
 4. TallyLock is installed in a virtual environment with `pip install --require-hashes --only-binary :all: --no-deps` from this repository's requirements file, three tries.
 5. The baseline is found (see [Baselines](#baselines)).
-6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. The stored plans are put into the working tree. TallyLock checks and merges those of this commit; the others are copied as they are. Pull requests, merge queues and `baseline: branch` skip this step.
+6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` a commit may only add files and append lines to a ledger, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan in the store. TallyLock checks and merges the stored plans of this commit, and copies the others as they are. Pull requests, merge queues and `baseline: branch` skip this step.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
 8. Where a timestamp is required and no service gave one, the same services are asked again up to three times. One timestamp is enough.
 9. The receipt file is exported, never with outputs, and verified.
-10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too, so no stored report says `pass` for a check that blocked.
+10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
-12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`. For the store, the plan is uploaded as `tallylock-<name>-ledger`, kept for 1 day.
+12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and for the store the plan as `tallylock-<name>-ledger`, kept for 1 day.
 13. The step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors.
 
-With `baseline: branch`, a push to a branch, a scheduled run and a manual run are recorded and never blocked. Each is still compared with the baseline before it, and that answer goes into its gate report. This is how a later pull request can say that its baseline had itself got worse.
+With `baseline: branch`, a run on a branch is recorded and never blocked. It is still compared with the baseline before it, so a later pull request can say that its baseline had itself got worse.
 
 ### `store`
 
@@ -461,8 +441,6 @@ The store keeps every attempt of your releases, so that a re-run cannot hide a b
 
 The same rule covers the artifact that carries the plan from the check job to the store job, `tallylock-<name>-ledger`. Anyone who can read a public repository can download its artifacts until they expire. So when the content mode is redacted, the check uploads the plan only after `tallylock merge-ledger --redact` has removed the outputs, and the artifact is kept for 1 day in every mode. Set `ledger-store-content` to the same value on the check and on `store`: a redacted plan is never merged over a full one.
 
-The store grows with every release. Its size is the size of the case results of every run, without outputs in a public repository.
-
 Everyone who can write to the repository can push to this branch, and can also push tags and publish releases by hand. So the store does not protect a release from them. The rulesets below do more.
 
 ## Repository settings
@@ -472,6 +450,7 @@ The action runs without these. Each one closes a gap.
 | Setting | What it closes |
 |---|---|
 | Ruleset on `main`: require the status check `check` | A pull request cannot be merged while its check is red |
+| A `CODEOWNERS` file for `/.github/` and `/evals/`, and "Require review from Code Owners" in that ruleset | Nobody can loosen the check in their own pull request without a review |
 | Immutable releases on | A baseline asset cannot be replaced or deleted after publication, and its tag cannot move |
 | Tag ruleset on `v*`: restrict updates and deletions, block force pushes | A tag cannot be moved to a commit that was not checked |
 | Branch ruleset on `tallylock-ledger`: block force pushes, restrict deletions | The store cannot be rewritten by force push; the history check catches rewrites by new commits |
@@ -662,7 +641,7 @@ TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLo
 python tools/gen_requirements.py requirements 0.3.0 zizmor==1.33.1
 ```
 
-It resolves the dependencies with `uv` for each Python version and architecture, takes the hashes from PyPI, and then checks that every target downloads with `--require-hashes` for the glibc of ubuntu-22.04 and ubuntu-24.04. A branch may ship a beta of TallyLock for a test. The checks refuse one on a release tag.
+It resolves the dependencies with `uv` for each Python version and architecture, takes the hashes from PyPI, and checks that every target downloads with them on ubuntu-22.04 and ubuntu-24.04.
 
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
@@ -702,13 +681,14 @@ With nothing changed and independent runs, one comparison calls something worse 
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- Every release adds a plan to the store, and every plan makes later releases a little slower to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
+- The store grows with every release by the case results of its runs, and later releases take a little longer to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 - With a matrix, `needs.check.result` covers every check of the matrix. When one of them fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
 - A baseline must hold at most 16 MiB in one receipt file, and an artifact 40 MiB.
 - A repository can post a limited number of comments an hour. The comment job tries three times and then fails, with its text in the job summary.
 - Cost blocks as `unknown` whenever the baseline has any case with unknown cost, until the data is fixed or `allow-unknown: cost` is set.
+- The check installs TallyLock from PyPI, in three tries. When PyPI is down, the check fails.
 - Linux runners only. Self-hosted runners on public repositories are not recommended.
 - GitHub Enterprise Server is not supported.
 

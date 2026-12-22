@@ -172,7 +172,7 @@ jobs:
       fail-fast: false
       matrix:
         parts:
-          - pieces readme
+          - pieces readme newcomer
           - life
           - review
           - hostile

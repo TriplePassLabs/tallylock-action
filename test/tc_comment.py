@@ -784,6 +784,98 @@ def readme(report, venv):
                      f"{result!r} {result.summary[:300]}")
 
 
+# The evals of a newcomer. Both take no option, write one line for each case, and end with 1 like a test runner.
+SMALL_EVAL = '''import json
+import sys
+from pathlib import Path
+names, model = (json.loads(Path(f"evals/{name}.json").read_text()) for name in ("names", "model"))
+Path("results.jsonl").write_text("".join(
+    json.dumps({"case": name, "pass": name not in model["fail"]}) + "\\n" for name in names))
+sys.exit(bool(model["fail"]))
+'''
+SHELL_EVAL = '''while read -r name; do
+  printf '{"case": "%s", "pass": true}\\n' "$name"
+done < evals/names.txt > results.jsonl
+exit 1
+'''
+
+
+def newcomer(report, venv):
+    """The first steps of the README as a newcomer takes them: its commands, given to a shell as they are written."""
+    text = (h.ROOT/"README.md").read_text()
+    project = pulls.Project(WORK, "newcomer", venv)
+    repo = project.repo
+
+    def shell(line):
+        return subprocess.run(["sh", "-ec", line], cwd=repo, capture_output=True, text=True, env={
+            **os.environ, **h.GIT_ID, "PATH": f"{venv/'bin'}{os.pathsep}{os.environ['PATH']}"})
+    (repo/"evals"/"run_eval.py").write_text(SMALL_EVAL)
+    (repo/"evals"/"run.sh").write_text(SHELL_EVAL)
+    (repo/"evals"/"names.txt").write_text("".join(f"{name}\n" for name in json.loads(
+        (repo/"evals"/"names.json").read_text())))
+    (repo/"evals"/"lock.json").unlink()
+    lines = re.search(r"^   ```sh\n(.*?)^   ```$", text, re.S | re.M).group(1).split("\n")
+    done = shell("\n".join(line.strip() for line in lines[1:]))
+    left, kept = h.sh(["git", "status", "--porcelain"], cwd=repo), h.sh(["git", "ls-files"], cwd=repo).split("\n")
+    report.check("step 2 installs TallyLock, locks the cases, commits the eval and leaves nothing behind",
+                 done.returncode == 0 and lines[0].strip() == "pip install tallylock" and not left
+                 and "evals/lock.json" in kept and "results.jsonl" not in kept and (repo/"results.jsonl").exists(),
+                 f"{done} {left} {kept}")
+
+    part = text.split("### Try it before you push\n")[1].split("\n### ")[0]
+    record, compare = re.findall(r"```sh\n(.*?)```", part, re.S)
+
+    def recorded(name):
+        """The three commands. A person takes the ID from what tallylock score shows in a terminal."""
+        run, score, export = record.splitlines()
+        ran, plan = shell(run), re.search(r"^Plan ([0-9a-f]{8}): ", shell(f"{score} --human").stdout, re.M)
+        out = shell(export.replace("PLAN", plan.group(1) if plan else "none").replace("before.json", name))
+        return out.returncode == 0 and (repo/name).exists(), f"{ran} {plan} {out}"
+    ok, seen = recorded("before.json")
+    report.check("the preview records and exports the version that is there", ok, seen)
+    here = {}
+    for fail, code, line in (([], 0, "no clear change, check passed"), (SIX, 3, "worse, check blocked")):
+        for name in ("after.json", "comment.md"):
+            (repo/name).unlink(missing_ok=True)
+        project.model(fail=fail)
+        (repo/"notes.txt").write_text(line)
+        h.sh(["git", "add", "evals", "notes.txt"], cwd=repo)
+        h.sh(["git", "commit", "-q", "-m", "my change"], cwd=repo)
+        ok, seen = recorded("after.json")
+        result = shell(compare)
+        here = (repo/"comment.md").read_text() if (repo/"comment.md").exists() else ""
+        report.check(f"and compares a change with it: {line}", ok and result.returncode == code and here.startswith(
+            f"### TallyLock (release): {line}\n"), f"{seen} {result} {here}")
+
+    # The same change in a pull request: the comment has the same answer, numbers and cases.
+    for name in ("before.json", "after.json", "comment.md"):
+        (repo/name).unlink()
+    given = {"import": "cases-jsonl-v1:results.jsonl", "repeat": "5", "command": '["python3", "evals/run_eval.py"]'}
+    project.commit("the workflow", edit=project.workflow, fail=[])
+    project.record(640, inputs=given)
+    event = project.pull_event(project.pull(fail=SIX), 641)
+    result = project.check(event, given)
+    project.comment(event)
+
+    def facts(body):
+        return [line for line in body.splitlines() if line.startswith(("### ", "| ", "- `"))]
+    body = visible(project.comments()[-1]["body"])
+    report.check("the pull request shows what the preview showed", facts(body) == facts(here)
+                 and {f"- `{name}`" for name in SIX} <= set(facts(here)), f"{facts(body)} {facts(here)}")
+    counts = pulls.gate_report(result)["candidate"]
+    report.check("an eval that ends with 1 when cases fail has no failed run", (counts["completed"], counts["failed"])
+                 == (5, 0) and "too_many_failed_runs" not in pulls.reasons(result)
+                 and "do not count" not in result.summary + body, f"{result!r} {counts} {body}")
+    given["command"] = '["sh", "evals/run.sh"]'
+    first = project.record(642, inputs=given)
+    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 643)
+    result = project.check(event, given)
+    counts = pulls.gate_report(result)["candidate"]
+    report.check("an eval in another language works in the same way", first.outputs["verdict"] == "recorded"
+                 and result.code == 0 and counts["completed"] == 5 and result.summary.startswith(
+                     "## TallyLock release check: passed, no clear change."), f"{first!r} {result!r} {result.summary}")
+
+
 def pieces(report, venv):
     """The parts that a whole run reaches only after a hundred others."""
     action = load_action()
@@ -997,8 +1089,8 @@ def main():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     report = h.Report("T-C")
-    parts = {"pieces": pieces, "readme": readme, "life": life, "review": review, "hostile": hostile,
-             "trouble": trouble}
+    parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "life": life, "review": review,
+             "hostile": hostile, "trouble": trouble}
     venv = pulls.make_venv(WORK)
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)

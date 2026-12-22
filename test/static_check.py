@@ -118,9 +118,16 @@ if readme.exists():
     listed = re.findall(r"^\| `([a-z-]+)` \|", section[:section.index("\n#", 1)] if section else "", re.M)
     check(listed == [name for name, _ in outputs], "README: the outputs table lists every output in order")
     blocks = re.findall(r"```yaml\n(.*?)```", text, re.S)
-    pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", "".join(blocks)))
+    pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", "".join(
+        blocks) + (ROOT/"SIGNED_LABELS.md").read_text()))
     check(len(pins) == 1 and bool(re.fullmatch(r"[0-9a-f]{40} # v2\.\d+\.\d+", min(pins))),
-          f"README: every use of this action names one full commit and its version ({pins})")
+          f"README and SIGNED_LABELS.md: every use of this action names one full commit and its version ({pins})")
+    check(f"The eval runs {action.CHECK_INPUTS['repeat']} times for each push" in text,
+          "README: the runs that it says you pay for are the default")
+    names = {re.sub(r"[^\w\- ]", "", head.lower()).strip().replace(" ", "-") for head in re.findall(
+        r"^#+ (.+)$", re.sub(r"```.*?```", "", text, flags=re.S), re.M)}
+    links = set(re.findall(r"\]\(#([^)]+)\)", text))
+    check(links <= names, f"README: every link inside it has a target ({sorted(links - names)})")
     others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)", "".join(blocks))
     check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in others),
           "README: every other action is pinned by commit")
