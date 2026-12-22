@@ -433,7 +433,11 @@ def order(report, venv):
     result, at, line = used(167)
     report.check("attempt 2 counts when GitHub no longer lists the first", at[:3] == (110, 2, "push"),
                  f"{at} {line} {first}")
-    project.forget(110, 150)
+    project.record(108, event="schedule")
+    result, at, line = used(168)
+    report.check("but not before the first attempt of an older scheduled run", at[:3] == (108, 1, "schedule"),
+                 f"{at} {line}")
+    project.forget(108, 110, 150)
 
     # The monthly runs of a commit that got worse, when the run it was compared with is gone.
     project.record(100, sha=start)
