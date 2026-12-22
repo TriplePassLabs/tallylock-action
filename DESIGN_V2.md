@@ -48,6 +48,10 @@ Releases keep the store, and v1's rules for it. New: the history check reads git
 
 One service is enough. When none answered, `tallylock refresh` asks again after 10, 30 and 90 seconds, always the same services. v1 left out `--tsa` there, so it asked TallyLock's own two services whatever `tsa-urls` said, and it waited until every service had answered.
 
+## Runs that do not count
+
+A run on the base branch compares nothing, so `tallylock gate` is silent there when a run printed no score, did not write the file that `import` names, or ended an eval without a lock with another exit code than 0. The next pull request would be the first to block. So the action reads the outcomes in the receipt's ledger, and says how to give a run that counts: in the summary, as a warning on the page of the run, and in the comment. The three sentences are fixed. No text of the file is shown.
+
 ## The comment
 
 First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of answers (run, attempt, head commit, verdict, word) in a closed format, at most 100, passed ones dropped first and counted.

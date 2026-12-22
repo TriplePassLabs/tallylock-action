@@ -1216,6 +1216,35 @@ def stamps(report, venv):
                  f"{result!r} {result.summary[-900:]}")
 
 
+def empty(report, venv):
+    """Runs that no comparison can use. On main nothing is compared, so main's own run has to say how to give good
+    ones. The comment says it too."""
+    project = pulls.Project(WORK, "empty", venv)
+    project.commit("the workflow", edit=project.workflow)
+    told, score = told_by(project), {**NO_LOCK, "score-direction": "higher"}
+    for run_id, case, inputs, crash, words in (
+            (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False,
+             "Let your eval print it on a line of its own, for example `tallylock: score=0.74`."),
+            (872, "no results file", {}, True, "With a lock, a run counts when your eval wrote the file that `import` "
+             "names. In `results.jsonl` that is one line for each case, for example `{\"case\": \"arith-1\", \"pass\": "
+             "true}`."),
+            (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True,
+             "An eval that prints its score must end with 0, also when cases fail.")):
+        first = project.record(run_id, inputs=inputs, env={"FIXTURE_CRASH": "1"} if crash else None)
+        warned = [line for line in h.commands(first.log) if line.startswith("::warning ")]
+        report.check(f"{case} on main: recorded, with a warning that says how to give one",
+                     first.outputs["verdict"] == "recorded" and words in first.summary and len(warned) == 1
+                     and words.replace("`", "") in warned[0], f"{first!r} {warned} {first.summary[-900:]}")
+        result, line, body = told(project.pull(crash=crash), run_id + 1, inputs,
+                                  inputs and {"score-direction": "higher"})
+        report.check(f"{case} in a pull request: the check blocks, and the comment says it too", result.code == 3
+                     and words in body and words in result.summary, f"{result!r} {body}")
+    first = project.record(876)
+    report.check("runs that count give no such warning", first.outputs["verdict"] == "recorded" and not any(
+        line.startswith("::warning ") for line in h.commands(first.log)) and "do not count" not in first.summary,
+        f"{first!r} {first.summary[-900:]}")
+
+
 def plain(report, venv):
     project = pulls.Project(WORK, "plain", venv)
     score = {**NO_LOCK, **PLAIN, "dataset": "evals/names.json"}
@@ -1258,7 +1287,7 @@ def main():
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
-             "plain": plain}
+             "empty": empty, "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

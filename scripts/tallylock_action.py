@@ -125,7 +125,8 @@ SENTENCES = {
     "scores_too_long": "The scores are fractions whose exact average is too long to write down, so they were not "
                        "compared. Print scores with a few decimals.",
     "command_changed": "The candidate ran a different command than the baseline, so the scores may not measure the "
-                       "same thing.",
+                       "same thing. If the command names what you compare, such as the model, set on-command-change: "
+                       "accept.",
     "setup_changed": "The recorded setups differ, so the scores cannot be compared.",
     "dataset_unknown": "TallyLock was not told which test set was used, so it cannot see if it changed. Set the "
                        "input dataset.",
@@ -187,6 +188,13 @@ NOTES = {
     "s8_missing": "Store continuity was not checked: the baseline release carries no gate report for this gate.",
     "no_timestamp": "No timestamp service gave a usable answer in time, so this receipt file has no checked timestamp. "
                     "That does not block here. Only a release needs one.",
+    "no_score": "Some of these runs printed no score, so nothing can be compared with them. Let your eval print it on "
+                "a line of its own, for example `tallylock: score=0.74`.",
+    "no_results": "Some of these runs failed, so they do not count. With a lock, a run counts when your eval wrote the "
+                  "file that `import` names. In `results.jsonl` that is one line for each case, for example "
+                  "`{\"case\": \"arith-1\", \"pass\": true}`. The check's log says for each run what was wrong.",
+    "bad_exit": "Some of these runs ended with another exit code than 0, so they do not count. An eval that "
+                "prints its score must end with 0, also when cases fail.",
     "store_new": "There is no ledger store branch yet. The store job of this run starts it.",
     "store_none": "ledger-store is none: nothing is restored or stored, so a re-run starts from the ledger "
                   "committed in the repository.",
@@ -205,6 +213,8 @@ NOTES = {
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
                         "was read.",
 }
+# The notes on runs that no comparison can use: also a warning on the page of the run, and in the comment.
+UNCOUNTED = ("no_score", "no_results", "bad_exit")
 
 
 # Events whose commit is a merge into a base branch.
@@ -1973,6 +1983,8 @@ def check_gate(st):
     time_row = ((parsed_report(result.stdout) or {}).get("candidate") or {}).get("time")
     if inp["timestamp_optional"] and inp["tsa"] and time_row != "checked":
         st.note("no_timestamp")
+    for key in uncounted(Path(data["receipt"]), inp["lock"]):
+        st.note(key)
     report_path = out_dir()/f"tallylock-{name}-gate.json"
     blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data.get("changed"))
     unknown = [item for item in data.get("earlier_unknown", []) if item != data["plan_id"]]
@@ -1987,6 +1999,19 @@ def check_gate(st):
     st.update(gate_code=code, gate_report=str(report_path))
     for reason in blocks:
         st.fail(3, reason)
+
+
+def uncounted(receipt, lock):
+    """The notes for runs that no comparison can use, from the ledger of a receipt file. On the base branch nothing is
+    compared, so tallylock gate does not speak of them, and the next pull request would be the first to block."""
+    try:
+        runs = [json.loads(line) for line in json.loads(receipt.read_text(encoding="utf-8"))["ledger"]]
+        if lock:
+            return ["no_results"] * any(run["outcome"] != "completed" for run in runs)
+        return ["no_score"] * any(run["outcome"] == "completed" and run["score"] is None for run in runs) + [
+            "bad_exit"] * any(run["exit_code"] != 0 for run in runs)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return []
 
 
 def push_state(st, data, context):
@@ -2254,6 +2279,9 @@ def check_annotate(st):
     data = st.load()
     for code in block_codes(data, load_report(data)):
         annotate("error", sentence(code))
+    for key in UNCOUNTED:
+        if key in data.get("notes", []):
+            annotate("warning", NOTES[key].replace("`", ""))
 
 
 def verdict_of(data, report):
@@ -2797,8 +2825,8 @@ ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64})
 ANSWERS_KEPT = 100
 # GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 20,000.
 GATE_TEXT_LIMIT = 40000
-COMMENT_NOTES = ("anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found", "branch_first",
-                 "artifact_refused")
+COMMENT_NOTES = (*UNCOUNTED, "anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found",
+                 "branch_first", "artifact_refused")
 
 
 def comment_pre(st):
@@ -2919,6 +2947,8 @@ def comment_gate(st):
                       run_context(env("GITHUB_SHA"), baseline, inp["rule"]), options)
     if result.returncode not in (0, 3):
         raise Stop(5, None, "TallyLock could not run the gate. See the step log.")
+    for key in uncounted(receipt, inp["lock"]):
+        st.note(key)
     blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data["changed"])
     st.update(verdict="blocked" if blocks or result.returncode == 3 else "pass", blocks=blocks, made_in=made_in)
 
