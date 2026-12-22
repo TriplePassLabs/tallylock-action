@@ -1251,23 +1251,40 @@ def api_or_missing(path, token, *flags):
     return value
 
 
+def by_hand(baseline):
+    """Whether a person chose to make a branch baseline: a manual run, or any attempt after the first."""
+    return baseline.get("event") == "workflow_dispatch" or baseline.get("attempt", 1) > 1
+
+
 def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, before):
-    """What runs on the branch ref recorded at the commit start, or at its nearest first-parent ancestor. before is the
-    commit whose workflow file says whether the branch records baselines already."""
+    """What runs on the branch ref recorded at the commit start, or at its nearest first-parent ancestor. When that is
+    a run by hand which got worse or could not be compared, the nearest older automatic run counts instead, if there is
+    one. before is the commit whose workflow file says whether the branch records baselines already."""
     runs, branch = Runs(token, name), ref.removeprefix("refs/heads/")
     chain = {commit: behind for behind, commit in enumerate(
         (git("rev-list", "--first-parent", start, cwd=commits.cwd) or "").split())}
     near = (run for page in runs.pages(branch) for run in sorted(
         (run for run in page if run["head_sha"] in chain), key=lambda run: (chain[run["head_sha"]], -run["id"])))
     missing = {"kind": "branch_missing", "branch": branch, "base": start}
+    hand, seen = None, set()
     for run in itertools.islice(near, RUNS_ASKED):
-        found = baseline_at(st, policy, name, tallylock, runs, branch, run["head_sha"]) if runs.artifacts(run) else None
-        if found == "baseline_refused":
+        if run["head_sha"] in seen or not runs.artifacts(run):
+            continue
+        seen.add(run["head_sha"])
+        found = baseline_at(st, policy, name, tallylock, runs, branch, run["head_sha"], automatic=bool(hand))
+        if isinstance(found, dict):
+            found.update(base=start, behind=chain[found["commit"]])
+            if hand:
+                return {**found, "passed_over": {key: hand[key] for key in ("commit", "run", "attempt", "state")}}
+            if not by_hand(found) or found["state"] in ("fine", "first"):
+                return found
+            hand = found
+        elif found == "baseline_refused" and not hand:
             raise refused_baseline()
-        if isinstance(found, str):
+        elif found and not hand:
             return {**missing, "reason": found}
-        if found:
-            return {**found, "base": start, "behind": chain[found["commit"]]}
+    if hand:
+        return hand
     # GitHub deletes old runs with their artifacts, so "nothing there" is a first adoption only when the branch's own
     # workflow file does not ask for baselines yet. Nor is it one when another branch has some: a pull request must not
     # get a green check on a branch without baselines and then change its base.
@@ -1279,12 +1296,22 @@ def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, b
     return {**missing, "reason": "branch_baseline_not_found" if known else None}
 
 
-def baseline_at(st, policy, name, tallylock, runs, branch, commit):
-    """The baseline among what the runs of one commit recorded: a dictionary, None, or the reason that none of them can
-    be used. A run that had not got worse itself comes first. Then one that nobody can repeat at will, then the
-    newest."""
-    best, reason = None, None
+def standing(baseline):
+    """Which baseline of one commit counts: the lowest number. A run by hand comes after every automatic one, except
+    that a fine one comes before an automatic one that got worse."""
+    if by_hand(baseline):
+        return {"fine": 2, "first": 4, "unknown": 5}.get(baseline["state"], 6)
+    return {"unknown": 1, "worse": 3}.get(baseline["state"], 0)
+
+
+def baseline_at(st, policy, name, tallylock, runs, branch, commit, automatic=False):
+    """The baseline among what the runs of one commit recorded, or what its automatic runs did: a dictionary, None, or
+    the reason that none of them can be used. Of two that stand equal the newest counts."""
+    usable, reason = [], None
     for run, artifact, at_will in recorded_at(runs, branch, commit):
+        # What is left cannot stand before a good automatic run, nor manual runs before any that did not get worse.
+        if at_will and automatic or usable and min(map(standing, usable)) <= at_will:
+            break
         try:
             data = None if artifact.get("expired") else runs.download(artifact)
             found = data and read_baseline(st, policy, name, tallylock, data, run, artifact["id"])
@@ -1294,13 +1321,10 @@ def baseline_at(st, policy, name, tallylock, runs, branch, commit):
             found, reason = None, stop.reason
         if not found:
             reason = reason or "baseline_expired"
-            continue
-        rank = (found["state"] == "worse", found["event"] == "workflow_dispatch" or found["attempt"] > 1)
-        if best is None or rank < best[0]:
-            best = rank, found
-        if best[0] <= (False, at_will):
-            break
-    return best[1] if best else reason
+        elif not automatic or not by_hand(found):
+            usable.append({**found, "made": made_at(artifact)})
+    usable.sort(key=lambda item: item["made"], reverse=True)
+    return min(usable, key=standing, default=reason)
 
 
 def recorded_at(runs, branch, commit):
@@ -1351,7 +1375,7 @@ def read_baseline(st, policy, name, tallylock, data, run, number):
     state = ((report.get("action") or {}).get("branch_state") or {}).get("state")
     return {"kind": "branch", "branch": run["head_branch"], "commit": run["head_sha"], "run": run["id"],
             "event": run["event"], "attempt": int(attempt), "file": str(path), "sha256": sha256_file(path),
-            "state": state if state in OWN_STATES else None}
+            "state": state if state in OWN_STATES else "unknown"}
 
 
 def artifact_files(data, name):
@@ -2006,6 +2030,8 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
     if baseline["kind"] in ("branch", "branch_missing"):
         report["action"]["branch_baseline"] = {key: baseline.get(key) for key in (
             "commit", "base", "behind", "run", "attempt", "event", "state")}
+        if baseline.get("passed_over"):
+            report["action"]["branch_baseline"]["passed_over"] = baseline["passed_over"]
     if own:
         report["action"]["branch_state"] = own
     if changed:
