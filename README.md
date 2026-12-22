@@ -669,11 +669,11 @@ What remains:
 
 ## What a passed check shows
 
-A passed check means that under the locked cases and rules, the recorded runs of this commit were not worse than the baseline's by more than run-to-run noise. It never means verified, certified, safe or good. The job summary says this for every check.
+A passed check means that under the locked cases and rules, the recorded runs of this commit were not worse than the baseline's by more than run-to-run noise. It never means verified, certified, safe or good.
 
 It does not show that the eval ran honestly or ran the model named; that the tool's scores, costs or human records are true; that no runs happened outside TallyLock; that the lock was not chosen after private runs; or that the baseline was a fair one.
 
-With nothing changed and independent runs, one comparison of cases calls something worse at most 5% of the time, and one of plain scores about 5%. When whole runs go bad together, it can be more. An anchor is a second comparison, with its own 5%. [Methods](https://github.com/TriplePassLabs/tallylock/blob/main/docs/METHODS.md) has the numbers.
+With nothing changed, independent runs and equally many on both sides, one comparison calls something worse at most 5% of the time. A changed `repeat` makes the sides unequal until `main` has run with it too. When whole runs go bad together, it can be more than 5%. An anchor is a second comparison, with its own 5%. [Methods](https://github.com/TriplePassLabs/tallylock/blob/main/docs/METHODS.md) has the numbers.
 
 ## Limits
 
@@ -681,7 +681,7 @@ With nothing changed and independent runs, one comparison of cases calls somethi
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- The store grows with every release by the case results of its runs, and later releases take a little longer to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
+- The store grows with every release, and later releases take a little longer to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 - With a matrix, `needs.check.result` covers every check of it. When one fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
