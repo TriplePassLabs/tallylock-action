@@ -82,7 +82,7 @@ If your eval calls a model, give the key to the check step only:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-How many cases and runs? The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. When no case is flaky, 10 cases are enough at 5 runs, and 20 cases at 3 runs. Flaky cases need more.
+How many cases and runs? The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. More runs always help. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs.
 
 ### An eval that prints one number
 
@@ -260,8 +260,9 @@ jobs:
 
 The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 
-- The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs or cases to tell. `rule: exact` brings back v1's rule and its report format.
+- The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. `rule: exact` brings back v1's rule and its report format.
 - `repeat` is 5 by default, not 1, and at least 3 in `mode: gate`. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`. Set `rule: exact` for that one release.
+- Results identical to an earlier run's are a note, not a warning, unless you set `on-identical`.
 - TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
 - New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
 - A check of a pull request no longer reads the ledger store. The store is for releases.
@@ -474,7 +475,7 @@ All inputs are strings.
 | `on-lock-change` | `block` | `block` or `accept` |
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
-| `on-identical` | `warn` | `warn` or `block`: results identical to the baseline's |
+| `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
 | `require-timestamp` | `true` | The plan's newest ledger head must carry a checked RFC 3161 token |
 | `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
 | `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
@@ -538,7 +539,7 @@ Reason codes the action adds itself (the rest come from `tallylock gate`): `base
 | `on-lock-change` | `block` | Same value as the check |
 | `on-tolerance-widen` | `block` | Same value as the check |
 | `max-failed-runs` | `0` | Same value as the check |
-| `on-identical` | `warn` | Same value as the check |
+| `on-identical` | (empty) | Same value as the check |
 | `require-timestamp` | `true` | Same value as the check |
 | `require-immutable-baseline` | `auto` | Same value as the check |
 | `anchor-baseline` | (empty) | Same value as the check |
@@ -585,7 +586,7 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `on-lock-change` | `block` | Same value as the check |
 | `on-tolerance-widen` | `block` | Same value as the check |
 | `max-failed-runs` | `0` | Same value as the check |
-| `on-identical` | `warn` | Same value as the check |
+| `on-identical` | (empty) | Same value as the check |
 | `require-timestamp` | `true` | Same value as the check |
 | `require-immutable-baseline` | `auto` | Same value as the check |
 | `anchor-baseline` | (empty) | Same value as the check |
