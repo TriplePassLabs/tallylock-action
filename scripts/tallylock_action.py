@@ -1542,11 +1542,7 @@ def check_restore(st):
     tree = Path(tree)
     if from_release:
         release_in_store(st, baseline, tip, tree)
-    code, _ = tallylock_json(data["tallylock"], ["merge-ledger", "--from", tree, "--into", "."])
-    if code == 3:
-        raise Stop(3, "ledger_conflict", SENTENCES["ledger_conflict"])
-    if code != 0:
-        raise Stop(5, None, "Could not restore the ledger store into the working tree.")
+    restore_plans(st, data["tallylock"], tree, data["candidate"])
     # G-18 (6.1 step 6): stored plans with a gate report for this name, recorded after the baseline commit.
     earlier, unknown = [], []
     base_commit = baseline.get("commit")
@@ -1568,6 +1564,25 @@ def check_restore(st):
             elif is_ancestor(base_commit, head):
                 earlier.append({"plan_id": plan.name, "head": head})
     st.update(store={"state": "restored", "tip": tip, "tree": str(tree)}, earlier=earlier, earlier_unknown=unknown)
+
+
+def restore_plans(st, tallylock, tree, candidate):
+    """Put the stored plans into the working tree. TallyLock checks and merges each plan this run may extend: one made
+    at this commit, one the working tree holds already, and one that cannot be read. The others are only counted, so
+    they are copied: the history check showed that nobody changed them, and checking all of them again would take
+    longer with every push."""
+    stored, target, chosen = tree/".tallylock"/"plans", Path(".tallylock")/"plans", st.path("restore")
+    for plan in sorted(stored.iterdir()) if stored.is_dir() else ():
+        head = (read_plan(plan/"manifest.json") or {}).get("head")
+        same = head in (None, candidate) or (target/plan.name).exists()
+        shutil.copytree(plan, chosen/target/plan.name if same else target/plan.name)
+    if not chosen.exists():
+        return
+    code, _ = tallylock_json(tallylock, ["merge-ledger", "--from", chosen, "--into", "."])
+    if code == 3:
+        raise Stop(3, "ledger_conflict", SENTENCES["ledger_conflict"])
+    if code != 0:
+        raise Stop(5, None, "Could not restore the ledger store into the working tree.")
 
 
 def release_in_store(st, baseline, tip, tree):

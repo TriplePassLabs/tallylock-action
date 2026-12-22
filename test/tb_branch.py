@@ -414,6 +414,20 @@ def history(report, venv):
     result = project.check(project.pull_event(topic, 302))
     report.check("a rewrite that a later commit undoes is still refused", result.code == 3
                  and result.outputs["reasons"] == "ledger_store_rewritten", repr(result))
+    # Plans of other commits are copied into the working tree: they count in the claim line. One that cannot be read
+    # goes to TallyLock, which refuses it.
+    project.put_back(tip)
+    result = project.check(project.pull_event(topic, 304))
+    report.check("a stored plan of another commit counts in the claim line", result.code == 0
+                 and " of 2 in repo)" in result.outputs["claim-set"], f"{result!r} {result.outputs.get('claim-set')}")
+
+    def unreadable(folder):
+        (folder/("ab" * 32)).mkdir()
+        (folder/("ab" * 32)/"manifest.json").write_text("{}")
+    project.edit_store(unreadable)
+    result = project.check(project.pull_event(topic, 305))
+    report.check("a stored plan that cannot be read blocks", result.code == 3
+                 and result.outputs["reasons"] == "ledger_conflict", f"{result!r} {result.log[-500:]}")
     # 400 more store commits cost a fraction of a second.
     project.put_back(tip)
     parent = tip
