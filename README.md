@@ -82,7 +82,7 @@ If your eval calls a model, give the key to the check step only:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-How many cases and runs? The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. More runs always help. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs.
+How many cases and runs? The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. More runs always help. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
 
 ### An eval that prints one number
 
@@ -114,19 +114,23 @@ In the comment:
 | worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
 | no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
 | better | A rise that noise does not explain, and nothing got worse | passes |
+| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now | passes |
+| a real drop, inside your tolerance | Noise does not explain it, and your lock's tolerance allows it | passes |
+| the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | passes, unless `on-unclear: block` |
 | not enough runs | The check could not have seen a real loss. It does not say that something got worse | blocks |
+| the cost is not known | Some tasks have no recorded cost, or no run finished a task | blocks |
 | not compared | There was nothing to compare with, and the comment says why | passes only for a first adoption |
 | no answer | The check left no receipt file. See its log | failed |
 
 The first line also says what limits the answer:
 
 - "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. The comment also lists every option that is not the default.
-- "better than a baseline that had itself got worse at" a commit: the last run on `main` was itself worse than the one before it. "That could not be compared itself" means that there was no run before it, or none that GitHub still has.
+- "against a baseline that had itself got worse at" a commit: the run on `main` was itself worse than the one before it, so "no clear change" means as bad as that. After "better" it can also say that the baseline "could not be compared itself".
 - "baseline 3 commits older than the base": the newer commits on `main` have no recorded baseline.
 - "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
-There is one comment for each gate `name`, updated in place. It answers only for the commit it names. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and whether a push, the schedule or a person started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides. That `github-actions[bot]` wrote a comment proves only that some workflow of your repository wrote it.
 
@@ -386,11 +390,13 @@ It downloads `tallylock-<name>`, refuses a tag whose release is already publishe
 
 The baseline is what this workflow recorded on the base branch itself. GitHub ties an artifact to the run that made it, and only the jobs of that run can make one. So nobody can plant a baseline by pushing a branch.
 
-- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline. At one commit the newest run counts.
+- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
-- The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. Anything else blocks with `baseline_refused`.
+- When a commit has several runs, one that did not get worse itself comes first. Then a push or a scheduled run comes before a manual run and before a re-run, because nobody can start those until one fits. Then the newest counts.
+- The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
 - GitHub deletes artifacts after 90 days, or sooner if your settings say so. The monthly schedule makes a new one in time. With no baseline left, the check blocks with `branch_baseline_not_found`, or with `baseline_expired` when GitHub still says so. Run the workflow on the base branch, then run the check again.
-- The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch's own workflow file has no `baseline: branch` for this gate and no other branch has a baseline. Otherwise a pull request could get a green check on an empty branch and then change its base.
+- The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch does not have the workflow file, or has it with `release`, `release:<tag>`, `file:<path>` or `none` written out as every `baseline`, and while no branch has a baseline. An expression counts as a branch baseline, and so does the use of a reusable workflow or of an action from your own repository (`uses: ./...`), because the file does not show what they do. Otherwise a missing baseline would give a green check.
+- A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
 
 When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example after a lock change, and the summary says so.
 
@@ -635,9 +641,9 @@ What remains:
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code. Every comment says so.
 - A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
-- Someone with write access can delete the comment, run `main` again until its result is weak, or delete its runs. A weak run is compared with the one before it, and the first line says so. Without runs the check blocks.
+- A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner, and read such changes in the review.
+- Someone with write access can delete the comment, or delete runs of `main` and start new ones by hand until one is weak. The first line then says that the baseline had itself got worse, as long as an older run is left to compare it with, and the comment says that a person started the run. Without any run the check blocks.
 - For releases, people with write access are trusted. They can push to the store branch, push a tag, or publish a weak release that then becomes the anchor. The settings above make that harder.
-- When the words `baseline: branch` are not in the workflow file itself, because it calls a workflow of another repository, a base branch without any run left looks like a first adoption. Then the check passes with a warning and says "not compared". Set `on-no-baseline: block` there after the first run.
 - A check job taken over by its eval can choose not to record, or forge the plan that `store` merges. That is why `store` accepts only a ledger that verifies and only appends to it.
 
 [DESIGN_V2.md](DESIGN_V2.md) has the threat table.

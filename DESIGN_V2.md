@@ -1,6 +1,6 @@
 # tallylock-action v2: design
 
-Implements Part 3 (A-1 to A-6) of the TallyLock 0.3 spec, r3.2. v1 rules that are not named here stay. Design r3, after the independent reviews r1 (design) and r2 (code). Both lists are at the end of this file.
+Implements Part 3 (A-1 to A-6) of the TallyLock 0.3 spec, r3.4. v1 rules that are not named here stay. Design r4, after the independent reviews r1 (design), r2 and r3 (code). The three lists are at the end of this file.
 
 ## Jobs
 
@@ -15,7 +15,7 @@ Pull requests need the first two only. No job of theirs can write to the reposit
 
 ## Data flow
 
-A run on `main` (push, schedule or manual): the check records the plan, compares it with the baseline before it, writes that answer into its gate report, never blocks, and uploads `tallylock-<name>`: one receipt file and one gate report. Pull request: the check runs the eval on the test merge (`GITHUB_SHA`), gates it against the artifact of the base branch's run and uploads `tallylock-<name>`. The comment job takes one file from that artifact, `tallylock-<name>-<plan8>.tallylock.json`. The number, head, base branch and fork state come from the event file the runner writes. Baseline, anchor, install, gate and text are made again in the comment job. The steps that parse the pull request's receipt have no token.
+A run on `main` (push, schedule or manual): the check records the plan, compares it with what was recorded before (8), writes that answer into its gate report, never blocks, and uploads `tallylock-<name>`: one receipt file and one gate report. Pull request: the check runs the eval on the test merge (`GITHUB_SHA`), gates it against the artifact of the base branch's run and uploads `tallylock-<name>`. The comment job takes one file from that artifact, `tallylock-<name>-<plan8>.tallylock.json`. The number, head, base branch and fork state come from the event file the runner writes. Baseline, anchor, install, gate and text are made again in the comment job. The steps that parse the pull request's receipt have no token.
 
 The ledger store plays no part in any of this. Checks of pull requests and merge groups never read it, whatever their baseline, so the candidate's runs are those of its own job. With `baseline: branch` no run reads or writes it.
 
@@ -28,11 +28,11 @@ New on the check, with the same defaults on `comment` and `attach`, which must g
 1. `baseline: branch` compares pull requests and merge groups, and records a push, a scheduled run and a manual run on a branch. Any other event, tags included, is exit 2.
 2. The base is the first parent of `GITHUB_SHA`. For a pull request `GITHUB_SHA` must have exactly two parents, the second being the event's head commit. The search goes from the base back along first parents. The check uses its clone. The comment job fetches commit objects only (`--filter=tree:0`) and checks nothing out.
 3. A run counts when GitHub's Actions API says all of this: the same workflow, by workflow ID (the ID of the run that asks); event `push`, `schedule` or `workflow_dispatch`; this repository; head branch the base branch; head commit on that chain. The three events are asked for one by one, so runs of pull requests, which a fork can make, never fill the list.
-4. The nearest commit with such a run that holds an artifact `tallylock-<name>` gives the baseline; at one commit, the newest run. A run without one recorded nothing and is passed over. The artifact's own record must name the same run, commit, branch and repository. Only jobs of that run could write it, so pushing a branch plants nothing.
-5. The zip is read by our own code: at most 40 MiB, its SHA-256 as GitHub states it, exactly two entries with the expected names, regular files of at most 16 MiB each, stored or deflated. The receipt must be intact, with a clean tree and the run's commit as its head. The gate report must name this run, event, branch, commit and plan. Anything else blocks (`baseline_refused`).
+4. The nearest commit with such a run that holds an artifact `tallylock-<name>` gives the baseline. A run without one recorded nothing and is passed over. The artifact's own record must name the same run, commit, branch and repository. Only jobs of that run could write it, so pushing a branch plants nothing. When that commit has several artifacts, the order is: one whose own state (8) is not `worse` first; then the first attempt of a push or scheduled run, which nobody can repeat at will, before manual runs and later attempts; then the newest. At most 10 automatic and 10 manual runs of the commit are read. On GitHub the artifact of a re-run takes the place of the one before it in the lists, so usually only the last attempt is there, and it counts as started by hand. Artifacts are ordered by the time they were made: their IDs do not follow it. The comment names the run and who started it.
+5. The zip is read by our own code: at most 40 MiB, its SHA-256 as GitHub states it, exactly two entries with the expected names, regular files of at most 16 MiB each, stored or deflated. The receipt must be intact, with a clean tree and the run's commit as its head. The gate report must name this run, event, branch, commit and plan. Anything else is refused, and the check blocks with `baseline_refused` when that commit has no other artifact that fits.
 6. GitHub deletes artifacts after 90 days by default, and since October 2026 the runs with them. When it still lists the artifact as expired, or answers 410 for it, the check blocks with `baseline_expired`. In practice an expired artifact is no longer listed, so it looks the same as a deleted one or a run that recorded nothing. Then the check blocks with `branch_baseline_not_found`. Both sentences say what to do: run the workflow on the base branch. `on-no-baseline: pass` lets both through. The README's monthly schedule keeps a baseline fresh.
-7. A first adoption (a warning under `first-only`) needs two things. The workflow file at the base commit does not ask for `baseline: branch` for this gate name. And no push, scheduled or manual run of this workflow, on any branch, holds an artifact of this gate. The first is what makes 6 sound: when every trace of the runs is gone, the base branch's own file still says that it records baselines.
-8. A run on the base branch is compared with the newest other run at its commit or before it, by the same rules. `worse`, `unknown` or `first` goes into its gate report. A pull request that is better than a baseline that was itself worse, or could not be compared, says so in the first line.
+7. A first adoption (a warning under `first-only`) needs two things. The workflow file is absent at the base commit, or every `baseline` value in it is written out as `release`, `release:<tag>`, `file:<path>` or `none` and it uses no reusable workflow and no local action. And none of the newest 100 push, scheduled and manual runs of this workflow, on any branch, holds an artifact of this gate; those runs are asked one by one, because a list of artifacts by name holds the pull requests of forks too. The first is what makes 6 sound: when every trace of the runs is gone, the base branch's own file still says that it records baselines. When in doubt the check blocks, also for a gate that joins such a workflow. The reason then names `on-no-baseline: pass`.
+8. A run on the base branch is compared with the baseline before its commit, and with what another run of its own commit recorded, by the same rules. It is `worse` when it is worse than either. When only its own commit has another run, it takes over the state of that run unless it is worse itself, so monthly runs do not wash a bad commit clean. `fine`, `worse`, `unknown` or `first` goes into its gate report. A pull request whose baseline was itself worse says so in the first line, whatever its own answer is, except `worse`. After `better` the first line also says when the baseline could not be compared itself.
 9. Anchor: `anchor-baseline` when set, with the v1 rules. Otherwise the newest earlier release with a receipt, under the same immutability rule as a release baseline. This automatic anchor blocks only for a claim that is worse (or unclear, when that blocks). When it cannot be compared, the gate runs again without it and the text says so. Otherwise every lock change would block all pull requests until the next release.
 
 `file:` baselines of a pull request are read at the first parent, never at the candidate.
@@ -45,13 +45,13 @@ Releases keep the store, and v1's rules for it. New: the history check reads git
 
 First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of answers (run, attempt, head commit, verdict, word) in a closed format, at most 100, passed ones dropped first and counted.
 
-The text is that of `tallylock gate --comment-md`, unchanged but for its first line and its sentences about where a baseline comes from. When one of those sentences is missing, the job stops with an error instead of showing the wrong one. The first line is replaced when something the gate cannot know limits the answer. "This pull request changes the check itself" stands in place of better and no clear change when the tested merge commit changes the lock, the dataset, the baseline file or any file under `.github/`: another workflow of the same pull request could write as the same bot. A baseline that had itself got worse or could not be compared, and a baseline N commits older than the base are said there too. Below the gate's text: the base branch, the baseline's commit and run, every policy option that is not the default, and one line for earlier commits of the pull request: how many answers, how many blocked. The text says that it answers only for the commit it names.
+The text is that of `tallylock gate --comment-md`, unchanged but for its first line. The gate gets the base branch's name in its context (`baseline_branch`) and words a branch baseline itself. The first line is replaced when something the gate cannot know limits the answer. "This pull request changes the check itself" stands in place of better and no clear change when the tested merge commit changes the lock, the dataset, the baseline file or any file under `.github/`: another workflow of the same pull request could write as the same bot. A baseline that had itself got worse or could not be compared, and a baseline N commits older than the base are said there too. Below the gate's text: the base branch, the baseline's run and what started it, every policy option that is not the default, and one line for earlier commits of the pull request: how many answers, how many blocked. The text says that it answers only for the commit it names.
 
 What the comment says about the check comes from GitHub: `check-result` is the result of the check job. "Check passed" needs both, that result and this job's own answer. When only one of them is good, the first line says which, and the verdict is `blocked`.
 
 The changed files come from git: the two trees of the tested merge and its first parent, fetched without file contents. So they belong to the commit that was tested, and there is no limit of 3,000 files.
 
-Earlier checks of the same commit are listed by the gate alone. The resolve step reads them from the hidden list of our own comment, and the gate step passes them as `--earlier-verdicts`. When another job answered in between, the post step writes nothing, and the gate and post steps run once more. Checks that gave no answer are counted, because the gate has no word for them. When there is no gate text (no receipt, or nothing to compare with), one line counts the earlier checks.
+Earlier checks of the same commit are listed by the gate alone. The resolve step reads them from the hidden list of our own comment, and the gate step passes them as `--earlier-verdicts`. When another job answered in between, the post step writes nothing, and the gate and post steps run once more. A check that gave no answer is passed as `no_answer`. So is an earlier attempt of this run that left nothing in our comment, except the one that made the receipt in use. When there is no gate text (no receipt, or nothing to compare with), one line counts the earlier checks.
 
 Life cycle, at most three tries: stop when the head or the base branch moved; take the oldest comment by `github-actions[bot]` whose first line is exactly the marker; ask GraphQL who edited it last, and when that is someone else, say so from then on; read the comment again right before the update, and start over when it changed; update it or create one; list again, and start over when our answer is not in it. If another job created one first, delete the one just created and merge into the older. A failed write is retried only after listing, so it cannot post twice. Whoever answers last for a commit is shown, and every other check of that commit stays as a line. No receipt: the comment says the check did not complete.
 
@@ -64,15 +64,15 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 | Threat | Defence |
 |---|---|
 | Hostile pull request code | Runs only in the check job, with a read token and the v1 defences |
-| It forges the gate report, outputs or a green check | The comment job reads none of them and decides again |
+| It forges the gate report, outputs or a green check | The comment job reads none of them, decides again and says when the two differ. The check stays green |
 | Forged or extra artifact files | Exactly one receipt by name, not a link, at most 16 MiB, parsed without a token, bound to `GITHUB_SHA` |
 | Hostile case names | Only in code spans; the finished text is checked again, and only the headline is posted when that fails |
 | A baseline planted by pushing a branch, the ledger branch included | The baseline is an artifact of a run on the base branch, and GitHub says which run made it. The store is not read |
-| Runs or artifacts deleted, or expired | An older baseline, whose age is named, or a block. Never a first adoption |
-| Main run again until a weak baseline | Every run is compared with the one before it, and the headline says so; the release anchor |
-| Green on another base branch, then a base change | First adoption rule above; the comment stops when the base moved; the README runs on `edited` |
-| A pull request that changes its own check | Headline, options that are not the default, `file:` at the first parent |
-| New commits or re-runs until noise gives green | The counts and lines of earlier answers |
+| Runs or artifacts deleted, or expired | An older baseline, whose age is named, or a block, as long as 7 holds: the base branch's file asks for branch baselines, or some branch still has one |
+| Main run again until a weak baseline | 4 and 8: a run that got worse and a run by hand come last, the first line and the comment say when one was used; the release anchor. Not caught when every older run was deleted first |
+| Green on another base branch, then a base change | 7; the comment stops when the base moved; the README runs on `edited`, so the check runs again for the new base |
+| A pull request that changes its own check | Headline, options that are not the default, `file:` at the first parent. Only as long as the pull request leaves the comment job as it is: see below |
+| New commits or re-runs until noise gives green | The counts and lines of earlier answers. They are shown, they do not block |
 | A copied marker, an edited comment | Author login no user can register; the last editor is checked |
 | Another workflow writes our comment | A comment proves only that some workflow of the repository wrote it. Any change under `.github/` is in the headline. The required check decides |
 | Planted store plans, for a release | People who can write to the repository can also push tags and publish releases by hand, so a release trusts them. History that only grows, exact names, no merge commits; a ruleset on `tallylock-ledger` |
@@ -84,9 +84,11 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 ## Not defended
 
 - The receipt is made by a job that ran the pull request's code, and is as honest as that code. So is a check's green on a fork that rewrote the workflow file. The comment says so for the first; review and "require approval for outside contributors" are the answer to the second.
+- A pull request from the same repository runs its own copy of the workflow. It can rewrite the comment job, or remove it. The headline about `.github/` helps against an accident, not against that. A code owner for `.github/` and the review do.
 - A change of the eval's own code is not named in the headline.
-- The base branch's file counts as asking for `baseline: branch` when those words stand in the workflow file itself. A reusable workflow in another repository hides them. Then a branch whose runs are all deleted or expired looks like a first adoption: "not compared", with a warning.
-- A person with write access can delete the comment, run `main` again, or delete its runs.
+- A person with write access who first deletes every recorded run of the branch and then starts one by hand, or runs the only one again, has a baseline that was compared with nothing (`unknown`). The comment says that it was started by hand. The first line says it only after `better`.
+- A person with write access can delete the comment.
+- A gate inside a composite action of another repository: the workflow file does not show it. Then only the runs that are left tell that a baseline is missing.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 
 ## Review r1
@@ -112,6 +114,18 @@ The reviewer planted a baseline in four ways, all through pushes to `tallylock-l
 | 7 | `check-result`, required |
 | 8 | Time limits: limits, README |
 | 9 | The comment is read again right before the update |
-| 10 | A missing gate sentence stops the job; size limits corrected |
+| 10 | A missing gate sentence stopped the job, until the gate had its own (review r3); size limits corrected |
 
 Two things differ from the review as written. D asked for the runs alone. But GitHub no longer lists an expired artifact, and it now deletes the runs too, so from the runs alone a quiet repository looks new again after 90 days. That is why the base branch's workflow file decides as well. And F asked for each run and attempt once per plan. Two gates with different names can share a plan in one run, so it is once per plan and gate name.
+
+## Review r3
+
+The redesign held against everything planted in r2. Three new findings:
+
+| Finding | Change |
+|---|---|
+| N1 The newest run of a commit was the baseline, so somebody could start manual runs of `main` until one was bad. The first line named that only after "better" | The order in 4, both comparisons in 8, the first line for every answer but worse, the run and who started it in the comment |
+| N2 Only the literal text `baseline: branch` counted as asking for a branch baseline, so with an expression or another spelling a deleted baseline looked like a first adoption | 7: only values that are something else for certain count as not asking, and a reusable workflow or a local action counts as asking |
+| N3 The search for baselines of other branches listed artifacts by name, and pull requests of a fork could fill that list | 7: the push, scheduled and manual runs are asked for their artifacts |
+
+The gate now words branch baselines and checks without an answer itself, so point 10 of r2 (`reword`) is gone.
