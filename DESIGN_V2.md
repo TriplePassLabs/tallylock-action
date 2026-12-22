@@ -100,6 +100,7 @@ What the first live run of v2 showed on GitHub (2026-12-22), where the design de
 - After two attempts of a run, GitHub lists one artifact of a name: that of the newest attempt (T-P12, T-P16, T-P17). It is in the list as soon as the run is done.
 - Attempt 2 of a push run cannot see what attempt 1 recorded. In T-P16 it found nothing to compare with and called itself `unknown`. So it cannot count like attempt 1 when it is as good. Decided: a run that was started again counts as started by hand, and the comment and the README say what to do (F2 of review r5).
 - GitHub starts a manual run of a workflow that is only on the base branch, through its API, although its documentation asks for the file on the default branch (T-P14). So a missing baseline can be made again there too.
+- GitHub started no scheduled run of the demo repository within 90 minutes, two times (T-P15). A third try waits longer. Until it passes, a baseline from a scheduled run is tested offline only.
 
 ## Review r1
 
