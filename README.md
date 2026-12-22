@@ -393,11 +393,10 @@ It downloads `tallylock-<name>`, refuses a tag whose release is already publishe
 
 The baseline is what this workflow recorded on the base branch itself. GitHub ties an artifact to the run that made it, and only the jobs of that run can make one. So nobody can plant a baseline by pushing a branch.
 
-- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline.
+- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline. It reads at most the newest 1,000 pushes and 1,000 scheduled runs, and asks 100 of them for an artifact. A pull request that starts further back than that blocks when its own base commit has no baseline. Update it with the base branch.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one got worse and the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
-- When a commit has only runs by hand, and the best of them got worse or could not be compared itself, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
-- When the base commit of a pull request is more than 50 pushes behind the base branch, the check can pick an older baseline than the nearest one. Update the pull request with the base branch to get the newest.
+- When a commit has only runs by hand, and the best of them got worse or could not be compared itself, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. If the check stops every merge until then, wait for the scheduled run, push to `main` directly, or take the check off the required ones for one merge. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
 - The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
 - GitHub deletes artifacts after 90 days, or sooner if your settings say so. The monthly schedule makes a new one in time. With no baseline left, the check blocks with `branch_baseline_not_found`, or with `baseline_expired` when GitHub still says so. Run the workflow on the base branch, then run the check again.
 - The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch does not have the workflow file, or has it with `release`, `release:<tag>`, `file:<path>` or `none` written out as every `baseline`, and while no branch has a baseline. An expression counts as a branch baseline, and so does the use of a reusable workflow or of an action from your own repository (`uses: ./...`), because the file does not show what they do. Otherwise a missing baseline would give a green check.
@@ -407,11 +406,14 @@ When a release with a receipt file exists, it is a second baseline, the anchor. 
 
 #### Record `main` again
 
-Sometimes the runs of `main` are the problem, for example after an outage of your model provider. Then record that commit again. The comment names the run. Open it under Actions and choose "Re-run all jobs". When it is done, run the check of the pull request again. The comment then says that the baseline is from "attempt 2, started by hand", and the first line says "against a baseline started by hand". That is expected. If the comment says that the new run was passed over, it got worse or could not be compared. Then the next push or scheduled run on `main` gives a new baseline.
+Sometimes the run of `main` is the problem, for example after an outage of your model provider. There are two ways to record that commit again. In both, the new run counts as started by hand.
 
-A manual run ("Run workflow") does not help here: a push or a scheduled run of the same commit comes before it.
+1. Start a manual run first: Actions, this workflow, "Run workflow" on `main`. It counts when main's own run had got worse and the new one is fine. In every other case the check stays with main's own run, and nothing is lost.
+2. If that does not help, open main's own run and choose "Re-run all jobs". Think before that click: GitHub then no longer lists the first attempt, so its baseline is gone. When the new attempt got worse than the automatic run before it, or cannot be compared, it is passed over. Pull requests are then compared with that older run until the next push or scheduled run on `main`.
 
-On a tag `baseline: branch` is refused. Use `release` there.
+Do neither when `main` got worse on purpose. Pull requests are already compared with the new level, and a re-run would take it away.
+
+After a new run, run the check of the pull request again. The first line then says "against a baseline started by hand", and the comment names the run, for example "attempt 2, started by hand". That is expected.
 
 ### Releases
 
@@ -653,7 +655,7 @@ What remains:
 - A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner, and read such changes in the review.
-- Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, nothing older is left to use. Without any run the check blocks.
+- Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself. Without any run the check blocks.
 - For releases, people with write access are trusted. They can push to the store branch, push a tag, or publish a weak release that then becomes the anchor. The settings above make that harder.
 - A check job taken over by its eval can choose not to record, or forge the plan that `store` merges. That is why `store` accepts only a ledger that verifies and only appends to it.
 
