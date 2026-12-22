@@ -141,7 +141,8 @@ jobs:
           - inputs branch planted
           - runs
           - order asks
-          - hand
+          - hand steps
+          - far
           - weak own forged
           - history anchor plain
     steps:

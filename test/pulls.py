@@ -137,6 +137,11 @@ class Project:
         run.update(values)
         self.keep("runs.json", runs)
 
+    def many_runs(self, first, count, sha, event="push"):
+        """Runs of main that left no artifact, all at once: cancelled ones, say."""
+        self.keep("runs.json", {**self.kept("runs.json", {}), **{str(number): {
+            "event": event, "head_branch": "main", "head_sha": sha} for number in range(first, first + count)}})
+
     def forget(self, *run_ids, runs=True):
         """GitHub deletes the artifacts of these runs, and the runs too unless runs is False."""
         gone = {int(run_id) for run_id in run_ids}

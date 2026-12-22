@@ -502,8 +502,10 @@ def hand(report, venv):
     second = project.again(220, env=weak)
     result, at, line, body = told(230)
     words = (f"A newer baseline was passed over: run 220, attempt 2, at {tip[:8]}. It was started by hand and had "
-             "itself got worse. So this check used the nearest older one that a push or the schedule recorded. A push "
-             "or a scheduled run on the base branch gives a new baseline.")
+             "itself got worse. So this check used the nearest older one that a push or the schedule recorded. The "
+             "next push or scheduled run on the base branch gives a new baseline. If this check stops every merge "
+             "until then, wait for the scheduled run, push to the base branch directly, or take this check off the "
+             "required ones for one merge.")
     ok = (gate_report(second)["action"]["branch_state"]["state"] == "worse" and result.code == 3
           and result.outputs["reasons"] == "claim_worse" and at["passed_over"] == passed_over(220, 2, "worse")
           and (at["run"], at["attempt"], at["event"], at["commit"], at["behind"]) == (210, 1, "push", older, 1))
@@ -549,6 +551,89 @@ def hand(report, venv):
     report.check("without an older automatic run it is used, with both limits in the first line", at["run"] == 221
                  and result.code == 0 and line == "## TallyLock release check: passed, no clear change, against a "
                  f"baseline started by hand that had itself got worse at {tip[:8]}.", f"{result!r} {at} {line}")
+
+
+def far(report, venv):
+    """The nearest baseline counts, however many runs are newer or hold nothing (F1 and F3 of review r5)."""
+    project = pulls.Project(WORK, "far", venv)
+    project.commit("the workflow, and six cases fail", edit=project.workflow, fail=SIX)
+    project.record(310, event="schedule")
+    better = project.commit("six repaired cases", fail=[])
+    project.record(320)
+    bare = project.commit("a commit without a run")
+    project.commit("a commit with a scheduled run")
+    project.record(330, event="schedule")
+    last = project.commit("another commit without a run")
+    bad = {base: project.pull(base=base, fail=SIX) for base in (better, bare, last)}
+
+    def used(base, run_id):
+        result = project.check(project.pull_event(bad[base], run_id))
+        at = gate_report(result).get("action", {}).get("branch_baseline") or {}
+        return result, (at.get("run"), at.get("behind")), repr((result, at, result.summary[:300]))
+    result, at, shown = used(better, 340)
+    report.check("a pull request that goes back to the level before main's push is worse", result.code == 3
+                 and at == (320, 0), shown)
+    project.many_runs(1000, 50, "c" * 40)
+    result, at, shown = used(better, 341)
+    report.check("so it is when 50 pushes of main came after that", result.code == 3 and at == (320, 0), shown)
+    result, at, shown = used(bare, 342)
+    report.check("a nearer push on the second page comes before a scheduled run on the first", result.code == 3
+                 and at == (320, 1), shown)
+    result, at, shown = used(last, 343)
+    report.check("a nearer scheduled run comes before a push", result.code == 3 and at == (330, 1), shown)
+    project.many_runs(2000, 1000, "c" * 40)
+    result, at, shown = used(better, 344)
+    report.check("the base commit's own run counts behind 1,050 newer pushes", result.code == 3 and at == (320, 0),
+                 shown)
+    result, at, shown = used(bare, 345)
+    report.check("when the nearest one is not known, the check blocks and says to update", result.code == 3
+                 and result.outputs["reasons"] == "branch_baseline_not_found" and "far behind" in result.summary, shown)
+
+    # Runs that hold nothing: at a commit that was read already, and manual ones on the way.
+    project = pulls.Project(WORK, "crowd", venv)
+    project.commit("the workflow", edit=project.workflow)
+    project.record(410)
+    middle = project.commit("a commit on the way")
+    tip = project.commit("the newest commit")
+    project.record(420, event="workflow_dispatch", env={"FIXTURE_FAIL": json.dumps(SIX)})
+    bad = {tip: project.pull(fail=SIX)}
+    project.many_runs(1000, 100, tip, event="schedule")
+    project.many_runs(2000, 60, tip, event="workflow_dispatch")
+    project.many_runs(3000, 130, middle, event="workflow_dispatch")
+    project.many_runs(4000, 51, middle)
+    result, at, shown = used(tip, 430)
+    calls = (project.gh/"calls.log").read_text()
+    asked = [number for number in range(3000, 3130) if f"actions/runs/{number}/artifacts" in calls]
+    report.check("they hide no older automatic run", result.code == 3 and at == (410, 2), shown)
+    report.check("and no more than 100 manual ones are asked", len(asked) == 100, str(len(asked)))
+
+
+def steps(report, venv):
+    """Nobody can step down from one run by hand to the next (F4 of review r5)."""
+    project = pulls.Project(WORK, "steps", venv)
+    start = project.commit("the workflow", edit=project.workflow)
+    project.record(510)
+    project.commit("the next commit")
+    project.record(520)
+    one, two = ({"FIXTURE_FAIL": json.dumps(SIX[:count])} for count in (1, 2))
+    first = gate_report(project.again(520, env=one))["action"]["branch_state"]
+    project.commit("a commit without a push run")
+    report.check("one broken case is not clearly worse", first == {"state": "fine", "commit": start}, str(first))
+    for number, event, attempt in ((530, "workflow_dispatch", 1), (531, "push", 2)):
+        project.forget(530)
+        second = gate_report(project.record(number, event=event, attempt=attempt, env=two))["action"]["branch_state"]
+        report.check(f"one more is, in attempt {attempt} of a {event} run: the last automatic run counts",
+                     second == {"state": "worse", "commit": start}, str(second))
+    result = project.check(project.pull_event(project.pull(fail=SIX[:2]), 540))
+    at = gate_report(result)["action"]["branch_baseline"]
+    report.check("so a pull request that breaks both is blocked", result.code == 3 and at["run"] == 510
+                 and at["passed_over"]["run"] == 531, f"{result!r} {at}")
+    project = pulls.Project(WORK, "alone", venv)
+    project.commit("the workflow", edit=project.workflow)
+    states = [gate_report(project.record(number, event="workflow_dispatch"))["action"]["branch_state"]
+              for number in (550, 551)]
+    report.check("a second manual run takes nothing from the first", states == [
+        {"state": "first", "commit": None}, {"state": "unknown", "commit": None}], str(states))
 
 
 def asks(report, venv):
@@ -925,9 +1010,9 @@ def main():
     WORK.mkdir(parents=True)
     report = h.Report("T-B")
     venv = pulls.make_venv(WORK)
-    parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "asks": asks,
-             "planted": planted, "weak": weak, "own": own, "forged": forged, "history": history, "anchor": anchor,
-             "plain": plain}
+    parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
+             "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
+             "history": history, "anchor": anchor, "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()
