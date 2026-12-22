@@ -673,7 +673,7 @@ A passed check means that under the locked cases and rules, the recorded runs of
 
 It does not show that the eval ran honestly or ran the model named; that the tool's scores, costs or human records are true; that no runs happened outside TallyLock; that the lock was not chosen after private runs; or that the baseline was a fair one.
 
-With nothing changed and independent runs, one comparison calls something worse at most 5% of the time. When whole runs go bad together, it can be more. An anchor is a second comparison, with its own 5%. [Methods](https://github.com/TriplePassLabs/tallylock/blob/main/docs/METHODS.md) has the tests and the simulations.
+With nothing changed and independent runs, one comparison of cases calls something worse at most 5% of the time, and one of plain scores about 5%. When whole runs go bad together, it can be more. An anchor is a second comparison, with its own 5%. [Methods](https://github.com/TriplePassLabs/tallylock/blob/main/docs/METHODS.md) has the numbers.
 
 ## Limits
 
@@ -684,7 +684,7 @@ With nothing changed and independent runs, one comparison calls something worse 
 - The store grows with every release by the case results of its runs, and later releases take a little longer to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
-- With a matrix, `needs.check.result` covers every check of the matrix. When one of them fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
+- With a matrix, `needs.check.result` covers every check of it. When one fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
 - A baseline must hold at most 16 MiB in one receipt file, and an artifact 40 MiB.
 - A repository can post a limited number of comments an hour. The comment job tries three times and then fails, with its text in the job summary.
 - Cost blocks as `unknown` whenever the baseline has any case with unknown cost, until the data is fixed or `allow-unknown: cost` is set.
