@@ -97,6 +97,7 @@ SENTENCES = {
     "candidate_wrong_commit": "The candidate plan was not recorded at the commit under test.",
     "candidate_dirty": "Tracked files were changed before the check ran, so the plan is not the commit under test.",
     "no_timestamp": "The candidate's newest ledger head has no checked RFC 3161 timestamp.",
+    "candidate_damaged_timestamp": "A timestamp in the candidate receipt file is damaged or not genuine.",
     "too_many_failed_runs": "The candidate plan holds more failed attempts than max-failed-runs allows.",
     "candidate_no_lock": "The candidate plan has no lock, so it cannot be compared. Use a lock, or set "
                          "score-direction to compare its plain score.",
@@ -120,6 +121,8 @@ SENTENCES = {
     "too_few_runs": "There are too few runs or cases to tell a real loss from noise. This does not say that "
                     "something got worse. Raise repeat, or add cases.",
     "unscored_runs": "A completed run carries no score.",
+    "scores_too_long": "The scores are fractions whose exact average is too long to write down, so they were not "
+                       "compared. Print scores with a few decimals.",
     "command_changed": "The candidate ran a different command than the baseline, so the scores may not measure the "
                        "same thing.",
     "setup_changed": "The recorded setups differ, so the scores cannot be compared.",
@@ -138,8 +141,9 @@ SENTENCES = {
     "baseline_refused": "The artifact of the base branch's run is not what this check makes there, so it is not used "
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
-    "baseline_old_lock": "The base branch changed the lock, and this pull request did not. There is no baseline with "
-                         "the new lock yet: the run of the base branch is not done, or it failed. Run this check again "
+    "baseline_old_lock": "The baseline has another lock. This pull request changes neither the lock file nor the "
+                         "workflow file, so the option on-lock-change does not count here. Usually the base branch has "
+                         "a new lock, and its run with that lock is not done yet, or it failed. Run this check again "
                          "when that run has succeeded.",
     "anchor_wrong_commit": "The anchor release could not be bound to an ancestor of the candidate commit.",
     "earlier_plans_blocked": "Earlier plans since the baseline were blocked.",
@@ -2059,8 +2063,10 @@ def missing_baseline_blocks(st, policy, baseline):
 
 
 def old_lock_blocks(raw, baseline, changed):
-    """A pull request that leaves the lock alone cannot have caused a change of the lock: the base branch did, and its
-    run with the new lock is not there yet. on-lock-change is for a pull request's own change, so it does not count."""
+    """on-lock-change is for a pull request's own change of the lock. When it changes neither the lock file nor the
+    workflow file, the base branch usually has a new lock whose run is not there yet, and the option does not count. A
+    lock that the workflow makes from a changed file is not seen here. A pull request that sets the option for it
+    changes the workflow file, so it counts then."""
     if baseline["kind"] != "branch" or {"the lock", "the workflow file"} & set(changed or ()):
         return []
     report = parsed_report(raw) or {}

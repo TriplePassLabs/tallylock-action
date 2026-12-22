@@ -154,7 +154,7 @@ To take out or rename a case, or to change a rule of the lock such as the pass r
 - Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
 - Or a person who may bypass the rule merges it.
 
-The next run of `main` records the first baseline with the new lock. Until it is done, every other pull request blocks with `baseline_old_lock`, also with `accept`. Run those checks again after it. The last release still has the old lock, so it is not used as the anchor, and your next release needs `on-lock-change: accept` in its `check` and `attach`.
+The next run of `main` records the first baseline with the new lock. Until it is done, a pull request that changes neither the lock nor the workflow file blocks with `baseline_old_lock`, also with `accept`. Run those checks again after it. The last release still has the old lock, so it is not used as the anchor, and your next release needs `on-lock-change: accept` in its `check` and `attach`.
 
 A case is known by its name only. When you change what a case asks or expects, the check compares the new version with the old one. If it fails now, the comment lists it as broken.
 
@@ -520,7 +520,7 @@ All inputs are strings.
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
-| `require-timestamp` | `true` | The plan's newest ledger head must carry a checked RFC 3161 token |
+| `require-timestamp` | `true` | The plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged |
 | `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
 | `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
 | `rule` | `noise` | `noise` blocks what run-to-run noise does not explain. `exact` is v1's rule: any drop beyond the tolerance blocks |

@@ -832,6 +832,16 @@ def pieces(report, venv):
         shown = action.answer_text(state, {**data, "baseline": at})[2]
         report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
     own_states(report, action)
+    new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
+    said = [action.sentence(code) for code in action.block_codes({}, new)]
+    report.check("a reason that this script does not know passes through under its own name", said == [
+        f"The release check blocked with reason {code}." for code in ("a_new_code", "anchor_a_new_code")], str(said))
+    source = Path(h.sh([venv/"bin"/"python", "-c", "import tallylock.gate as gate; print(gate.__file__)"])).read_text()
+    codes = set(re.findall(r'^        "([a-z_]+)": ', source.split("sentences = {")[1].split("\n    }\n")[0], re.M))
+    left = codes - set(action.SENTENCES)
+    report.check("only the reasons of the gate that never block have no sentence here", left == {
+        "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "drop_within_tolerance",
+        "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"}, str(sorted(left)))
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),

@@ -137,7 +137,7 @@ def branch(report, venv):
               "commit": one, "base": one, "behind": 0, "run": 110, "attempt": 1, "event": "push", "state": "fine"}
           and result.summary.count(f"recorded by this repository's own run on main at {one[:8]}") == 1
           and result.summary.count(f"recorded by this repository's own run on `main` at {one[:8]}") == 1
-          and "chosen by the team" not in result.summary + json.dumps(found)
+          and "given to this check" not in result.summary + json.dumps(found)
           and result.summary.startswith("## TallyLock release check: passed, no clear change.\n"))
     report.check("no change: passes against the run of the base commit, and the wording is about the branch", ok,
                  f"{result!r} {found.get('trust')} {result.summary[:1500]}")
@@ -303,6 +303,16 @@ def runs(report, venv):
     result = project.check(project.pull_event(bad, 161))
     report.check("and the artifact as it was made is taken", result.code == 3 and "claim_worse" in reasons(result),
                  repr(result))
+    damaged = json.loads(good[receipt])
+    damaged["heads"] = [{"seq": len(damaged["ledger"]), "ots": None, "tsr": ["AAAA"]}]
+    project.forget(152, runs=False)
+    project.publish(152, {**good, receipt: json.dumps(damaged)})
+    result = project.check(project.pull_event(bad, 164))
+    report.check("a damaged timestamp in it is a warning, and it stays the baseline", result.code == 3
+                 and result.outputs["reasons"] == "claim_worse" and result.outputs["baseline-commit"] == two
+                 and reasons(result).get("baseline_damaged_timestamp") == "warn", f"{result!r} {reasons(result)}")
+    project.forget(152, runs=False)
+    project.publish(152, good)
 
     kept = project.kept("artifacts.json", [])
     project.forget(152, runs=False)
@@ -1122,9 +1132,9 @@ def removed(report, venv):
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.
     merged = project.commit("a case less, and the new lock", edit=lock)
     other = project.pull(edit=lambda: note.write_text("another change\n"))
-    said = ("The base branch changed the lock, and this pull request did not. There is no baseline with the new lock "
-            "yet: the run of the base branch is not done, or it failed. Run this check again when that run has "
-            "succeeded.")
+    said = ("The baseline has another lock. This pull request changes neither the lock file nor the workflow file, so "
+            "the option on-lock-change does not count here. Usually the base branch has a new lock, and its run with "
+            "that lock is not done yet, or it failed. Run this check again when that run has succeeded.")
     for run_id, inputs, codes in ((825, None, "lock_changed baseline_old_lock"), (826, accept, "baseline_old_lock")):
         result, line, body = told(other, run_id, inputs)
         report.check("a pull request that leaves the lock alone waits for that run" + ", also with accept" * bool(
@@ -1133,10 +1143,12 @@ def removed(report, venv):
             and body.splitlines()[2] == f"- Blocked: {said}"
             and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
             f"{result!r} {result.summary[:900]} {body}")
-    own = project.pull(edit=lambda: project.make_lock("noise set, second"))
-    result, line, body = told(own, 827, accept)
-    report.check("one that changes the lock itself does not wait", result.code == 0
-                 and "baseline_old_lock" not in result.summary + body, f"{result!r} {body}")
+    # A lock that the workflow makes from another file is no part of the difference, but the option is, when it is set.
+    for run_id, what, edit in ((827, "changes the lock itself", lambda: project.make_lock("noise set, second")),
+                               (832, "sets the option in the workflow", lambda: project.workflow(f"{pulls.ASKS}\n"))):
+        result, line, body = told(project.pull(edit=edit), run_id, accept)
+        report.check(f"one that {what} does not wait", result.code == 0
+                     and "baseline_old_lock" not in result.summary + body, f"{result!r} {body}")
 
     first = project.record(828)
     report.check("main's first run with the new lock says so, and not that it is as good as the one before it",
