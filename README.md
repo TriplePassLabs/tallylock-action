@@ -7,23 +7,39 @@ It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every r
 What it costs, and what leaves the runner:
 
 - **Your model bill.** The eval runs 5 times for each push to a pull request and each push to `main`, each time somebody edits a pull request's title or text, and once a month. [Fewer runs](#how-many-cases-and-runs) are possible.
-- **Nothing else.** The action is free and needs no account. In a private repository, GitHub counts the minutes.
+- **No fee, no account.** The action is free. In a private repository, GitHub counts the minutes that the runs take.
 - **A hash, never your data.** Two public timestamp services get a hash of each run. The names and results of your cases are in your repository's artifacts, for everybody who can read the repository.
 
 ## Check every pull request
 
 1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with exit code 1 when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
-2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and TallyLock's own records out of your commits:
+2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results, TallyLock's own records and the files of step 3 out of your commits:
 
    ```sh
    pip install tallylock
    python evals/run_eval.py
    tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
-   printf '\nresults.jsonl\n.tallylock/\n' >> .gitignore
+   printf '%s\n' '' results.jsonl .tallylock/ /before.json /after.json /comment.md >> .gitignore
    git add evals .gitignore && git commit -m "Lock the eval cases"
    ```
 
-3. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. Then merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
+3. Try it on your computer before you push, if you like. Record the version you have:
+
+   ```sh
+   tallylock run --repeat 5 --no-tsa --no-anchor --lock evals/lock.json --import cases-jsonl-v1:results.jsonl -- python evals/run_eval.py
+   tallylock score
+   tallylock export PLAN --format receipt --out before.json
+   ```
+
+   In place of `PLAN` write the ID that `tallylock score` shows. "Exit code 1, from your command" is fine when some cases fail. Now make your change and commit it. Then give the same three commands again, with the new ID and `after.json`, and compare:
+
+   ```sh
+   tallylock gate after.json --baseline before.json --no-require-timestamp --name release --comment-md comment.md
+   ```
+
+   `comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would block. To try another change, delete `after.json` and `comment.md` first.
+
+4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. Then merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
 ```yaml
 name: TallyLock
@@ -78,7 +94,7 @@ jobs:
           check-result: ${{ needs.check.result }}
 ```
 
-4. Make the job `check` a required status check for `main`, in the repository's rules. Without that, a red check does not stop a merge.
+5. Make the job `check` a required status check for `main`, in the repository's rules. Without that, a red check does not stop a merge.
 
 No job here can write to your repository. The last run on `main` is the baseline, and the monthly run is there because GitHub deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity. If a check says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
 
@@ -89,33 +105,15 @@ If your eval calls a model, give the key to the check step only:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-### Try it before you push
-
-The same comparison runs on your computer. Record the version you have:
-
-```sh
-tallylock run --repeat 5 --no-tsa --no-anchor --lock evals/lock.json --import cases-jsonl-v1:results.jsonl -- python evals/run_eval.py
-tallylock score
-tallylock export PLAN --format receipt --out before.json
-```
-
-In place of `PLAN` write the ID that `tallylock score` shows. Now make your change and commit it. Then give the same three commands again, with the new ID and `after.json`, and compare:
-
-```sh
-tallylock gate after.json --baseline before.json --no-require-timestamp --name release --comment-md comment.md
-```
-
-`comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would block.
-
 ### Questions
 
 **Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
-**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none of them is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
+**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
 
-**How do we take a bad case out without an admin?** In a pull request of its own, take the case out, write a new lock, and set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge. The commands are under [When your cases change](#when-your-cases-change).
+**How do we take a bad case out without an admin?** In a pull request of its own, take the case out, write a new lock, and set `on-lock-change: accept` in `check` and in `comment`. Take the option out again after the merge. The commands are under [When your cases change](#when-your-cases-change).
 
-**Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep the `setup-python` step, because the action itself runs on Python.
+**Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep `setup-python`: the action itself runs on Python.
 
 **What if a timestamp service is down?** One of the two is enough. When both are down, a pull request is checked as always, and the job summary says that the timestamp is missing. A release blocks until you run it again later, because its receipt file has to show when the runs were made. `require-timestamp` changes that.
 
@@ -172,7 +170,7 @@ The first line also says what limits the answer:
 
 There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
-The comment is there to read. The required check decides. That `github-actions[bot]` wrote a comment proves only that some workflow of your repository wrote it.
+The comment is there to read. The required check decides.
 
 ### How many cases and runs
 
@@ -694,7 +692,7 @@ With nothing changed, independent runs and equally many on both sides, one compa
 
 ## Tests
 
-`.github/workflows/test.yml` runs the action's own tests on every push. [TESTING.md](TESTING.md) lists every test, and which ones ran live on the demo repository [`TriplePassLabs/tallylock-action-demo`](https://github.com/TriplePassLabs/tallylock-action-demo).
+They run on every push. [TESTING.md](TESTING.md) lists them, and which ones ran live on [the demo repository](https://github.com/TriplePassLabs/tallylock-action-demo).
 
 ## License
 

@@ -814,38 +814,39 @@ def newcomer(report, venv):
     (repo/"evals"/"names.txt").write_text("".join(f"{name}\n" for name in json.loads(
         (repo/"evals"/"names.json").read_text())))
     (repo/"evals"/"lock.json").unlink()
-    lines = re.search(r"^   ```sh\n(.*?)^   ```$", text, re.S | re.M).group(1).split("\n")
-    done = shell("\n".join(line.strip() for line in lines[1:]))
-    left, kept = h.sh(["git", "status", "--porcelain"], cwd=repo), h.sh(["git", "ls-files"], cwd=repo).split("\n")
-    report.check("step 2 installs TallyLock, locks the cases, commits the eval and leaves nothing behind",
-                 done.returncode == 0 and lines[0].strip() == "pip install tallylock" and not left
-                 and "evals/lock.json" in kept and "results.jsonl" not in kept and (repo/"results.jsonl").exists(),
-                 f"{done} {left} {kept}")
+    blocks = re.findall(r"^   ```sh\n(.*?)^   ```$", text, re.S | re.M)
+    lock, record, compare = [[line.strip() for line in block.splitlines()] for block in blocks[:3]]
 
-    part = text.split("### Try it before you push\n")[1].split("\n### ")[0]
-    record, compare = re.findall(r"```sh\n(.*?)```", part, re.S)
+    def status():
+        return h.sh(["git", "status", "--porcelain"], cwd=repo)
+    done, kept = shell("\n".join(lock[1:])), h.sh(["git", "ls-files"], cwd=repo).split("\n")
+    report.check("step 2 installs TallyLock, locks the cases, commits the eval and leaves nothing behind",
+                 done.returncode == 0 and lock[0] == "pip install tallylock" and not status()
+                 and "evals/lock.json" in kept and "results.jsonl" not in kept and (repo/"results.jsonl").exists(),
+                 f"{done} {status()} {kept}")
 
     def recorded(name):
         """The three commands. A person takes the ID from what tallylock score shows in a terminal."""
-        run, score, export = record.splitlines()
+        run, score, export = record
         ran, plan = shell(run), re.search(r"^Plan ([0-9a-f]{8}): ", shell(f"{score} --human").stdout, re.M)
         out = shell(export.replace("PLAN", plan.group(1) if plan else "none").replace("before.json", name))
         return out.returncode == 0 and (repo/name).exists(), f"{ran} {plan} {out}"
     ok, seen = recorded("before.json")
-    report.check("the preview records and exports the version that is there", ok, seen)
-    here = {}
+    report.check("step 3 records and exports the version that is there", ok, seen)
+    here = ""
     for fail, code, line in (([], 0, "no clear change, check passed"), (SIX, 3, "worse, check blocked")):
-        for name in ("after.json", "comment.md"):
+        # TallyLock writes over no file, so the README says which two to delete before another try.
+        for name in re.findall(r"To try another change, delete `(.+?)` and `(.+?)` first\.", text)[0]:
             (repo/name).unlink(missing_ok=True)
         project.model(fail=fail)
         (repo/"notes.txt").write_text(line)
         h.sh(["git", "add", "evals", "notes.txt"], cwd=repo)
         h.sh(["git", "commit", "-q", "-m", "my change"], cwd=repo)
         ok, seen = recorded("after.json")
-        result = shell(compare)
+        result = shell(compare[0])
         here = (repo/"comment.md").read_text() if (repo/"comment.md").exists() else ""
         report.check(f"and compares a change with it: {line}", ok and result.returncode == code and here.startswith(
-            f"### TallyLock (release): {line}\n"), f"{seen} {result} {here}")
+            f"### TallyLock (release): {line}\n") and not status(), f"{seen} {result} {here} {status()}")
 
     # The same change in a pull request: the comment has the same answer, numbers and cases.
     for name in ("before.json", "after.json", "comment.md"):
