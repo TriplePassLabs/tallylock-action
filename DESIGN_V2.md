@@ -92,6 +92,14 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 - A gate inside a composite action of another repository: the workflow file does not show it. Then only the runs that are left tell that a baseline is missing.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 
+## Seen live
+
+What the first live run of v2 showed on GitHub (2026-12-22), where the design depends on it.
+
+- After two attempts of a run, GitHub lists one artifact of a name: that of the newest attempt (T-P12, T-P16, T-P17). It is in the list as soon as the run is done.
+- Attempt 2 of a push run cannot see what attempt 1 recorded. In T-P16 it found nothing to compare with and called itself `unknown`. So it cannot count like attempt 1 when it is as good. Decided: a run that was started again counts as started by hand, and the comment and the README say what to do (F2 of review r5).
+- GitHub starts a manual run of a workflow that is only on the base branch, through its API, although its documentation asks for the file on the default branch (T-P14). So a missing baseline can be made again there too.
+
 ## Review r1
 
 1 planted plans: replaced by review r2. 2 first adoption: 7, life cycle, README `edited`. 3 own check: headline, `file:`, options. 4 retry by commit: earlier commits line, last editor. 5 merge base: 2. 6 weak push: 8, headline. 7 stale comment: text, README. 8 merge queue and Dependabot: 1, README.
@@ -149,7 +157,7 @@ N1 to N3 are fixed. The principle for what follows: a run that a person started 
 | Finding | Change |
 |---|---|
 | F1 Nearness was sorted inside one page, so a scheduled run far back could come before the base commit's own push | 4: the base commit first, then one order over all pages |
-| F2 After an accepted drop, a re-run of main's push stops every pull request | The comment and the README say the way out, and the README warns before the re-run. A second attempt that counts like the first needs the first one's artifact, which the live run will show |
+| F2 After an accepted drop, a re-run of main's push stops every pull request | The comment and the README say the way out, and the README warns before the re-run. A second attempt could count like the first only if it saw the first one's artifact. It does not (T-P16), so this stays with words |
 | F3 Runs of commits already seen, and cancelled manual runs, used up the search | 4: neither counts against the automatic runs |
 | F4 A run by hand could be `fine` next to another run by hand | 8: automatic runs only |
 | F5 The README said that a manual run does not help | Corrected |
