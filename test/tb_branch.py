@@ -477,6 +477,8 @@ def hand(report, venv):
     project = pulls.Project(WORK, "hand", venv)
     older = project.commit("the workflow", edit=project.workflow)
     project.record(210)
+    # Should GitHub list two attempts of one run, the first is the automatic one.
+    project.record(210, attempt=2, env={"FIXTURE_FAIL": json.dumps(SIX)})
     tip = project.commit("the newest commit")
     weak = {"FIXTURE_FAIL": json.dumps(SIX)}
     bad = project.pull(fail=SIX)
