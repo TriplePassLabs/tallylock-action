@@ -1998,18 +1998,38 @@ def missing_baseline_blocks(st, policy, baseline):
     return [baseline["reason"]]
 
 
+# What a branch baseline said of itself when it was recorded, when that was not good.
+DOUBTS = {"worse": "had itself got worse", "unknown": "could not be compared itself"}
+
+
 def headline(word, baseline, changed):
     """The gate's answer with what limits it (A-2): fixed words, commit IDs and a number."""
-    text, state = word, baseline.get("state")
+    text = word
     if changed:
-        text = (f"{word}, and this" if word.startswith("worse") else "this") + " pull request changes the check itself"
-        text += word.partition(" overall")[2].replace("but", "and")  # "better overall, but 2 cases broke"
-    if state == "worse" and word not in ("worse", "not compared", "no answer"):
-        text += f", against a baseline that had itself got worse at {baseline['commit'][:8]}"
-    elif state == "unknown" and word.startswith("better"):
-        text += f", against a baseline that could not be compared itself at {baseline['commit'][:8]}"
+        # Only better and no clear change give way to this. "better overall, but 2 cases broke" keeps its second half.
+        good = re.fullmatch(r"(?:better|no clear change)(?: overall, but (.+))?", word)
+        text = f"{'' if good else word + ', and '}this pull request changes the check itself"
+        text += f", and {good.group(1)}" if good and good.group(1) else ""
+    if word not in ("not compared", "no answer"):
+        doubt = None if word == "worse" else DOUBTS.get(baseline.get("state"))
+        limits = " started by hand" * by_hand(baseline) + (
+            f" that {doubt} at {baseline['commit'][:8]}" if doubt else "")
+        text += f", against a baseline{limits}" if limits else ""
     behind = baseline.get("behind")
     return text + (f", baseline {counted(behind, 'commit')} older than the base" if behind else "")
+
+
+def run_words(item):
+    """The run and attempt of a branch baseline."""
+    return f"run {item['run']}" + (f", attempt {item['attempt']}" if item["attempt"] > 1 else "")
+
+
+def passed_over(baseline):
+    """Why a newer run by hand is not the baseline, as a list of at most one sentence for a summary or a comment."""
+    item = baseline.get("passed_over")
+    return [f"A newer baseline was passed over: {run_words(item)}, at {item['commit'][:8]}. It was started by hand and "
+            f"{DOUBTS[item['state']]}. So this check used the nearest older one that a push or the schedule recorded. "
+            "A push or a scheduled run on the base branch gives a new baseline."] if item else []
 
 
 def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
@@ -2175,6 +2195,7 @@ def check_summary(st):
                  "first": "not worse, and nothing was recorded before that"}
         notes.append(f"Compared with this branch's baseline before it, at commit {data['own'][1][:8]}: "
                      f"{words[data['own'][0]]}. Pull requests that use this run as their baseline will say so.")
+    notes += passed_over(data.get("baseline") or {})
     if data.get("changed"):
         notes.append(f"This pull request changes the check itself: {', '.join(data['changed'])}.")
     if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
@@ -2899,9 +2920,9 @@ def answer_text(st, data):
         where += f" at {data['base'][:8]}"
     facts = [f"This answers only for commit {pull['head'][:8]}, {where}."]
     if baseline.get("kind") == "branch":
-        attempt = f", attempt {baseline['attempt']}" if baseline["attempt"] > 1 else ""
-        started = "hand" if attempt else {"push": "a push", "schedule": "the schedule"}.get(baseline["event"], "hand")
-        facts.append(f"The baseline is from run {baseline['run']}{attempt}, started by {started}.")
+        started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
+        facts.append(f"The baseline is from {run_words(baseline)}, started by {started}.")
+    notes += passed_over(baseline)
     made_in = data.get("made_in")
     if made_in and made_in != int(env("GITHUB_RUN_ATTEMPT")):
         facts.append(f"The receipt is from attempt {made_in} of this run.")
