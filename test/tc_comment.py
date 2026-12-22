@@ -85,7 +85,7 @@ def life(report, venv):
                {"id": 12, "body": f"Look: {MARKER}", "user": {"login": BOT, "type": "Bot"}},
                {"id": 13, "body": "<!-- tallylock-action comment: release2 -->\nother gate", "user": {
                    "login": BOT, "type": "Bot"}},
-               {"id": 14, "body": f"{MARKER} \nnot exactly", "user": {"login": "other-app[bot]", "type": "Bot"}}]
+               {"id": 14, "body": f"{MARKER}\nanother app", "user": {"login": "other-app[bot]", "type": "Bot"}}]
     (project.gh/"comments.json").write_text(json.dumps(planted))
     event = project.pull_event(topic, 200)
     red = project.check(event)
@@ -540,6 +540,20 @@ def readme(report, venv):
         report.check(f"and answer a pull request: {line}", visible(body).splitlines()[0]
                      == f"### TallyLock (release): {line}" and "5 baseline runs and 5 candidate runs" in body,
                      f"{result!r} {body}")
+
+
+    # "10 cases are enough at 5 runs, and 20 cases at 3 runs", when no case is flaky.
+    said = "When no case is flaky, 10 cases are enough at 5 runs, and 20 cases at 3 runs."
+    for cases, repeat, enough in ((10, "5", True), (9, "5", False), (20, "3", True), (19, "3", False)):
+        project = pulls.Project(WORK, f"cases-{cases}", venv, names=[f"case-{number}" for number in range(cases)])
+        project.commit("no flaky case", flaky=[])
+        project.record(610, inputs={"repeat": repeat})
+        topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("nothing\n"))
+        result = project.check(project.pull_event(topic, 611), {"repeat": repeat})
+        words = "passed, no clear change." if enough else "blocked, not enough runs."
+        report.check(f"{cases} cases at {repeat} runs are {'enough' if enough else 'too few'}, as the README says",
+                     said in text and result.summary.startswith(f"## TallyLock release check: {words}"),
+                     f"{result!r} {result.summary[:300]}")
 
 
 def pieces(report, venv):

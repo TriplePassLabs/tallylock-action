@@ -1,6 +1,6 @@
 # TallyLock check for pull requests and releases
 
-This GitHub Action runs your eval a few times on every pull request, compares it with your main branch, and posts one comment: better, worse, no clear change, or not enough runs. When something broke, the comment names the cases. It blocks only a drop that run-to-run noise does not explain. The same check can hold back a release.
+This GitHub Action runs your eval a few times on every pull request, compares it with your main branch, and posts one comment: better, worse, no clear change, or not enough runs. When something broke, the comment names the cases. Noise from run to run does not block a pull request. A drop that noise does not explain does. The same check can hold back a release.
 
 It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every run is recorded, and every answer comes with a receipt file that anyone can check again.
 
@@ -16,7 +16,7 @@ It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every r
    git add evals/lock.json && git commit -m "Lock the eval cases"
    ```
 
-3. Save this as `.github/workflows/tallylock.yml`, change the two lines that name your eval, and merge it into `main`. The push to `main` records the first baseline. Every pull request after that gets an answer.
+3. Save this as `.github/workflows/tallylock.yml`, change the lines that install and run your eval, and merge it into `main`. The push to `main` records the first baseline. Every pull request after that gets an answer.
 
 ```yaml
 name: TallyLock
