@@ -266,7 +266,7 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
 - `store` fails when there is nothing to store. v1 passed. It also refuses a plan that another run, event or commit made.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
-- The history check reads git's own differences, so it no longer gets slow as the store grows.
+- The history check reads git's own differences, and stored plans of other commits are not checked again on every run. In v1 each stored plan added about half a second to every check.
 
 ## Signed labels (`sign: true`)
 
@@ -344,7 +344,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 3. Tracked files must be unchanged, or exit 3 `candidate_dirty` before anything runs.
 4. TallyLock is installed in a virtual environment with `pip install --require-hashes --only-binary :all: --no-deps` from this repository's requirements file, three tries.
 5. The baseline is found (see [Baselines](#baselines)).
-6. The ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. Every stored plan is merged into the working tree.
+6. The ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. The stored plans are put into the working tree. TallyLock checks and merges those of this commit; the others are copied as they are.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
 8. A missing RFC 3161 timestamp is requested again up to three times.
 9. The receipt file is exported, never with outputs, and verified.
@@ -650,6 +650,7 @@ With nothing changed and independent runs, one comparison calls something worse 
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
+- Every push adds a plan to the store, and every plan makes later checks a little slower. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when the store changed between the two jobs. It names the baseline it used.
 - GitHub lists at most 3,000 changed files of a pull request. With more, the first line says that the pull request changes the check itself.

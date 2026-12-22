@@ -29,6 +29,8 @@ New on the check, with the same defaults on `comment` and `attach`, which must g
 6. No plan on the chain: a first adoption (a warning under `first-only`) only when the store holds no push report of this gate for any branch. With no store branch at all, it blocks once this workflow has a push run. Otherwise `branch_baseline_not_found`, which blocks unless `on-no-baseline: pass`.
 7. Anchor: `anchor-baseline` when set, with the v1 rules. Otherwise the newest earlier release with a receipt, under the same immutability rule as a release baseline. This automatic anchor blocks only for a claim that is worse (or unclear, when that blocks). When it cannot be compared, the gate runs again without it and the text says so. Otherwise every lock change would block all pull requests until the next release.
 
+Every push adds a plan, so a check must not check all of them again. TallyLock checks and merges only the stored plans a run may extend (those of its own commit, those already in the working tree) and any that cannot be read. The others are copied into the working tree, where they count in the claim line.
+
 `file:` baselines of a pull request are read at the first parent, never at the candidate. `store` uses no `gates/` folder from the artifact, writes only its own report, and refuses a report that names another run, event, ref or commit. The history check (S-2) reads git's own differences, because the store now grows with every push: under `.tallylock/plans/` a commit may add files and append lines to `ledger.jsonl`, nothing else.
 
 ## The comment
