@@ -45,13 +45,12 @@ RUN_FORMAT = "tallylock.run.v1"
 GATE_FORMATS = ("tallylock.release-gate.v1", "tallylock.release-gate.v2")
 # v2 of this action passes options that TallyLock 0.2 does not know.
 OLDEST = (0, 3)
-# tallylock gate's verdict heading, which the noise rule ends with a word such as ", better", and the first trust
-# sentence for a report the action blocks after a pass.
+# tallylock gate's verdict heading, which the noise rule ends with a word such as ", better", and what follows its
+# first trust sentence when the action blocks after a pass.
 PASS_HEADING = re.compile(r"^## TallyLock release check: passed[^\n]*$", re.M)
 HEADING = re.compile(r"^(## TallyLock release check: (?:passed|blocked), )([a-z][a-z0-9 ,]*)\.$", re.M)
 BLOCKED_HEADING = "## TallyLock release check: blocked."
-BLOCKED_TRUST = ("This check compared the claims in two receipt files under the locked rules: at least one gated "
-                 "claim was worse than the baseline's, could not be compared, or the check did not complete.")
+BLOCKED_TRUST = "It blocks for the reason named here as Blocked."
 STAMPED = ("stamped", "partial")
 
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
@@ -2123,8 +2122,9 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
         lines = "".join(f"- Blocked: `{code}`. {SENTENCES[code]}\n" for code in blocks)
         text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
         if gate == "pass" and trust:
-            text = text.replace(trust[0], BLOCKED_TRUST, 1)
-            trust[0] = BLOCKED_TRUST
+            said = f"{trust[0]} {BLOCKED_TRUST}"
+            text = text.replace(trust[0], said, 1)
+            trust[0] = said
     if text:
         summary.write_text(text, encoding="utf-8")
     return json.dumps(report).encode("utf-8")
@@ -2231,10 +2231,7 @@ def check_summary(st):
         verdict = verdict_of(data, report)
         line = "blocked." if verdict == "blocked" else "could not complete."
         text = (f"## TallyLock release check: {line}\n\n"
-                "This check compared the claims in two receipt files under the locked rules: at least one gated "
-                "claim was worse than the baseline's, could not be compared, or the check did not complete.\n"
-                "It used only the runs recorded in these files. It does not show that the runs were honest, that "
-                "the eval tool's numbers are true, or that no other runs happened.\n\n")
+                "This check did not complete, so it does not say whether anything got worse.\n\n")
         for code in block_codes(data, report) or ["none"]:
             if code != "none":
                 text += f"- Blocked: `{code}`. {sentence(code)}\n"

@@ -229,6 +229,9 @@ def main():
                                      "reasons": ["earlier_plan_unknown_head"]}
           and "TallyLock release check: blocked." in blocked.summary
           and "TallyLock release check: passed." not in blocked.summary
+          and uploaded["trust"][0].endswith("was worse than the baseline's, by the baseline's tolerance. It blocks for "
+                                            "the reason named here as Blocked.")
+          and uploaded["trust"][0] in blocked.summary
           and always.code == 3 and "does not say pass" in always.log
           and not any(item["tag_name"] == "v0.2.3" for item in t.releases()))
     report.check("that block is in the uploaded and stored gate report, and attach under if: always() refuses it",

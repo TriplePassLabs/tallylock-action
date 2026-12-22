@@ -123,8 +123,11 @@ def main():
     h.sh(["git", "clone", "-q", "--depth", "1", "--branch", "v0.2.0", f"file://{repo}", shallow])
     result = job("shallow", tag="v0.2.0", sha=second, cwd=shallow, inputs={"baseline": "release:previous"},
                  extra=mock)
-    ok = result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
-    report.check("shallow clone (exit 2)", ok, repr(result))
+    ok = (result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
+          and "This check did not complete, so it does not say whether anything got worse." in result.summary
+          and "two receipt files" not in result.summary)
+    report.check("shallow clone (exit 2), and the summary does not say that two files were compared", ok,
+                 f"{result!r} {result.summary[:600]}")
 
     result = job("pull-request-target", tag="v0.2.0", event="pull_request_target", inputs=file_baseline)
     ok = result.code == 2 and "Never run an eval on pull_request_target" in result.log

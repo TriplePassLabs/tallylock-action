@@ -98,6 +98,11 @@ def branch(report, venv):
           and "first baseline" not in result.summary)
     report.check("main has the workflow, but no run has recorded anything: blocked, and the reason says what to do", ok,
                  f"{result!r} {result.summary[:900]}")
+    said = ("This check did not compare claims with a baseline, so it does not say whether any claim got worse. "
+            "It blocks for the reason named here as Blocked.")
+    report.check("and neither the summary nor the report says that two files were compared", said in result.summary
+                 and gate_report(result)["trust"][0] == said
+                 and "two receipt files" not in result.summary + json.dumps(gate_report(result)), result.summary[:900])
     result = project.check(project.pull_event(early, 104), {"on-no-baseline": "pass"})
     report.check("on-no-baseline: pass lets it through with a note", result.code == 0
                  and "on-no-baseline is pass, so nothing was compared" in result.summary, repr(result))
