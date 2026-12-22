@@ -407,9 +407,9 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def gh(args, token, *, read=True):
-    """Run gh with the token from the environment. Reads retry twice (5 and 15 seconds) unless the answer is a 403
-    or 404 that is not a rate limit."""
+def gh(args, token, *, read=True, final="401|403|404|410"):
+    """Run gh with the token from the environment. Reads retry twice (5 and 15 seconds) unless the answer is one of
+    the final codes and not a rate limit."""
     extra = {"GH_TOKEN": token, "GH_REPO": env("GITHUB_REPOSITORY"), "GH_PROMPT_DISABLED": "1",
              "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
     waits = (5, 15) if read else ()
@@ -418,8 +418,8 @@ def gh(args, token, *, read=True):
         if result.returncode == 0:
             return result
         text = result.stderr.decode("utf-8", "replace")
-        final = re.search("HTTP (?:401|403|404|410)", text) and "rate limit" not in text
-        if final or attempt == len(waits):
+        done = re.search(f"HTTP (?:{final})", text) and "rate limit" not in text
+        if done or attempt == len(waits):
             return result
         time.sleep(waits[attempt])
     return result
@@ -1183,7 +1183,7 @@ class Runs:
         where = (f"&branch={urllib.parse.quote(branch, safe='')}" if branch else "") + (
             f"&head_sha={commit}" if commit else "")
         value = api_or_missing(f"actions/workflows/{self.workflow}/runs?event={event}&per_page=50&page={number}{where}",
-                               self.token) or {}
+                               self.token, there=True)
         items = value.get("workflow_runs") or []
         return [run for run in items if self.counts(run, event, branch) and commit in (None, run["head_sha"])], len(
             items) == 50
@@ -1228,7 +1228,8 @@ class Runs:
     def artifacts(self, run):
         """The artifacts of this gate that a run made, newest first by their time, because GitHub's artifact IDs do not
         follow it. GitHub's record of each must name that run."""
-        value = api_or_missing(f"actions/runs/{run['id']}/artifacts?name={self.name}&per_page=100", self.token) or {}
+        value = api_or_missing(f"actions/runs/{run['id']}/artifacts?name={self.name}&per_page=100", self.token,
+                               there=True)
         own = {"id": run["id"], "head_sha": run["head_sha"], "head_branch": run["head_branch"],
                "repository_id": self.repository, "head_repository_id": self.repository}
         found = [item for item in value.get("artifacts") or [] if type(item.get("id")) is int
@@ -1264,12 +1265,13 @@ def refused_baseline():
     return Stop(3, "baseline_refused", SENTENCES["baseline_refused"])
 
 
-def api_or_missing(path, token, *flags):
+def api_or_missing(path, token, *flags, there=False):
     """The API's answer, or None when it says 404. Any other failure stops the job, so that an outage never looks
-    like a run that is gone."""
-    result = gh(["api", *flags, f"repos/{env('GITHUB_REPOSITORY')}/{path}"], token)
+    like a run that is gone. So does a 404 for a list that must be there, because one that holds nothing is empty."""
+    result = gh(["api", *flags, f"repos/{env('GITHUB_REPOSITORY')}/{path}"], token,
+                final="401|403" if there else "401|403|404|410")
     text = result.stderr.decode("utf-8", "replace")
-    if result.returncode != 0 and "HTTP 404" in text:
+    if result.returncode != 0 and "HTTP 404" in text and not there:
         return None
     if result.returncode != 0 and "HTTP 403" in text and "rate limit" not in text:
         raise Stop(2, None, "GitHub did not let this job read workflow runs or pull requests. The check needs "
