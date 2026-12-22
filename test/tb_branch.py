@@ -997,6 +997,169 @@ def anchor(report, venv):
                  and "anchor_lock_changed" in reasons(result), f"{result!r} {reasons(result)}")
 
 
+    # Nor can the next release be compared with it. When that one is out, it is the anchor.
+    accept = {"on-lock-change": "accept"}
+    h.sh(["git", "tag", "v1.1.0"], cwd=project.repo)
+    h.sh(["git", "push", "-q", f"file://{project.bare}", "v1.1.0"], cwd=project.repo)
+    github = project.push_event(430, ref="refs/tags/v1.1.0")
+    result = project.check(github, {"baseline": "release"}, env)
+    report.check("the first release with a new lock blocks", result.code == 3
+                 and result.outputs["reasons"] == "lock_changed", f"{result!r} {reasons(result)}")
+    github = project.push_event(431, ref="refs/tags/v1.1.0")
+    check = project.check(github, {"baseline": "release", **accept}, env)
+    store = project.store(github)
+    release = project.job("attach", 431, 1, github, env).run(
+        "attach/action.yml", project.base, {"store-tip": store.outputs.get("tip", ""), **pulls.OFF, **accept})
+    report.check("with on-lock-change: accept in check and attach it is published", check.code == 0
+                 and reasons(check).get("lock_changed") == "warn" and release.code == 0,
+                 f"{check!r} {release!r} {release.log[-600:]}")
+    result = project.check(project.pull_event(topic, 432))
+    report.check("and then it is the anchor", result.code == 0
+                 and (gate_report(result)["anchor"] or {}).get("tag") == "v1.1.0"
+                 and "could not be compared with this commit" not in result.summary, f"{result!r} {reasons(result)}")
+
+    def more():
+        names = project.repo/"evals"/"names.json"
+        names.write_text(json.dumps([*json.loads(names.read_text()), "case-31"]))
+        project.make_lock("noise set, second")
+    result = project.check(project.pull_event(project.pull(edit=more), 433))
+    report.check("a new case does not change that", result.code == 0
+                 and (gate_report(result)["anchor"] or {}).get("tag") == "v1.1.0"
+                 and "could not be compared with this commit" not in result.summary, f"{result!r} {reasons(result)}")
+
+
+def told_by(project):
+    """A function for the check and the comment of one run: the result, its first line, and the comment as a reader sees
+    it, without backslashes. other is what the comment job gets when that is not the same."""
+    def told(pull, run_id, inputs=None, other=None):
+        event = project.pull_event(pull, run_id)
+        project.head(pull)
+        result = project.check(event, inputs)
+        (project.gh/"comments.json").unlink(missing_ok=True)
+        project.comment(event, inputs if other is None else other)
+        body = (project.comments() or [{"body": "\n\n"}])[-1]["body"].split("\n", 2)[2]
+        return result, (result.summary.splitlines() or [""])[0], body.replace("\\", "")
+    return told
+
+
+def added(report, venv):
+    """The README's "When your cases change", new cases: the old ones are compared at once."""
+    project = pulls.Project(WORK, "added", venv)
+    note, names, told = project.repo/"notes.txt", project.repo/"evals"/"names.json", told_by(project)
+    more = [*json.loads(names.read_text()), "case-31", "case-32"]
+    start = project.commit("the workflow", edit=project.workflow)
+    project.record(800)
+
+    def lock():
+        names.write_text(json.dumps(more))
+        project.make_lock()
+
+    result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(more))), 801)
+    report.check("new cases and the old lock: the old cases are compared, and a warning counts the new ones",
+                 result.code == 0 and line == "## TallyLock release check: passed, no clear change."
+                 and reasons(result).get("cases_not_locked") == "warn" and "of 30 cases." in body
+                 and "2 cases in the candidate's results are not in the lock" in body, f"{result!r} {body}")
+    result, line, body = told(project.pull(edit=lock), 802)
+    report.check("new cases and a new lock: the old cases are compared at once, and the new ones are counted",
+                 result.code == 0 and result.outputs["pass-rate"] == "not_worse"
+                 and reasons(result).get("cases_added") == "note" and "lock_changed" not in reasons(result)
+                 and line == "## TallyLock release check: passed, this pull request changes the check itself."
+                 and "of 30 cases" in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
+    result, line, body = told(project.pull(edit=lock, fail=SIX), 803)
+    report.check("and a drop beside them is found", result.code == 3 and result.outputs["pass-rate"] == "worse"
+                 and "worse, and this pull request changes the check itself, check blocked" in body.splitlines()[0],
+                 f"{result!r} {body}")
+    # It is merged. A pull request that is checked before the run of main is done has the older baseline.
+    merged = project.commit("two more cases, and their lock", edit=lock)
+    other = project.pull(edit=lambda: note.write_text("another change\n"))
+    result, line, body = told(other, 804)
+    report.check("the next pull request need not wait for main's run", result.code == 0 and body.startswith(
+        "### TallyLock (release): no clear change, baseline 1 commit older than the base, check passed\n")
+        and "of 30 cases" in body, f"{result!r} {body}")
+    state = gate_report(project.record(805))["action"]["branch_state"]
+    report.check("main's first run with the new lock is compared with the one before it",
+                 state == {"state": "fine", "commit": start}, str(state))
+    result, line, body = told(other, 806)
+    report.check("and then every case counts", result.code == 0 and result.outputs["baseline-commit"] == merged
+                 and "of 32 cases" in body and "cases_added" not in reasons(result), f"{result!r} {body}")
+
+
+def removed(report, venv):
+    """The same section, a case less: nothing is compared, a person decides, and then main's run starts afresh."""
+    project = pulls.Project(WORK, "removed", venv)
+    note, names, told = project.repo/"notes.txt", project.repo/"evals"/"names.json", told_by(project)
+    accept, before = {"on-lock-change": "accept"}, json.loads(names.read_text())
+    start = project.commit("the workflow", edit=project.workflow)
+    project.record(820)
+
+    def lock():
+        names.write_text(json.dumps(before[:-1]))
+        project.make_lock()
+
+    result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(before[:-6]))), 821)
+    report.check("cases that the lock names and the results do not hold count as not passed", result.code == 3
+                 and result.outputs["pass-rate"] == "worse" and "`case-30`" in body, f"{result!r} {body}")
+    changed = "not compared, and this pull request changes the check itself"
+    gone = "The lock changed since the baseline (1 case is gone), so nothing was compared."
+    pull = project.pull(edit=lock)
+    result, line, body = told(pull, 822)
+    report.check("a lock without one of them blocks: the first line says not compared, the comment says what changed",
+                 result.code == 3 and result.outputs["reasons"] == "lock_changed"
+                 and line == f"## TallyLock release check: blocked, {changed}."
+                 and gone in result.summary.replace("\\", "")
+                 and body.startswith(f"### TallyLock (release): {changed}, check blocked\n") and gone in body,
+                 f"{result!r} {result.summary[:600]} {body}")
+    result, line, body = told(pull, 823, accept)
+    report.check("on-lock-change: accept in both jobs lets it pass, and the first line still says it", result.code == 0
+                 and reasons(result).get("lock_changed") == "warn"
+                 and line == f"## TallyLock release check: passed, {changed}."
+                 and body.startswith(f"### TallyLock (release): {changed}, check passed\n") and gone in body
+                 and "`on-lock-change: accept`" in body, f"{result!r} {result.summary[:600]} {body}")
+    result, line, body = told(pull, 824, accept, {})
+    report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
+        f"### TallyLock (release): {changed}, blocked here, but the check job passed\n"), f"{result!r} {body}")
+
+    # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.
+    merged = project.commit("a case less, and the new lock", edit=lock)
+    other = project.pull(edit=lambda: note.write_text("another change\n"))
+    said = ("The base branch changed the lock, and this pull request did not. There is no baseline with the new lock "
+            "yet: the run of the base branch is not done, or it failed. Run this check again when that run has "
+            "succeeded.")
+    for run_id, inputs, codes in ((825, None, "lock_changed baseline_old_lock"), (826, accept, "baseline_old_lock")):
+        result, line, body = told(other, run_id, inputs)
+        report.check("a pull request that leaves the lock alone waits for that run" + ", also with accept" * bool(
+            inputs), result.code == 3 and result.outputs["reasons"] == codes and body.startswith(
+                "### TallyLock (release): not compared, baseline 1 commit older than the base, check blocked\n")
+            and body.splitlines()[2] == f"- Blocked: {said}"
+            and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
+            f"{result!r} {result.summary[:900]} {body}")
+    own = project.pull(edit=lambda: project.make_lock("noise set, second"))
+    result, line, body = told(own, 827, accept)
+    report.check("one that changes the lock itself does not wait", result.code == 0
+                 and "baseline_old_lock" not in result.summary + body, f"{result!r} {body}")
+
+    first = project.record(828)
+    report.check("main's first run with the new lock says so, and not that it is as good as the one before it",
+                 first.code == 0 and gate_report(first)["action"]["branch_state"] == {"state": "first", "commit": None}
+                 and f"The lock changed since this branch's baseline before it, at commit {start[:8]}, so this run was "
+                 "not compared with that one. It is the first baseline with the new lock." in first.summary
+                 and "not clearly worse" not in first.summary, f"{first!r} {first.summary[-900:]}")
+    result, line, body = told(other, 829)
+    report.check("then the same pull request is compared", result.code == 0
+                 and line == "## TallyLock release check: passed, no clear change." and "of 29 cases" in body
+                 and body.startswith("### TallyLock (release): no clear change, check passed\n"), f"{result!r} {body}")
+    again = project.again(828)
+    result, line, body = told(other, 830)
+    report.check("a second attempt of that run is a first baseline too, and the first line says by hand",
+                 gate_report(again)["action"]["branch_state"]["state"] == "first" and result.code == 0 and line
+                 == "## TallyLock release check: passed, no clear change, against a baseline started by hand.",
+                 f"{again!r} {result!r} {line}")
+    project.commit("the next change", edit=lambda: note.write_text("the next change\n"))
+    state = gate_report(project.record(831))["action"]["branch_state"]
+    report.check("and the next run of main is compared with it", state == {"state": "fine", "commit": merged},
+                 str(state))
+
+
 def plain(report, venv):
     project = pulls.Project(WORK, "plain", venv)
     score = {**NO_LOCK, **PLAIN, "dataset": "evals/names.json"}
@@ -1020,6 +1183,10 @@ def plain(report, venv):
     result = project.check(project.pull_event(topic, 513), {**other, "on-command-change": "accept"})
     report.check("on-command-change: accept makes it a warning", result.code == 0
                  and reasons(result).get("command_changed") == "warn", f"{result!r} {reasons(result)}")
+    grown = project.pull(edit=lambda: (project.repo/"evals"/"names.json").write_text("[]\n"))
+    result = project.check(project.pull_event(grown, 515), {**score, "on-lock-change": "accept"})
+    report.check("another test set blocks with setup_changed, and on-lock-change does not change that", result.code == 3
+                 and result.outputs["reasons"] == "setup_changed", f"{result!r} {reasons(result)}")
     unknown = {**NO_LOCK, **PLAIN}
     result = project.check(project.pull_event(topic, 514), {**unknown, "on-dataset-unknown": "block"})
     report.check("on-dataset-unknown: block blocks a plan that names no test set", result.code == 3
@@ -1034,7 +1201,7 @@ def main():
     venv = pulls.make_venv(WORK)
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
-             "history": history, "anchor": anchor, "plain": plain}
+             "history": history, "anchor": anchor, "added": added, "removed": removed, "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

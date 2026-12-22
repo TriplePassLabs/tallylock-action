@@ -138,6 +138,9 @@ SENTENCES = {
     "baseline_refused": "The artifact of the base branch's run is not what this check makes there, so it is not used "
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
+    "baseline_old_lock": "The base branch changed the lock, and this pull request did not. There is no baseline with "
+                         "the new lock yet: the run of the base branch is not done, or it failed. Run this check again "
+                         "when that run has succeeded.",
     "anchor_wrong_commit": "The anchor release could not be bound to an ancestor of the candidate commit.",
     "earlier_plans_blocked": "Earlier plans since the baseline were blocked.",
     "baseline_ambiguous": "The baseline release carries more than one receipt file for this gate.",
@@ -1452,9 +1455,12 @@ OWN_STATES = ("fine", "worse", "unknown", "first")
 
 
 def own_state(report):
-    """What a comparison says of a run on the base branch. Runs that disagree with each other leave it open."""
+    """What a comparison says of a run on the base branch. Runs that disagree with each other leave it open. Another
+    lock gives None: this run is then the first one with its lock."""
     states, codes = set(report["claims"].values()), {item["code"] for item in report["reasons"]}
-    undecided = states & {"unknown", "not_comparable"} or "runs_disagree" in codes
+    if "lock_changed" in codes:
+        return None
+    undecided = states & {"unknown", "not_comparable", "not_compared"} or "runs_disagree" in codes
     return "worse" if "worse" in states else "unknown" if undecided else "fine"
 
 
@@ -1948,7 +1954,7 @@ def check_gate(st):
     if code not in (0, 3):
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
     report_path = out_dir()/f"tallylock-{name}-gate.json"
-    blocks = missing_baseline_blocks(st, inp, baseline)
+    blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data.get("changed"))
     unknown = [item for item in data.get("earlier_unknown", []) if item != data["plan_id"]]
     if unknown:
         # Finding 3: an earlier plan whose head this repository cannot resolve counts as earlier and unknown.
@@ -1989,10 +1995,12 @@ def push_state(st, data, context):
         # As good as another run of this commit says no more than that run could say of itself.
         state = theirs
     else:
-        state = found[0] or ("unknown" if older and older["reason"] else "first")
-    commit = ((older if found[0] == state else same or older) or {}).get("commit")
+        state = found[0] or ("unknown" if older and older.get("reason") else "first")
+    commit = ((older if found[0] == state else same) or {}).get("commit")
     if commit:
         st.update(own=[state, commit])
+    if found == [None, None] and older and older["kind"] == "branch":
+        st.update(new_lock=older["commit"])
     return {"state": state, "commit": commit}
 
 
@@ -2048,6 +2056,15 @@ def missing_baseline_blocks(st, policy, baseline):
         st.note("branch_not_found")
         return []
     return [baseline["reason"]]
+
+
+def old_lock_blocks(raw, baseline, changed):
+    """A pull request that leaves the lock alone cannot have caused a change of the lock: the base branch did, and its
+    run with the new lock is not there yet. on-lock-change is for a pull request's own change, so it does not count."""
+    if baseline["kind"] != "branch" or {"the lock", "the workflow file"} & set(changed or ()):
+        return []
+    report = parsed_report(raw) or {}
+    return ["baseline_old_lock"] * any(item["code"] == "lock_changed" for item in report.get("reasons", []))
 
 
 # What a branch baseline said of itself when it was recorded, when that was not good.
@@ -2120,7 +2137,11 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
         report["reasons"] = reasons + [
             {"code": code, "severity": "block", "claim": None, "detail": SENTENCES[code]} for code in blocks]
         lines = "".join(f"- Blocked: `{code}`. {SENTENCES[code]}\n" for code in blocks)
-        text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
+        if gate == "pass":
+            text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines.rstrip()}", text, count=1)
+        else:
+            first, _, rest = text.partition("\n")
+            text = f"{first}\n\n{lines.rstrip()}\n{rest}"
         if gate == "pass" and trust:
             said = f"{trust[0]} {BLOCKED_TRUST}"
             text = text.replace(trust[0], said, 1)
@@ -2248,6 +2269,9 @@ def check_summary(st):
                  "first": "not clearly worse, and nothing was recorded before that"}
         notes.append(f"Compared with this branch's baseline before it, at commit {data['own'][1][:8]}: "
                      f"{words[data['own'][0]]}. Pull requests that use this run as their baseline will say so.")
+    if data.get("new_lock"):
+        notes.append(f"The lock changed since this branch's baseline before it, at commit {data['new_lock'][:8]}, so "
+                     "this run was not compared with that one. It is the first baseline with the new lock.")
     newer = passed_over(data.get("baseline") or {})
     if newer and verdict_of(data, report) == "blocked":
         first, rest = text.split("\n", 1)
@@ -2873,7 +2897,7 @@ def comment_gate(st):
                       run_context(env("GITHUB_SHA"), baseline, inp["rule"]), options)
     if result.returncode not in (0, 3):
         raise Stop(5, None, "TallyLock could not run the gate. See the step log.")
-    blocks = missing_baseline_blocks(st, inp, baseline)
+    blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data["changed"])
     st.update(verdict="blocked" if blocks or result.returncode == 3 else "pass", blocks=blocks, made_in=made_in)
 
 

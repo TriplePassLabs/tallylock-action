@@ -9,6 +9,7 @@
   outputs with the same defaults;
 - the README pins every action to one full commit, and each of its workflow jobs has the permissions and the
   conditions the design needs;
+- the CI runs each part of the two long tests, once;
 - on a release tag of the action, the requirements files hold final versions of TallyLock only. A beta is fine on a
   branch and on a tag such as v2.0.0-beta.1. Try a tag before you push it:
   GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v2.0.0 python3 test/static_check.py
@@ -142,6 +143,16 @@ if readme.exists():
     uses = [block for block in blocks if "\njobs:\n" in block]
     check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
           "README: every job of the two workflows has a time limit")
+
+
+# A part of a long test that no job names would never run in the CI.
+ci = (ROOT/".github"/"workflows"/"test.yml").read_text(encoding="utf-8")
+for test in ("tb_branch", "tc_comment"):
+    text = (ROOT/"test"/f"{test}.py").read_text(encoding="utf-8")
+    parts = re.findall(r'"([a-z]+)": ', re.search(r"^    parts = \{(.*?)\}", text, re.S | re.M).group(1))
+    job = next(item for item in re.split(r"\n  (?=[a-z]+:\n)", ci) if f"test/{test}.py" in item)
+    named = re.search(r"^        parts:\n((?:          - .*\n)+)", job, re.M).group(1).replace(" - ", " ").split()
+    check(parts and sorted(named) == sorted(parts), f"test.yml runs each part of {test}.py once")
 
 
 def shipped(folder):

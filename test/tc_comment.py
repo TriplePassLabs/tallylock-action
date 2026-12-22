@@ -381,16 +381,17 @@ def review(report, venv):
 def own_states(report, action):
     """What a run on the base branch says of itself, from its comparison with the baseline before its commit, that with
     another run of its commit, and what the other run said of itself. And which run of a commit stands first."""
-    one, two, gate_run = "a" * 40, "b" * 40, action.gate_run
+    one, two, gate_run, kept = "a" * 40, "b" * 40, action.gate_run, {}
 
-    class Nothing:
-        def update(self, **_):
-            pass
+    class Kept:
+        def update(self, **values):
+            kept.update(values)
 
     def answer(*args):
         claim = args[5]["says"]
-        found = {"claims": {"pass_rate": {"open": "unclear", "noise": "unclear"}.get(claim, claim)},
-                 "reasons": [{"code": "claim_unclear"}, {"code": "runs_disagree"}] if claim == "open" else []}
+        codes = {"open": ["claim_unclear", "runs_disagree"], "lock": ["lock_changed"]}.get(claim, [])
+        found = {"claims": {"pass_rate": {"open": "unclear", "noise": "unclear", "lock": "not_compared"}.get(
+            claim, claim)}, "reasons": [{"code": code} for code in codes]}
         return subprocess.CompletedProcess([], 0, json.dumps(found).encode(), b"")
     first, gone = ({"kind": "branch_missing", "reason": reason} for reason in (None, "baseline_expired"))
     action.gate_run = answer
@@ -404,15 +405,20 @@ def own_states(report, action):
             (first, None, None, "first", None), (gone, None, None, "unknown", None),
             (first, "not_worse", "first", "first", two), (gone, "not_worse", "fine", "fine", two),
             (gone, "not_worse", "unknown", "unknown", two), (gone, "open", "worse", "worse", two),
+            ("lock", None, None, "first", None), ("lock", "not_worse", "first", "first", two),
+            ("lock", "worse", "fine", "worse", two), ("lock", "open", "fine", "unknown", two),
+            ("not_compared", None, None, "unknown", one),
             ({"kind": "unknown"}, "not_worse", "fine", "unknown", None),
             ("not_worse", {"kind": "unknown"}, None, "unknown", None)):
         before = [older if isinstance(older, dict) else {"kind": "branch", "commit": one, "says": older},
                   same if isinstance(same, dict) or not same else
                   {"kind": "branch", "commit": two, "says": same, "state": theirs}]
-        found = action.push_state(Nothing(), {"inputs": {"name": "release"}, "before": before, "tallylock": "",
-                                              "receipt": "", "candidate": one}, {})
+        kept.clear()
+        found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": before, "tallylock": "",
+                                           "receipt": "", "candidate": one}, {})
         report.check(f"a run on main: {older} next to the commit before, {same} next to a run that said {theirs}",
-                     found == {"state": state, "commit": commit}, str(found))
+                     found == {"state": state, "commit": commit}
+                     and ("new_lock" in kept) == (older == "lock" and not same), f"{found} {kept}")
     action.gate_run = gate_run
     order = [("push", 1, "fine"), ("schedule", 1, "unknown"), ("push", 2, "fine"), ("push", 1, "worse"),
              ("workflow_dispatch", 1, "first"), ("workflow_dispatch", 1, "unknown"), ("schedule", 2, "worse")]
@@ -473,7 +479,7 @@ def hostile(report, venv):
             project.make_lock()
             refused = False
         except RuntimeError as error:
-            refused = "case ID rule" in str(error)
+            refused = "Give each case a short name or a number" in str(error)
         report.check(f"TallyLock refuses the case name {name[:30]!r}", refused)
     h.sh(["git", "checkout", "-q", "--", "evals"], cwd=project.repo)
     project.record(300)
