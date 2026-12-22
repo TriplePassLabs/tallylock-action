@@ -1375,9 +1375,11 @@ def artifact_files(data, name):
 OWN_STATES = ("fine", "worse", "unknown", "first")
 
 
-def own_state(claims):
-    states = set(claims.values())
-    return "worse" if "worse" in states else "unknown" if states & {"unknown", "not_comparable"} else "fine"
+def own_state(report):
+    """What a comparison says of a run on the base branch. Runs that disagree with each other leave it open."""
+    states, codes = set(report["claims"].values()), {item["code"] for item in report["reasons"]}
+    undecided = states & {"unknown", "not_comparable"} or "runs_disagree" in codes
+    return "worse" if "worse" in states else "unknown" if undecided else "fine"
 
 
 def gate_files(plan, name):
@@ -1896,7 +1898,7 @@ def push_state(st, data, context):
         result = gate_run(st, data["tallylock"], data["receipt"], inp, inp["name"], before, None, data["candidate"],
                           context, [])
         try:
-            return own_state(json.loads(result.stdout)["claims"]) if result.returncode in (0, 3) else "unknown"
+            return own_state(json.loads(result.stdout)) if result.returncode in (0, 3) else "unknown"
         except (ValueError, KeyError, TypeError, AttributeError):
             return "unknown"
     state, commit = against(older), (older or {}).get("commit")
