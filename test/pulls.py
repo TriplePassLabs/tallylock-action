@@ -240,6 +240,13 @@ class Project:
         """A push, a scheduled run or a manual run on a branch, which records a baseline."""
         return self.check(self.push_event(run_id, attempt, ref=ref, sha=sha, event=event), inputs, env, dirty)
 
+    def again(self, run_id, **more):
+        """A person runs a run again. As on GitHub, only the artifact of the newest attempt is listed after that."""
+        before = [item["id"] for item in self.kept("artifacts.json", []) if item["run"] == run_id]
+        result = self.record(run_id, attempt=2, **more)
+        self.keep("artifacts.json", [item for item in self.kept("artifacts.json", []) if item["id"] not in before])
+        return result
+
     def comment(self, github, inputs=None, env=None, label="comment", before=None):
         job = self.job(label, github["GITHUB_RUN_ID"], github["GITHUB_RUN_ATTEMPT"], github, env)
         if before:

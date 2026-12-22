@@ -359,6 +359,8 @@ def review(report, venv):
                  in body and "first baseline" not in body and result.outputs["verdict"] == "blocked",
                  f"{result!r} {body}")
 
+    disagree(report, venv)
+
     # A merge queue, and inputs that do not match a check.
     calls = len((project.gh/"calls.log").read_text().splitlines())
     result = project.comment(project.group_event(topic.head, 530))
@@ -374,6 +376,91 @@ def review(report, venv):
     body = project.comments()[-1]["body"]
     report.check("when the runs of main cannot be read there is no answer (exit 2)", result.code == 2
                  and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
+
+
+def own_states(report, action):
+    """What a run on the base branch says of itself, from its comparison with the baseline before its commit, that with
+    another run of its commit, and what the other run said of itself. And which run of a commit stands first."""
+    one, two, gate_run = "a" * 40, "b" * 40, action.gate_run
+
+    class Nothing:
+        def update(self, **_):
+            pass
+
+    def answer(*args):
+        claim = args[5]["says"]
+        found = {"claims": {"pass_rate": {"open": "unclear", "noise": "unclear"}.get(claim, claim)},
+                 "reasons": [{"code": "claim_unclear"}, {"code": "runs_disagree"}] if claim == "open" else []}
+        return subprocess.CompletedProcess([], 0, json.dumps(found).encode(), b"")
+    first, gone = ({"kind": "branch_missing", "reason": reason} for reason in (None, "baseline_expired"))
+    action.gate_run = answer
+    for older, same, theirs, state, commit in (
+            ("not_worse", None, None, "fine", one), ("noise", None, None, "fine", one),
+            ("open", None, None, "unknown", one), ("worse", None, None, "worse", one),
+            ("not_worse", "not_worse", "worse", "fine", one), ("not_worse", "worse", "fine", "worse", two),
+            ("not_worse", "open", "fine", "unknown", two), ("open", "not_worse", "fine", "unknown", one),
+            ("open", "open", "fine", "unknown", one), ("open", "open", "worse", "worse", two),
+            ("open", "not_worse", "worse", "worse", two), ("worse", "open", "fine", "worse", one),
+            (first, None, None, "first", None), (gone, None, None, "unknown", None),
+            (first, "not_worse", "first", "first", two), (gone, "not_worse", "fine", "fine", two),
+            (gone, "not_worse", "unknown", "unknown", two), (gone, "open", "worse", "worse", two),
+            ({"kind": "unknown"}, "not_worse", "fine", "unknown", None),
+            ("not_worse", {"kind": "unknown"}, None, "unknown", None)):
+        before = [older if isinstance(older, dict) else {"kind": "branch", "commit": one, "says": older},
+                  same if isinstance(same, dict) or not same else
+                  {"kind": "branch", "commit": two, "says": same, "state": theirs}]
+        found = action.push_state(Nothing(), {"inputs": {"name": "release"}, "before": before, "tallylock": "",
+                                              "receipt": "", "candidate": one}, {})
+        report.check(f"a run on main: {older} next to the commit before, {same} next to a run that said {theirs}",
+                     found == {"state": state, "commit": commit}, str(found))
+    action.gate_run = gate_run
+    order = [("push", 1, "fine"), ("schedule", 1, "unknown"), ("push", 2, "fine"), ("push", 1, "worse"),
+             ("workflow_dispatch", 1, "first"), ("workflow_dispatch", 1, "unknown"), ("schedule", 2, "worse")]
+    places = [action.standing({"event": event, "attempt": attempt, "state": state}) for event, attempt, state in order]
+    report.check("which run of a commit stands first", places == sorted(set(places)), str(places))
+
+
+def disagree(report, venv):
+    """One very bad run of the baseline hides three broken cases (N-8c of the gate's rule, its vector
+    baseline-run-far-below)."""
+    project = pulls.Project(WORK, "disagree", venv)
+    project.commit("the workflow, and a failed case costs nothing", edit=project.workflow, failed_cost=0)
+    five = {"repeat": "5"}
+    project.record(540, inputs=five, env={"FIXTURE_BAD_SEED": "3"})
+    lower = project.pull(fail=SIX[:3])
+
+    def told(run_id, inputs=None):
+        event = project.pull_event(lower, run_id)
+        check = project.check(event, {**five, **(inputs or {})})
+        done = project.comment(event, inputs)
+        body = project.comments()[-1]["body"]
+        return check, done, visible(body).splitlines()[0], body
+
+    words = "the baseline runs disagree with each other"
+    check, done, line, body = told(541)
+    ok = (check.code == 0 and check.outputs["pass-rate"] == "unclear" and not check.outputs["reasons"]
+          and check.summary.startswith(f"## TallyLock release check: passed, {words}.\n")
+          and done.outputs["verdict"] == "pass" and line == f"### TallyLock (release): {words}, check passed"
+          and "- Warning: `runs_disagree`" in check.summary and "No claim got worse" not in body
+          and "The baseline is from run 540, started by a push." in body)
+    report.check("a bad baseline run that hides a drop is the first line, in the summary and the comment", ok,
+                 f"{check!r} {check.summary[:1200]} {done!r} {body}")
+    check, done, line, body = told(542, {"on-unclear": "block"})
+    ok = (check.code == 3 and check.outputs["reasons"] == "claim_unclear" and "some runs disagree" in check.log
+          and check.summary.startswith(f"## TallyLock release check: blocked, {words}.\n")
+          and done.outputs["verdict"] == "blocked" and line == f"### TallyLock (release): {words}, check blocked")
+    report.check("on-unclear: block blocks it, and the annotation says why", ok, f"{check!r} {check.log[-900:]} {body}")
+
+    # The push run is run again. GitHub then lists the artifact of attempt 2 only.
+    project.record(540, inputs=five, attempt=2)
+    items = project.kept("artifacts.json", [])
+    items.remove(next(item for item in items if item["run"] == 540))
+    project.keep("artifacts.json", items)
+    check, done, line, body = told(543)
+    report.check("when main is recorded again, the drop shows", check.code == 3 and check.outputs["reasons"]
+                 == "claim_worse" and line
+                 == "### TallyLock (release): worse, against a baseline started by hand, check blocked"
+                 and "The baseline is from run 540, attempt 2, started by hand." in body, f"{check!r} {done!r} {body}")
 
 
 def hostile(report, venv):
@@ -687,7 +774,8 @@ def pieces(report, venv):
                      action.shown_safely(head + text + "\n", "release") is safe)
     report.check("a text with another first line is unsafe", not action.shown_safely("hello\n", "release"))
     for answer in ("worse than the anchor", "not enough runs", "the cost is not known", "the runs disagree with each "
-                   "other", "a real drop, inside your tolerance", "better overall, but 1 case broke",
+                   "other", "the baseline runs disagree with each other", "the anchor runs disagree with each other",
+                   "a real drop, inside your tolerance", "better overall, but 1 case broke",
                    "no clear change overall, but 12 cases now always need a human"):
         for ending, heading in (("passed", "passed"), ("blocked", "blocked")):
             text = f"### TallyLock (release): {answer}, check {ending}\n\nThe text.\n"
@@ -711,6 +799,7 @@ def pieces(report, venv):
         at = {"kind": "branch", "run": 110, "attempt": attempt, "event": event, "commit": commit, "state": "fine"}
         shown = action.answer_text(state, {**data, "baseline": at})[2]
         report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
+    own_states(report, action)
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),
@@ -752,10 +841,10 @@ def pieces(report, venv):
     except action.Stop as stop:
         stopped = stop.code
     report.check("a job that never gets a quiet moment stops with exit 5", stopped == 5, str(stopped))
-    at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "run": 7, "state": "fine"}
+    at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "run": 7, "attempt": 1, "event": "push",
+          "state": "fine"}
     for word, more, changed, expected in (
             ("better", {}, [], "better"), ("better", {"state": "first"}, [], "better"),
-            ("better", {"state": None}, [], "better"),
             ("better", {"state": "worse"}, [], "better, against a baseline that had itself got worse at aaaaaaaa"),
             *((word, {"state": "worse"}, [], f"{word}, against a baseline that had itself got worse at aaaaaaaa")
               for word in ("no clear change", "not enough runs", "worse than the anchor",
@@ -763,10 +852,18 @@ def pieces(report, venv):
             ("no clear change", {"state": "worse", "behind": 1}, ["the lock"], "this pull request changes the check "
              "itself, against a baseline that had itself got worse at aaaaaaaa, baseline 1 commit older than the base"),
             ("not compared", {"state": "worse"}, [], "not compared"),
-            ("no clear change", {"state": "unknown"}, [], "no clear change"),
-            ("better", {"state": "unknown"}, [],
-             "better, against a baseline that could not be compared itself at aaaaaaaa"),
-            ("worse", {"state": "worse"}, [], "worse"),
+            *((word, {"state": "unknown"}, [], f"{word}, against a baseline that could not be compared itself at "
+               "aaaaaaaa") for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
+                                        "the baseline runs disagree with each other")),
+            ("worse", {"state": "worse"}, [], "worse"), ("worse", {"state": "unknown"}, [], "worse"),
+            ("worse", {"attempt": 2}, [], "worse, against a baseline started by hand"),
+            ("better", {"event": "workflow_dispatch"}, [], "better, against a baseline started by hand"),
+            ("no clear change", {"attempt": 2, "state": "worse"}, [], "no clear change, against a baseline started by "
+             "hand that had itself got worse at aaaaaaaa"),
+            ("not compared", {"attempt": 2, "state": "unknown"}, [], "not compared"),
+            *((word, {}, ["the lock"], f"{word}, and this pull request changes the check itself")
+              for word in ("a real drop, inside your tolerance", "the runs disagree with each other", "not compared",
+                           "the baseline runs disagree with each other", "not enough runs", "the cost is not known")),
             ("no clear change", {"behind": 3}, [], "no clear change, baseline 3 commits older than the base"),
             ("no clear change overall, but 1 case broke", {}, ["the lock"],
              "this pull request changes the check itself, and 1 case broke"),
