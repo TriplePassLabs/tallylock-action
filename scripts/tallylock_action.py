@@ -51,7 +51,8 @@ PASS_HEADING = re.compile(r"^## TallyLock release check: passed[^\n]*$", re.M)
 HEADING = re.compile(r"^(## TallyLock release check: (?:passed|blocked), )([a-z][a-z0-9 ,]*)\.$", re.M)
 BLOCKED_HEADING = "## TallyLock release check: blocked."
 BLOCKED_TRUST = "It blocks for the reason named here as Blocked."
-STAMPED = ("stamped", "partial")
+# What tallylock says of a service whose timestamp is there and checked: asked for just now, or before.
+STAMPED = ("stamped", "unchanged")
 
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
 CHECK_INPUTS = {
@@ -59,7 +60,7 @@ CHECK_INPUTS = {
     "setup": "", "dataset": "", "max-attempts": "100", "baseline": "release",
     "baseline-prereleases": "false",
     "on-no-baseline": "first-only", "allow-unknown": "", "on-lock-change": "block", "on-tolerance-widen": "block",
-    "max-failed-runs": "0", "on-identical": "", "require-timestamp": "true",
+    "max-failed-runs": "0", "on-identical": "", "require-timestamp": "auto",
     "require-immutable-baseline": "auto", "anchor-baseline": "", "rule": "noise", "on-unclear": "warn",
     "min-detectable": "0.10", "score-direction": "", "score-tolerance": "0", "on-command-change": "block",
     "on-dataset-unknown": "warn", "on-earlier-blocked": "warn",
@@ -184,6 +185,8 @@ NOTES = {
     "s8_null": "Store continuity was not checked: the baseline's gate report records no store tip (it was made "
                "without a ledger store).",
     "s8_missing": "Store continuity was not checked: the baseline release carries no gate report for this gate.",
+    "no_timestamp": "No timestamp service gave a usable answer in time, so this receipt file has no checked timestamp. "
+                    "That does not block here. Only a release needs one.",
     "store_new": "There is no ledger store branch yet. The store job of this run starts it.",
     "store_none": "ledger-store is none: nothing is restored or stored, so a re-run starts from the ledger "
                   "committed in the repository.",
@@ -671,7 +674,12 @@ def parse_policy(values):
         raise bad("max-failed-runs")
     policy["max_failed_runs"] = int(values["max-failed-runs"])
     policy["on_identical"] = choice(values, "on-identical", ("", "note", "warn", "block")) or None
-    policy["require_timestamp"] = boolean(values, "require-timestamp")
+    stamp = choice(values, "require-timestamp", ("auto", "true", "false"))
+    # The receipt file of a release goes out into the world, so it has to show when its runs were made. Nothing that a
+    # check of a pull request decides depends on that, and an outage of the timestamp services must not block one.
+    optional = baseline == "branch" or env("GITHUB_EVENT_NAME") in MERGES
+    policy["require_timestamp"] = stamp == "true" or stamp == "auto" and not optional
+    policy["timestamp_optional"] = stamp == "auto" and optional
     policy["require_immutable_baseline"] = choice(values, "require-immutable-baseline", ("auto", "true", "false"))
     anchor = values["anchor-baseline"].strip()
     if anchor:
@@ -1820,8 +1828,7 @@ def check_record(st):
         if "replay_prior_unavailable" in message:
             raise Stop(5, "replay_prior_unavailable", SENTENCES["replay_prior_unavailable"])
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
-    instant = report.get("instant") if isinstance(report.get("instant"), dict) else {}
-    st.update(plan_id=plan_id, run_code=code, instant=instant.get("state"))
+    st.update(plan_id=plan_id, run_code=code, stamped=one_stamp(report))
     if tampered:
         raise Stop(5, None, "The eval wrote to the runner's workflow command files. The writes were undone and "
                             "the check stopped.")
@@ -1857,19 +1864,25 @@ def file_command_restore(snapshot):
     return changed
 
 
+def one_stamp(report):
+    """Whether a timestamp service stamped the newest run. The gate needs one stamp, whatever the other services do."""
+    instant = report.get("instant") if isinstance(report, dict) else None
+    tokens = instant.get("tsas") if isinstance(instant, dict) else None
+    return any(isinstance(item, dict) and item.get("state") in STAMPED for item in tokens or ())
+
+
 def check_timestamp(st):
     data = st.load()
     inp = data["inputs"]
-    if not inp["require_timestamp"] or not inp["tsa"] or data.get("instant") in STAMPED:
+    if not inp["require_timestamp"] or not inp["tsa"] or data.get("stamped"):
         return
+    # Without --tsa, refresh asks TallyLock's own services, and the user may have chosen others for a reason.
+    services = [item for url in inp["tsa_urls"] for item in ("--tsa", url)]
     for wait in (10, 30, 90):
         time.sleep(wait)
-        _, report = tallylock_json(data["tallylock"], ["refresh", "--plan", data["plan_id"]])
+        _, report = tallylock_json(data["tallylock"], ["refresh", "--plan", data["plan_id"], *services])
         plans = report.get("plans") if isinstance(report, dict) else None
-        state = (plans[0].get("instant") or {}).get("state") if isinstance(plans, list) and plans and isinstance(
-            plans[0], dict) else None
-        if state in STAMPED:
-            st.update(instant=state)
+        if isinstance(plans, list) and plans and one_stamp(plans[0]):
             return
 
 
@@ -1957,6 +1970,9 @@ def check_gate(st):
     code = result.returncode
     if code not in (0, 3):
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
+    time_row = ((parsed_report(result.stdout) or {}).get("candidate") or {}).get("time")
+    if inp["timestamp_optional"] and inp["tsa"] and time_row != "checked":
+        st.note("no_timestamp")
     report_path = out_dir()/f"tallylock-{name}-gate.json"
     blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data.get("changed"))
     unknown = [item for item in data.get("earlier_unknown", []) if item != data["plan_id"]]

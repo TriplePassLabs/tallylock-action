@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import sys
 import time
 import warnings
@@ -1172,6 +1173,49 @@ def removed(report, venv):
                  str(state))
 
 
+def stamps(report, venv):
+    """No timestamp service answers here. A pull request goes on without them and does not wait. A release does not."""
+    project = pulls.Project(WORK, "stamps", venv)
+    note = project.repo/"notes.txt"
+    project.commit("the workflow", edit=project.workflow)
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    auto = {"require-timestamp": "auto"}
+    down = {**auto, "tsa": "true", "tsa-urls": f"http://127.0.0.1:{port}/"}
+    said = "so this receipt file has no checked timestamp. That does not block here. Only a release needs one."
+    # Where a timestamp is required, the action asks again after 10, 30 and 90 seconds.
+    started = time.monotonic()
+    first = project.record(860, inputs=down)
+    report.check("main's run is recorded at once, and its summary says that the timestamp is missing", first.code == 0
+                 and said in first.summary and time.monotonic() - started < 120, f"{first!r} {first.summary[-900:]}")
+    event = project.pull_event(project.pull(edit=lambda: note.write_text("a change\n")), 861)
+    started = time.monotonic()
+    result = project.check(event, down)
+    project.comment(event, auto)
+    body = project.comments()[-1]["body"]
+    report.check("a pull request passes without a timestamp and does not wait for one", result.code == 0
+                 and said in result.summary and "no_timestamp" not in reasons(result)
+                 and time.monotonic() - started < 120 and "no clear change, check passed" in body
+                 and "timestamp" not in body, f"{result!r} {reasons(result)} {result.summary[-900:]} {body}")
+    group = project.group_event(project.pull(edit=lambda: note.write_text("in the queue\n")).head, 862)
+    off = {**auto, "tsa": "false"}
+    for case, github, given, code, blocks in (
+            ("a merge queue needs none either", group, off, 0, ""),
+            ("nor does a pull request that is compared with releases", event, {**off, "baseline": "release"}, 0, ""),
+            ("require-timestamp: true needs one everywhere", event, {**off, "require-timestamp": "true"}, 3,
+             "no_timestamp"),
+            ("a check without baseline: branch and outside a pull request needs one, as a release does",
+             project.push_event(863), {**STORED, **off}, 3, "no_timestamp")):
+        result = project.check(github, given)
+        report.check(case, result.code == code and result.outputs["reasons"] == blocks and said not in result.summary
+                     and gate_report(result)["policy"]["require_timestamp"] is bool(code),
+                     f"{result!r} {result.summary}")
+    result = project.check(event, {**down, "require-timestamp": "false"})
+    report.check("require-timestamp: false passes without a word", result.code == 0 and said not in result.summary,
+                 f"{result!r} {result.summary[-900:]}")
+
+
 def plain(report, venv):
     project = pulls.Project(WORK, "plain", venv)
     score = {**NO_LOCK, **PLAIN, "dataset": "evals/names.json"}
@@ -1213,7 +1257,8 @@ def main():
     venv = pulls.make_venv(WORK)
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
-             "history": history, "anchor": anchor, "added": added, "removed": removed, "plain": plain}
+             "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
+             "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

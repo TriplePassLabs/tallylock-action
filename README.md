@@ -295,6 +295,8 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - Results identical to an earlier run's are a note, not a warning, unless you set `on-identical`.
 - TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
 - New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
+- `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when the timestamp services do not answer.
+- Fixed: when a timestamp was missing, v1 asked TallyLock's own two services again, even if `tsa-urls` named others. It also waited for every service, although one timestamp is enough.
 - A check of a pull request no longer reads the ledger store. The store is for releases.
 - `baseline` is `release` by default. It means the same as v1's `release:previous`, which still works.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
@@ -381,7 +383,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 5. The baseline is found (see [Baselines](#baselines)).
 6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` each commit may add files and append lines to a ledger, nothing else, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan must be in the store. The stored plans are put into the working tree. TallyLock checks and merges those of this commit; the others are copied as they are. Pull requests, merge queues and `baseline: branch` skip this step.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
-8. A missing RFC 3161 timestamp is requested again up to three times.
+8. Where a timestamp is required and no service gave one, the same services are asked again up to three times. One timestamp is enough.
 9. The receipt file is exported, never with outputs, and verified.
 10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too, so no stored report says `pass` for a check that blocked.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
@@ -520,7 +522,7 @@ All inputs are strings.
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
-| `require-timestamp` | `true` | The plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged |
+| `require-timestamp` | `auto` | `auto`, `true` or `false`: the plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged. `auto` asks that of a release only. With `baseline: branch`, on a pull request and in a merge queue, a missing one is a note in the summary |
 | `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
 | `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
 | `rule` | `noise` | `noise` blocks what run-to-run noise does not explain. `exact` is v1's rule: any drop beyond the tolerance blocks |
@@ -584,7 +586,7 @@ Reason codes the action adds itself (the rest come from `tallylock gate`): `base
 | `on-tolerance-widen` | `block` | Same value as the check |
 | `max-failed-runs` | `0` | Same value as the check |
 | `on-identical` | (empty) | Same value as the check |
-| `require-timestamp` | `true` | Same value as the check |
+| `require-timestamp` | `auto` | Same value as the check |
 | `require-immutable-baseline` | `auto` | Same value as the check |
 | `anchor-baseline` | (empty) | Same value as the check |
 | `rule` | `noise` | Same value as the check |
@@ -631,7 +633,7 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `on-tolerance-widen` | `block` | Same value as the check |
 | `max-failed-runs` | `0` | Same value as the check |
 | `on-identical` | (empty) | Same value as the check |
-| `require-timestamp` | `true` | Same value as the check |
+| `require-timestamp` | `auto` | Same value as the check |
 | `require-immutable-baseline` | `auto` | Same value as the check |
 | `anchor-baseline` | (empty) | Same value as the check |
 | `rule` | `noise` | Same value as the check |

@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -376,6 +377,40 @@ def review(report, venv):
     body = project.comments()[-1]["body"]
     report.check("when the runs of main cannot be read there is no answer (exit 2)", result.code == 2
                  and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
+
+
+def asks_again(report, action):
+    """When no service gave a timestamp for a release, the same services are asked again, and one is enough."""
+    calls, waits, answers, real = [], [], [], (action.tallylock_json, action.time)
+
+    def asked(tool, args):
+        calls.append(args)
+        return 0, {"plans": [{"instant": {"state": "pending", "tsas": [{"state": state} for state in answers.pop(0)]}}]}
+    action.tallylock_json, action.time = asked, types.SimpleNamespace(sleep=waits.append)
+
+    class Kept:
+        def load(self):
+            return {"tallylock": "tallylock", "plan_id": "a" * 64, "stamped": stamped, "inputs": inputs}
+    try:
+        for case, urls, needed, stamped, answers, waited in (
+                ("both services of the user, until one answers", ["https://one.example/tsr", "https://two.example"],
+                 True, False, [["failed", "failed"], ["pending", "stamped"]], [10, 30]),
+                ("TallyLock's own services", [], True, False, [["failed", "unchanged"]], [10]),
+                ("three times at most", [], True, False, [["failed"], ["failed"], ["pending"]], [10, 30, 90]),
+                ("nobody, when one has answered", [], True, True, [], []),
+                ("nobody, when no timestamp is required", [], False, False, [], [])):
+            calls.clear(), waits.clear()
+            inputs = {"require_timestamp": needed, "tsa": True, "tsa_urls": urls}
+            action.check_timestamp(Kept())
+            wanted = ["refresh", "--plan", "a" * 64, *(item for url in urls for item in ("--tsa", url))]
+            report.check(f"a missing timestamp: the action asks {case}", waits == waited and calls == [
+                wanted] * len(waited), f"{waits} {calls}")
+    finally:
+        action.tallylock_json, action.time = real
+    found = [action.one_stamp({"instant": instant}) for instant in (
+        {"state": "pending", "tsas": [{"state": "stamped"}, {"state": "pending"}]}, {"state": "failed", "tsas": []},
+        {"state": "failed", "tsas": [{"state": "failed"}]}, {"state": "not_requested"}, None)]
+    report.check("a run counts as stamped when one service has answered", found == [True] + [False] * 4, str(found))
 
 
 def own_states(report, action):
@@ -839,6 +874,20 @@ def pieces(report, venv):
     source = Path(h.sh([venv/"bin"/"python", "-c", "import tallylock.gate as gate; print(gate.__file__)"])).read_text()
     codes = set(re.findall(r'^        "([a-z_]+)": ', source.split("sentences = {")[1].split("\n    }\n")[0], re.M))
     left = codes - set(action.SENTENCES)
+    needs, usual = {}, os.environ.get("GITHUB_EVENT_NAME", "")
+    for event, baseline in (("push", "release"), ("workflow_dispatch", "release:v1.0.0"), ("push", "file:a.json"),
+                            ("push", "branch"), ("schedule", "branch"), ("pull_request", "branch"),
+                            ("pull_request", "release"), ("merge_group", "none")):
+        os.environ["GITHUB_EVENT_NAME"] = event
+        needs[event, baseline] = [action.parse_policy({**action.POLICY_INPUTS, "baseline": baseline,
+                                                       "require-timestamp": value})["require_timestamp"]
+                                  for value in ("auto", "true", "false")]
+    release = [key for key, value in needs.items() if value == [True, True, False]]
+    report.check("auto needs a timestamp for a release only, and true and false always win", release == [
+        ("push", "release"), ("workflow_dispatch", "release:v1.0.0"), ("push", "file:a.json")] and all(
+        value == [False, True, False] for key, value in needs.items() if key not in release), str(needs))
+    os.environ["GITHUB_EVENT_NAME"] = usual
+    asks_again(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
         "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "drop_within_tolerance",
         "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"}, str(sorted(left)))
@@ -950,9 +999,8 @@ def main():
     report = h.Report("T-C")
     parts = {"pieces": pieces, "readme": readme, "life": life, "review": review, "hostile": hostile,
              "trouble": trouble}
-    wanted = os.environ.get("PARTS", " ".join(parts)).split()
-    venv = pulls.make_venv(WORK) if wanted != ["pieces"] else None
-    for name in wanted:
+    venv = pulls.make_venv(WORK)
+    for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()
 

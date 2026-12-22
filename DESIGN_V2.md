@@ -21,7 +21,7 @@ The ledger store plays no part in any of this. Checks of pull requests and merge
 
 ## Inputs and outputs
 
-New on the check, with the same defaults on `comment` and `attach`, which must get the same values: `rule` (`noise`), `on-unclear` (`warn`), `min-detectable` (`0.10`), `score-direction` (empty), `score-tolerance` (`0`), `on-command-change` (`block`), `on-dataset-unknown` (`warn`). On the check and `comment`: `dataset` (empty). `repeat` is 5 by default and at least 3 in gate mode. `on-identical` is empty by default, so the gate decides: `note`, or `warn` with `rule: exact`. `baseline` takes `release` (default, the same as `release:previous`), `branch`, `release:<tag>`, `file:<path>`, `none`. New check outputs: `score`, `baseline-commit`. `comment` also takes `name`, `lock`, `check-result` (required: `${{ needs.check.result }}`), `tallylock-version`, `token`; it outputs `verdict` (`pass`, `blocked`, `error`) and `comment-url`. Only TallyLock 0.3.0 or later: older versions do not know the options, `rule: exact` gives their rule, and v1 stays for them.
+New on the check, with the same defaults on `comment` and `attach`, which must get the same values: `rule` (`noise`), `on-unclear` (`warn`), `min-detectable` (`0.10`), `score-direction` (empty), `score-tolerance` (`0`), `on-command-change` (`block`), `on-dataset-unknown` (`warn`). On the check and `comment`: `dataset` (empty). `repeat` is 5 by default and at least 3 in gate mode. `on-identical` is empty by default, so the gate decides: `note`, or `warn` with `rule: exact`. `require-timestamp` is `auto` by default: see [Timestamps](#timestamps). `baseline` takes `release` (default, the same as `release:previous`), `branch`, `release:<tag>`, `file:<path>`, `none`. New check outputs: `score`, `baseline-commit`. `comment` also takes `name`, `lock`, `check-result` (required: `${{ needs.check.result }}`), `tallylock-version`, `token`; it outputs `verdict` (`pass`, `blocked`, `error`) and `comment-url`. Only TallyLock 0.3.0 or later: older versions do not know the options, `rule: exact` gives their rule, and v1 stays for them.
 
 ## The branch baseline
 
@@ -41,6 +41,12 @@ New on the check, with the same defaults on `comment` and `attach`, which must g
 ## The ledger store, for releases
 
 Releases keep the store, and v1's rules for it. New: the history check reads git's own differences. Under `.tallylock/plans/` a commit may add files and append lines to `ledger.jsonl`, nothing else. A gate report must be called `gates/<run>-<attempt>-<name>.json`, without leading zeros and with a valid gate name, so each run and attempt has at most one report for a gate and plan. No store commit may have more than one parent. `store` uses no `gates/` folder from the artifact, writes only its own report, and refuses a report that names another run, event, ref or commit. TallyLock checks and merges only the stored plans a run may extend; the others are copied, so a check does not get slower with every release.
+
+## Timestamps
+
+`require-timestamp` is `auto` by default: a timestamp is required for a release, and not with `baseline: branch`, on a pull request or in a merge queue. There GitHub's own record says which run made a receipt and when, and nothing that the check decides depends on the timestamp. With `true`, an outage of both services would block every pull request. When the timestamp is missing, the job summary says so. The comment does not, because it changes nothing there. The receipt file of a release leaves GitHub and has to show when its runs were made, so it keeps v1's rule.
+
+One service is enough. When none answered, `tallylock refresh` asks again after 10, 30 and 90 seconds, always the same services. v1 left out `--tsa` there, so it asked TallyLock's own two services whatever `tsa-urls` said, and it waited until every service had answered.
 
 ## The comment
 
@@ -80,6 +86,7 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 | Someone publishes a weak release as anchor | The same people. Immutable releases keep an old receipt from being replaced; the anchor only ever adds a second comparison |
 | Forks | Read-only token: the same text goes to the job summary and the job succeeds. `pull_request_target` is refused |
 | Private repositories | Read with the job's token; the comment goes only where the pull request is readable |
+| A timestamp service is down | One of two is enough. Without both, a pull request goes on and its summary says so, and a release blocks |
 | API errors, stalls | Reads three times, 5 and 15 seconds apart; a time limit on every command |
 
 ## Not defended

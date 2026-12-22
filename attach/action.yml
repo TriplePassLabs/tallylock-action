@@ -68,9 +68,9 @@ inputs:
     required: false
     default: ''
   require-timestamp:
-    description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token. Same value as the check: attach re-runs the gate with it.'
+    description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token. auto needs one for a release only, not for a pull request. Same value as the check: attach re-runs the gate with it.'
     required: false
-    default: 'true'
+    default: 'auto'
   require-immutable-baseline:
     description: 'auto, true or false. auto requires an immutable baseline release when the repository has immutable releases on. Same value as the check: attach re-runs the gate with it.'
     required: false
