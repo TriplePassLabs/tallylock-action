@@ -1,4 +1,5 @@
 """T-4: the ledger store on a local bare remote, through check, store and attach, with a stand-in gh.
+rule: exact: these are the v1 behaviors, which v2 keeps.
 
 Usage: python3 test/t4_store.py [WORK_DIR]
 """
@@ -13,10 +14,10 @@ import harness as h  # noqa: E402
 
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"t4"
 BASE = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT, "tsa": "false",
-        "require-timestamp": "false", "repeat": "2"}
+        "require-timestamp": "false", "repeat": "3", "rule": "exact"}
 BRANCH = "tallylock-ledger"
 # attach re-runs the gate with the same policy inputs as the check.
-ATTACH_POLICY = {"require-timestamp": "false"}
+ATTACH_POLICY = {"require-timestamp": "false", "rule": "exact"}
 
 
 class Timeline:
@@ -53,7 +54,7 @@ class Timeline:
             self.venv = job.temp/"tallylock-venv"
         empty = self.base/"empty"
         empty.mkdir(exist_ok=True)
-        store = self.job("store", run_id, attempt, tag).run("store/action.yml", empty)
+        store = self.job("store", run_id, attempt, tag, repo).run("store/action.yml", empty)
         attach = None
         if check.outputs.get("verdict") == "pass" and not check.failed and not store.failed:
             attach = self.job("attach", run_id, attempt, tag).run(
@@ -103,7 +104,7 @@ def main():
     plan_a = check.outputs.get("plan-id", "")
     tip1 = store.outputs.get("tip", "")
     ok = (check.code == 0 and (gate.get("no_baseline") or {}).get("value") == "first_adoption" and tip1 == t.tip()
-          and len(t.show(f".tallylock/plans/{plan_a}/ledger.jsonl").splitlines()) == 2
+          and len(t.show(f".tallylock/plans/{plan_a}/ledger.jsonl").splitlines()) == 3
           and f".tallylock/plans/{plan_a}/gates/1001-1-release.json" in t.files()
           and any(path.endswith("/stdout.log") for path in t.files()))
     report.check("first store (first adoption, full content in a private repository)", ok,
@@ -148,8 +149,8 @@ def main():
     rerun, store2, attach2 = t.cycle("v0.2.0", 1002, attempt=2)
     ledger_b = t.show(f".tallylock/plans/{plan_b}/ledger.jsonl").splitlines() if plan_b else []
     history = h.sh(["git", "rev-list", "--first-parent", t.tip()], cwd=t.bare).split()
-    ok = (first_blocked and rerun.code == 3 and rerun.outputs.get("plan-id") == plan_b and len(ledger_b) == 4
-          and "4 runs" in rerun.outputs.get("claim-set", "") and len(history) == 3 and attach2 is None
+    ok = (first_blocked and rerun.code == 3 and rerun.outputs.get("plan-id") == plan_b and len(ledger_b) == 6
+          and "6 runs" in rerun.outputs.get("claim-set", "") and len(history) == 3 and attach2 is None
           and "Store continuity: the store tip recorded with the baseline release is an ancestor" in rerun.summary)
     report.check("append: a re-run restores the store and adds attempts (sticky worst)", ok,
                  f"{check!r} {rerun!r} lines={len(ledger_b)} commits={len(history)}")
@@ -244,7 +245,7 @@ def main():
     files = p.files()
     redacted = [path for path in files if path.endswith("/redacted.json")]
     ok = (check.code == 0 and not any(path.endswith(("stdout.log", "stderr.log", "1-export.json")) for path in files)
-          and len(redacted) == 2 and "redacted content (public repository)" in store.summary)
+          and len(redacted) == 3 and "redacted content (public repository)" in store.summary)
     report.check("public repository stores a redacted plan (no stdout.log in the branch)", ok,
                  f"{check!r} {store!r} {files}")
     uploaded = [path.relative_to(p.base).as_posix() for path in (p.base/"artifacts-2001-1").rglob("*")
@@ -257,7 +258,7 @@ def main():
     third, store3, _ = p.cycle("v0.1.0", 2001, attempt=3)
     redacted = [path for path in p.files() if path.endswith("/redacted.json")]
     ok = (rerun.outputs.get("reasons") == "no_baseline" and third.outputs.get("reasons") == "no_baseline"
-          and len(redacted) == 6 and not store2.failed and not store3.failed)
+          and len(redacted) == 9 and not store2.failed and not store3.failed)
     report.check("redacted appends pass the history check (re-run after its own release: not_found)", ok,
                  f"{rerun!r} {third!r} redacted={len(redacted)}")
     return report.finish()

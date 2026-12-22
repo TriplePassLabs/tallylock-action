@@ -36,11 +36,11 @@ inputs:
     required: false
     default: ''
   baseline:
-    description: 'release:previous, release:<tag>, file:<path> or none. Same value as the check: attach re-runs the gate with it.'
+    description: 'release, release:<tag>, file:<path> or none. Same value as the check: attach re-runs the gate with it.'
     required: false
-    default: 'release:previous'
+    default: 'release'
   baseline-prereleases:
-    description: 'Whether release:previous may pick a prerelease. Same value as the check: attach re-runs the gate with it.'
+    description: 'Whether baseline: release may pick a prerelease. Same value as the check: attach re-runs the gate with it.'
     required: false
     default: 'false'
   on-no-baseline:
@@ -79,6 +79,34 @@ inputs:
     description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass. Same value as the check: attach re-runs the gate with it.'
     required: false
     default: ''
+  rule:
+    description: 'noise or exact. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'noise'
+  on-unclear:
+    description: 'warn or block. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'warn'
+  min-detectable:
+    description: 'The largest loss you are willing to miss, as a share. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: '0.10'
+  score-direction:
+    description: 'higher, lower or empty. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: ''
+  score-tolerance:
+    description: 'How far the mean plain score may move the wrong way. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: '0'
+  on-command-change:
+    description: 'block or accept. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'block'
+  on-dataset-unknown:
+    description: 'warn or block. Same value as the check: attach re-runs the gate with it.'
+    required: false
+    default: 'warn'
   allow-dirty:
     description: 'Record even with changed tracked files; the gate then only warns. Same value as the check: attach re-runs the gate with it.'
     required: false
@@ -129,6 +157,13 @@ runs:
         TL_REQUIRE_TIMESTAMP: ${{ inputs.require-timestamp }}
         TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
         TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
+        TL_RULE: ${{ inputs.rule }}
+        TL_ON_UNCLEAR: ${{ inputs.on-unclear }}
+        TL_MIN_DETECTABLE: ${{ inputs.min-detectable }}
+        TL_SCORE_DIRECTION: ${{ inputs.score-direction }}
+        TL_SCORE_TOLERANCE: ${{ inputs.score-tolerance }}
+        TL_ON_COMMAND_CHANGE: ${{ inputs.on-command-change }}
+        TL_ON_DATASET_UNKNOWN: ${{ inputs.on-dataset-unknown }}
         TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
         TL_SIGN: ${{ inputs.sign }}
         TL_SIGN_PRIVATE_REPOSITORY: ${{ inputs.sign-private-repository }}

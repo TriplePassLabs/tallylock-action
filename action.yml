@@ -1,5 +1,5 @@
 name: TallyLock release check
-description: Run the locked eval under TallyLock and block the release when a claim is worse than in the last release.
+description: Run your AI eval on pull requests and releases, and block when it got worse by more than run-to-run noise.
 author: TriplePassLabs
 branding:
   icon: lock
@@ -7,7 +7,7 @@ branding:
 
 inputs:
   mode:
-    description: 'gate or record. record records, exports and verifies, and never compares or blocks.'
+    description: 'gate or record. record records, exports and verifies, and never compares or blocks. With baseline: branch, a push to a branch is always recorded.'
     required: false
     default: 'gate'
   name:
@@ -15,7 +15,7 @@ inputs:
     required: false
     default: 'release'
   lock:
-    description: 'Path of the tallylock.lock.v1 file in the repository. Required in gate mode.'
+    description: 'Path of the tallylock.lock.v1 file in the repository. Gate mode needs it, or score-direction.'
     required: false
     default: ''
   command:
@@ -27,9 +27,9 @@ inputs:
     required: false
     default: ''
   repeat:
-    description: 'Attempts per check, 1 to 20.'
+    description: 'Runs per check, 1 to 20, and at least 3 in gate mode.'
     required: false
-    default: '1'
+    default: '5'
   configs:
     description: 'Newline-separated config files, each passed as --config.'
     required: false
@@ -38,16 +38,20 @@ inputs:
     description: 'Path passed as --setup.'
     required: false
     default: ''
+  dataset:
+    description: 'The test set file, passed as --dataset, so a changed test set shows. For plain scores.'
+    required: false
+    default: ''
   max-attempts:
     description: 'Passed as --max-attempts (part of the plan identity).'
     required: false
     default: '100'
   baseline:
-    description: 'release:previous, release:<tag>, file:<path> or none.'
+    description: 'release (the previous release), branch (the stored plan of the pull request''s base branch), release:<tag>, file:<path> or none.'
     required: false
-    default: 'release:previous'
+    default: 'release'
   baseline-prereleases:
-    description: 'Whether release:previous may pick a prerelease.'
+    description: 'Whether baseline: release may pick a prerelease.'
     required: false
     default: 'false'
   on-no-baseline:
@@ -83,9 +87,37 @@ inputs:
     required: false
     default: 'auto'
   anchor-baseline:
-    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass.'
+    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass. With baseline: branch and nothing here, the last release is used when it can be compared.'
     required: false
     default: ''
+  rule:
+    description: 'noise blocks what run-to-run noise does not explain. exact is the rule of TallyLock 0.2: any drop beyond the tolerance blocks.'
+    required: false
+    default: 'noise'
+  on-unclear:
+    description: 'warn or block: a claim that looks worse, but not by more than noise.'
+    required: false
+    default: 'warn'
+  min-detectable:
+    description: 'The largest loss you are willing to miss, as a share. A check that could not see that much blocks with too_few_runs.'
+    required: false
+    default: '0.10'
+  score-direction:
+    description: 'higher or lower: compare the plain score of an eval without a lock, and which way is better.'
+    required: false
+    default: ''
+  score-tolerance:
+    description: 'How far the mean plain score may move the wrong way.'
+    required: false
+    default: '0'
+  on-command-change:
+    description: 'block or accept: a plain score made by another command than the baseline''s.'
+    required: false
+    default: 'block'
+  on-dataset-unknown:
+    description: 'warn or block: a plain score whose plan does not record the test set.'
+    required: false
+    default: 'warn'
   on-earlier-blocked:
     description: 'warn or block: earlier blocked plans since the baseline.'
     required: false
@@ -135,14 +167,17 @@ outputs:
     description: 'Space-separated reason codes of severity block, in G order'
     value: ${{ steps.final.outputs.reasons }}
   pass-rate:
-    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    description: 'worse, unclear, not_worse, unknown, not_comparable, not_compared or disabled'
     value: ${{ steps.final.outputs.pass-rate }}
   cost:
-    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    description: 'worse, unclear, not_worse, unknown, not_comparable, not_compared or disabled'
     value: ${{ steps.final.outputs.cost }}
   interventions:
-    description: 'worse, not_worse, unknown, not_comparable, not_compared or disabled'
+    description: 'worse, unclear, not_worse, unknown, not_comparable, not_compared or disabled'
     value: ${{ steps.final.outputs.interventions }}
+  score:
+    description: 'worse, unclear, not_worse, unknown, not_comparable, not_compared or disabled, for a plain score'
+    value: ${{ steps.final.outputs.score }}
   plan-id:
     description: 'The candidate plan ID, 64 hex'
     value: ${{ steps.final.outputs.plan-id }}
@@ -156,11 +191,14 @@ outputs:
     description: 'The candidate''s claim set line, up to 1000 characters'
     value: ${{ steps.final.outputs.claim-set }}
   gate-report:
-    description: 'Absolute path of the tallylock.release-gate.v1 file'
+    description: 'Absolute path of the gate report: tallylock.release-gate.v2, or v1 with rule: exact'
     value: ${{ steps.final.outputs.gate-report }}
   baseline-tag:
     description: 'The baseline release tag, or empty'
     value: ${{ steps.final.outputs.baseline-tag }}
+  baseline-commit:
+    description: 'The commit the baseline was recorded at, or empty'
+    value: ${{ steps.final.outputs.baseline-commit }}
   baseline-sha256:
     description: 'The baseline file''s SHA-256, or empty'
     value: ${{ steps.final.outputs.baseline-sha256 }}
@@ -182,6 +220,7 @@ runs:
         TL_REPEAT: ${{ inputs.repeat }}
         TL_CONFIGS: ${{ inputs.configs }}
         TL_SETUP: ${{ inputs.setup }}
+        TL_DATASET: ${{ inputs.dataset }}
         TL_MAX_ATTEMPTS: ${{ inputs.max-attempts }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
@@ -194,6 +233,13 @@ runs:
         TL_REQUIRE_TIMESTAMP: ${{ inputs.require-timestamp }}
         TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
         TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
+        TL_RULE: ${{ inputs.rule }}
+        TL_ON_UNCLEAR: ${{ inputs.on-unclear }}
+        TL_MIN_DETECTABLE: ${{ inputs.min-detectable }}
+        TL_SCORE_DIRECTION: ${{ inputs.score-direction }}
+        TL_SCORE_TOLERANCE: ${{ inputs.score-tolerance }}
+        TL_ON_COMMAND_CHANGE: ${{ inputs.on-command-change }}
+        TL_ON_DATASET_UNKNOWN: ${{ inputs.on-dataset-unknown }}
         TL_ON_EARLIER_BLOCKED: ${{ inputs.on-earlier-blocked }}
         TL_LEDGER_STORE_CONTENT: ${{ inputs.ledger-store-content }}
         TL_TSA: ${{ inputs.tsa }}
@@ -243,7 +289,7 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check restore
-    - name: Run the locked eval and record every attempt
+    - name: Run the eval and record every attempt
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}
@@ -271,7 +317,7 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check verify
-    - name: Gate the release
+    - name: Compare with the baseline
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}

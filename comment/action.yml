@@ -1,0 +1,188 @@
+name: TallyLock comment
+description: Post one comment on a pull request with the answer of the TallyLock check, and keep it up to date.
+author: TriplePassLabs
+
+inputs:
+  name:
+    description: 'The gate''s name, as given to the check. One comment per name.'
+    required: false
+    default: 'release'
+  baseline:
+    description: 'release, branch, release:<tag>, file:<path> or none. Same value as the check: comment decides again with it.'
+    required: false
+    default: 'release'
+  baseline-prereleases:
+    description: 'Whether baseline: release may pick a prerelease. Same value as the check.'
+    required: false
+    default: 'false'
+  on-no-baseline:
+    description: 'block, first-only or pass: what a missing baseline does. Same value as the check.'
+    required: false
+    default: 'first-only'
+  allow-unknown:
+    description: 'Comma list of claim types allowed to be unknown: pass_rate, cost, interventions. Same value as the check.'
+    required: false
+    default: ''
+  on-lock-change:
+    description: 'block or accept. Same value as the check.'
+    required: false
+    default: 'block'
+  on-tolerance-widen:
+    description: 'block or accept. Same value as the check.'
+    required: false
+    default: 'block'
+  max-failed-runs:
+    description: 'Most failed attempts the candidate plan may hold. Same value as the check.'
+    required: false
+    default: '0'
+  on-identical:
+    description: 'warn or block: candidate results identical to the baseline''s. Same value as the check.'
+    required: false
+    default: 'warn'
+  require-timestamp:
+    description: 'The candidate''s newest ledger head must carry a checked RFC 3161 token. Same value as the check.'
+    required: false
+    default: 'true'
+  require-immutable-baseline:
+    description: 'auto, true or false. Same value as the check.'
+    required: false
+    default: 'auto'
+  anchor-baseline:
+    description: 'release:<tag> of a fixed anchor release. Same value as the check.'
+    required: false
+    default: ''
+  rule:
+    description: 'noise. The exact rule writes no comment.'
+    required: false
+    default: 'noise'
+  on-unclear:
+    description: 'warn or block. Same value as the check.'
+    required: false
+    default: 'warn'
+  min-detectable:
+    description: 'The largest loss you are willing to miss, as a share. Same value as the check.'
+    required: false
+    default: '0.10'
+  score-direction:
+    description: 'higher, lower or empty. Same value as the check.'
+    required: false
+    default: ''
+  score-tolerance:
+    description: 'How far the mean plain score may move the wrong way. Same value as the check.'
+    required: false
+    default: '0'
+  on-command-change:
+    description: 'block or accept. Same value as the check.'
+    required: false
+    default: 'block'
+  on-dataset-unknown:
+    description: 'warn or block. Same value as the check.'
+    required: false
+    default: 'warn'
+  allow-dirty:
+    description: 'Tracked changes only warn. Same value as the check.'
+    required: false
+    default: 'false'
+  ledger-store:
+    description: 'branch or none. Same value as the check.'
+    required: false
+    default: 'branch'
+  ledger-branch:
+    description: 'The ledger store branch. Same value as the check.'
+    required: false
+    default: 'tallylock-ledger'
+  tallylock-version:
+    description: 'A TallyLock version this action ships a requirements file for. Empty uses the newest.'
+    required: false
+    default: ''
+  token:
+    description: 'The job''s own GITHUB_TOKEN, with contents: read and pull-requests: write.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  verdict:
+    description: 'pass, blocked or error, decided in this job'
+    value: ${{ steps.final.outputs.verdict }}
+  comment-url:
+    description: 'The comment, or empty when none was written'
+    value: ${{ steps.final.outputs.comment-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Preconditions and inputs
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_BASELINE: ${{ inputs.baseline }}
+        TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
+        TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}
+        TL_ALLOW_UNKNOWN: ${{ inputs.allow-unknown }}
+        TL_ON_LOCK_CHANGE: ${{ inputs.on-lock-change }}
+        TL_ON_TOLERANCE_WIDEN: ${{ inputs.on-tolerance-widen }}
+        TL_MAX_FAILED_RUNS: ${{ inputs.max-failed-runs }}
+        TL_ON_IDENTICAL: ${{ inputs.on-identical }}
+        TL_REQUIRE_TIMESTAMP: ${{ inputs.require-timestamp }}
+        TL_REQUIRE_IMMUTABLE_BASELINE: ${{ inputs.require-immutable-baseline }}
+        TL_ANCHOR_BASELINE: ${{ inputs.anchor-baseline }}
+        TL_RULE: ${{ inputs.rule }}
+        TL_ON_UNCLEAR: ${{ inputs.on-unclear }}
+        TL_MIN_DETECTABLE: ${{ inputs.min-detectable }}
+        TL_SCORE_DIRECTION: ${{ inputs.score-direction }}
+        TL_SCORE_TOLERANCE: ${{ inputs.score-tolerance }}
+        TL_ON_COMMAND_CHANGE: ${{ inputs.on-command-change }}
+        TL_ON_DATASET_UNKNOWN: ${{ inputs.on-dataset-unknown }}
+        TL_ALLOW_DIRTY: ${{ inputs.allow-dirty }}
+        TL_LEDGER_STORE: ${{ inputs.ledger-store }}
+        TL_LEDGER_BRANCH: ${{ inputs.ledger-branch }}
+        TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment pre
+    - name: Download the check's artifact
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: tallylock-${{ inputs.name }}
+        path: ${{ runner.temp }}/tallylock-comment/${{ inputs.name }}/artifact
+    - name: Install TallyLock from hash-pinned requirements
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment install
+    - name: Resolve the baseline and the anchor
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment resolve
+    - name: Compare the receipt with the baseline
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment gate
+    - name: Write the comment
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment post
+    - name: Write the job summary and set the outputs
+      id: final
+      if: always()
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/../scripts/run.sh" comment outputs

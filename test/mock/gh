@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""A stand-in for the GitHub CLI, for the offline tests (T-4). It answers only the calls the action makes.
+"""A stand-in for the GitHub CLI, for the offline tests. It answers only the calls the action makes.
 
 State lives in MOCK_GH_DIR: releases.json and assets/<release id>/<file>. MOCK_GH_GITDIR is the repository
 whose tags the commits endpoint resolves. MOCK_GH_PRIVATE says whether the repository is private,
 MOCK_GH_IMMUTABLE_SETTING is "true", "false" or "" (the setting cannot be read: HTTP 403), and
 MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published.
+
+Pull requests live in pulls.json ({number: head commit}) and comments in comments.json. MOCK_GH_PAGE is the page size
+of a comment list and MOCK_GH_LOGIN the login a new comment gets. faults.json is a list of {"call": "METHOD path
+prefix", "error": text, "times": n, "after": true when the call does its work and then fails}. race.json is a comment
+another job creates just before the next POST.
 """
 import fnmatch
 import json
@@ -49,10 +54,79 @@ def tick():
     return f"2026-12-01T00:{value // 60:02d}:{value % 60:02d}Z"
 
 
+def stored(name, default):
+    path = STATE/name
+    return json.loads(path.read_text()) if path.exists() else default
+
+
+def store(name, value):
+    (STATE/name).write_text(json.dumps(value, indent=1))
+
+
+def new_comment(comments, body, login):
+    number = max([item["id"] for item in comments] + [100]) + 1
+    user = {"login": login, "type": "Bot" if "[bot]" in login else "User"}
+    comments.append({"id": number, "body": body, "user": user,
+                     "html_url": f"https://github.invalid/{REPO}/pull/7#issuecomment-{number}"})
+    return comments[-1]
+
+
+def fault(call, after):
+    """The planned failure of this call, if it is due now."""
+    faults = stored("faults.json", [])
+    for item in faults:
+        if call.startswith(item["call"]) and item["times"] > 0 and bool(item.get("after")) == after:
+            item["times"] -= 1
+            store("faults.json", faults)
+            fail(item["error"])
+
+
+def talk(method, path, args):
+    """The pull request and comment endpoints."""
+    comments = stored("comments.json", [])
+    body = json.loads(Path(option(args, "--input")).read_text())["body"] if "--input" in args else None
+    if body is not None and len(body) > 65536:
+        fail("gh: Validation Failed: body is too long (maximum is 65536 characters) (HTTP 422)")
+    fault(f"{method} {path}", False)
+    if path.startswith("pulls/"):
+        head = stored("pulls.json", {}).get(path[len("pulls/"):])
+        if head is None:
+            fail("gh: Not Found (HTTP 404)")
+        answer = {"number": int(path[len("pulls/"):]), "head": {"sha": head}}
+    elif method == "GET":
+        size = int(os.environ.get("MOCK_GH_PAGE", "100"))
+        answer = [comments[index:index + size] for index in range(0, len(comments), size)] or [[]]
+    elif method == "POST":
+        race = stored("race.json", None)
+        if race:
+            (STATE/"race.json").unlink()
+            new_comment(comments, race, "github-actions[bot]")
+        answer = new_comment(comments, body, os.environ.get("MOCK_GH_LOGIN", "github-actions[bot]"))
+        store("comments.json", comments)
+    else:
+        found = next((item for item in comments if path == f"issues/comments/{item['id']}"), None)
+        if found is None:
+            fail("gh: Not Found (HTTP 404)")
+        if method == "DELETE":
+            comments.remove(found)
+            answer = None
+        else:
+            found["body"] = body
+            answer = found
+        store("comments.json", comments)
+    fault(f"{method} {path}", True)
+    if answer is None:
+        sys.exit(0)
+    out(answer)
+
+
 def api(args):
     if "-H" in args:
         index = args.index("-H")
         args = args[:index] + args[index + 2:]
+    if "-X" in args:
+        method, path = option(args, "-X"), args[args.index("-X") + 2]
+        talk(method, path.split("?")[0][len(f"repos/{REPO}/"):], args)
     flags = [item for item in args if item.startswith("--")]
     path = next(item for item in args if not item.startswith("--")).split("?")[0]
     releases = load()

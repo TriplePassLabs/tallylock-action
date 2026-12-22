@@ -1,9 +1,9 @@
 """Run the composite actions of this repository the way a runner does, without a runner.
 
 The steps, their `if:` conditions, their `env:` keys and the input defaults are read from action.yml,
-store/action.yml and attach/action.yml, so the tests run exactly the phases the actions run. Uploads and
-downloads of artifacts are copies into a folder. Workflow commands are read from the log as the runner reads
-them, including ::stop-commands::.
+store/action.yml, attach/action.yml and comment/action.yml, so the tests run exactly the phases the actions
+run. Uploads and downloads of artifacts are copies into a folder. Workflow commands are read from the log as the
+runner reads them, including ::stop-commands::.
 """
 import json
 import os
@@ -15,6 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT/"test"/"fixture"
+KINDS = {"action.yml": "check", "store/action.yml": "store", "attach/action.yml": "attach",
+         "comment/action.yml": "comment"}
 COMMAND = ["python3", "evals/run_eval.py", "--seed", "{seed}"]
 IMPORT = "deepeval-test-run-v1:.deepeval/.latest_run_full.json"
 GIT_ID = {"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
@@ -131,7 +133,7 @@ class Job:
         self.extra = extra_env or {}
 
     def run(self, action, cwd, inputs=None):
-        kind = {"action.yml": "check", "store/action.yml": "store", "attach/action.yml": "attach"}[action]
+        kind = KINDS[action]
         defaults, steps = parse_action(ROOT/action)
         values = {**defaults, **(inputs or {})}
         if values.get("token") is None:
@@ -206,12 +208,12 @@ class Job:
         return True
 
 
-def make_fixture(path):
-    """A git repository holding the fixture eval, with evals/lock.json, committed on main."""
+def make_fixture(path, source=None):
+    """A git repository holding a fixture eval, committed on main."""
     path = Path(path)
     if path.exists():
         shutil.rmtree(path)
-    shutil.copytree(FIXTURE, path)
+    shutil.copytree(source or FIXTURE, path)
     (path/".gitignore").write_text(".deepeval/\n.tallylock/\n__pycache__/\n")
     sh(["git", "init", "-q", "-b", "main"], cwd=path)
     sh(["git", "add", "-A"], cwd=path)

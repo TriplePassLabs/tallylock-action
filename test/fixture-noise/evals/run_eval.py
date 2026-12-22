@@ -1,0 +1,59 @@
+"""An eval whose results are written down in evals/model.json, for the tests of the noise rule and the comment.
+
+model.json holds "fail" (cases that fail in every run), "flaky" (cases that fail when the seed is odd) and "score".
+evals/names.json holds the case names. No network. FIXTURE_FAIL, a JSON list of case names, makes more cases fail:
+a re-run of one commit can then give another result, as a flaky model does. --plain prints a score line instead of
+writing a DeepEval test run.
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", required=True)
+    parser.add_argument("--out", default=".deepeval/.latest_run_full.json")
+    parser.add_argument("--plain", action="store_true")
+    parser.add_argument("--other", action="store_true", help="changes nothing but the command")
+    args = parser.parse_args()
+    model = json.loads((HERE/"model.json").read_text(encoding="utf-8"))
+    if model.get("crash") or os.environ.get("FIXTURE_CRASH"):
+        sys.exit("the eval crashed")
+    if args.plain:
+        # A little noise that depends on the seed only: 0.000, 0.002 or 0.004.
+        print(f"tallylock: score={model['score'] + int(args.seed) % 3 * 0.002:.3f}")
+        return 0
+    names = json.loads((HERE/"names.json").read_text(encoding="utf-8"))
+    failing = {*model["fail"], *json.loads(os.environ.get("FIXTURE_FAIL", "[]"))}
+    if int(args.seed) % 2:
+        failing |= set(model["flaky"])
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    rows = []
+    for order, name in enumerate(names):
+        ok = name not in failing
+        rows.append({
+            "name": name, "input": f"case {order}", "actualOutput": "yes" if ok else "no", "expectedOutput": "yes",
+            "tokenCost": 0.001, "flaky": False, "success": ok, "order": order, "runDuration": 0.0,
+            "evaluationCost": 0.0,
+            "metricsData": [{"name": "Exact Match", "threshold": 1.0, "success": ok, "score": 1.0 if ok else 0.0,
+                             "strictMode": False, "flaky": False, "evaluationCost": 0.0}]})
+    passed = sum(row["success"] for row in rows)
+    print(f"{passed} of {len(names)} cases passed (seed {args.seed}).")
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run = f"{commit[:12]} seed {args.seed} run {os.environ.get('GITHUB_RUN_ID')}.{os.environ.get('GITHUB_RUN_ATTEMPT')}"
+    out.write_text(json.dumps({
+        "testCases": rows, "conversationalTestCases": [], "metricsScores": [], "identifier": f"fixture {run}",
+        "testPassed": passed, "testFailed": len(names) - passed, "runDuration": 0.0, "evaluationCost": 0.0}),
+        encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

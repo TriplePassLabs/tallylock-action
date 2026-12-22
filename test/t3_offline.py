@@ -1,6 +1,7 @@
 """T-3: offline scenarios of the check on a fixture repository made in RUNNER_TEMP.
 
-Timestamps off (tsa: false, require-timestamp: false), no ledger store, a committed file: baseline.
+Timestamps off (tsa: false, require-timestamp: false), no ledger store, a committed file: baseline. rule: exact: these
+are the v1 behaviors, which v2 keeps. The noise rule is tested in tb_branch.py and tc_comment.py.
 Usage: python3 test/t3_offline.py [WORK_DIR]
 """
 import json
@@ -14,7 +15,7 @@ import harness as h  # noqa: E402
 
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"t3"
 BASE = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT, "tsa": "false",
-        "require-timestamp": "false", "ledger-store": "none", "repeat": "2"}
+        "require-timestamp": "false", "ledger-store": "none", "repeat": "3", "rule": "exact"}
 CLASSIC = json.dumps(["python3", "evals/run_eval.py", "--seed", "{seed}", "--classic"])
 MASK = "::add-mask::"
 

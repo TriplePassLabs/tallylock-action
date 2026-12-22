@@ -1,0 +1,453 @@
+"""T-C: the pull request comment, offline, with a stand-in gh.
+
+Usage: python3 test/tc_comment.py [WORK_DIR]
+"""
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import harness as h  # noqa: E402
+import pulls  # noqa: E402
+
+WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"tc"
+SIX = [f"case-{number:02d}" for number in range(10, 16)]
+MARKER = "<!-- tallylock-action comment: release -->"
+BOT = "github-actions[bot]"
+HOSTILE = ["@org/team please look", "[click](https://evil.example/x)", "`tick` and ``two``", "ends with a tick `",
+           "<img src=x onerror=alert(1)>", "https://evil.example/plain", "www.evil.example", "a | b | c",
+           "&#64;org/team", "\\`@org/team\\`", "<!-- tallylock-action earlier -->", "#1 and GH-1", "~~~",
+           "```@org/team", "`@org/team`"]
+# TallyLock takes no such case ID at all, so they reach a comment neither from a lock nor from a receipt.
+REFUSED = ["line one\nline two\n# heading", "right to left \u202e txet \u2066x\u2069", "\u200bzero width", "x" * 400,
+           " space first"]
+
+
+def visible(body):
+    """The comment without its two hidden lines."""
+    return body.split("\n", 2)[2]
+
+
+def outside(body):
+    """Text of the comment that Markdown does not show as code, by the CommonMark rule for code spans."""
+    lines = []
+    for line in body.splitlines():
+        out, index = "", 0
+        while index < len(line):
+            if line[index] == "\\" and index + 1 < len(line) and not line[index + 1].isalnum():
+                index += 2
+                continue
+            ticks = re.match(r"`+", line[index:])
+            if ticks:
+                size = len(ticks.group())
+                rest = line[index + size:]
+                close = next((item for item in re.finditer(r"`+", rest) if len(item.group()) == size), None)
+                if close:
+                    index += size + close.end()
+                    continue
+                out += ticks.group()
+                index += size
+                continue
+            out += line[index]
+            index += 1
+        lines.append(out)
+    return "\n".join(lines)
+
+
+def load_action():
+    spec = importlib.util.spec_from_file_location("tallylock_action", h.ROOT/"scripts"/"tallylock_action.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def life(report, venv):
+    """Create, update, re-run, order."""
+    project = pulls.Project(WORK, "life", venv)
+    topic = project.pull(fail=SIX)
+    event = project.pull_event(topic, 90)
+    project.check(event)
+    result = project.comment(event)
+    text = project.comments()[0]["body"] if project.comments() else ""
+    ok = (result.code == 0 and "not compared, check passed" in visible(text).splitlines()[0]
+          and "holds no usable plan of the base branch" in text and "release of any kind" not in text)
+    report.check("no baseline yet: the comment says what is missing", ok, f"{result!r} {text}")
+    (project.gh/"comments.json").unlink()
+
+    project.record(100)
+    base = h.sh(["git", "rev-parse", "main"], cwd=project.repo)
+    planted = [{"id": 11, "body": f"{MARKER}\nmine now", "user": {"login": "somebody", "type": "User"}},
+               {"id": 12, "body": f"Look: {MARKER}", "user": {"login": BOT, "type": "Bot"}},
+               {"id": 13, "body": "<!-- tallylock-action comment: release2 -->\nother gate", "user": {
+                   "login": BOT, "type": "Bot"}},
+               {"id": 14, "body": f"{MARKER} \nnot exactly", "user": {"login": "other-app[bot]", "type": "Bot"}}]
+    (project.gh/"comments.json").write_text(json.dumps(planted))
+    event = project.pull_event(topic, 200)
+    red = project.check(event)
+    result = project.comment(event)
+    now = project.comments()
+    body = now[-1]["body"]
+    first = visible(body).splitlines()[0]
+    ok = (red.code == 3 and result.code == 0 and result.outputs["verdict"] == "blocked"
+          and first == "### TallyLock (release): worse, check blocked" and body.startswith(MARKER + "\n")
+          and f"commit {base[:8]}, the merge base" in body and f"commit {topic.head[:8]}" in body
+          and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1)" in body
+          and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1#artifacts)" in body
+          and "- `case-10`" in body and "only as honest as that code" in body
+          and result.outputs["comment-url"].endswith(str(now[-1]["id"])))
+    report.check("a worse pull request: verdict first, broken cases, baseline commit, links to receipt and run", ok,
+                 f"{red!r} {result!r} {body}")
+    report.check("comments of other people, of other bots and of another gate are left alone, marker or not",
+                 now[:4] == planted and len(now) == 5, json.dumps(now)[:900])
+    report.check("the job summary has the same answer", first in result.summary and "- `case-10`" in result.summary,
+                 result.summary[:400])
+    print("----- the comment -----\n" + body + "\n-----------------------", flush=True)
+
+    # A new push to the pull request: the same comment, updated.
+    topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("fixed\n"))
+    event = project.pull_event(topic, 201)
+    project.check(event)
+    result = project.comment(event)
+    now = project.comments()
+    body = now[-1]["body"]
+    ok = (result.code == 0 and len(now) == 5 and "no clear change, check passed" in visible(body).splitlines()[0]
+          and f"commit {topic.head[:8]}" in body and "Other answers for this commit" not in body
+          and len(project.calls("POST")) == 2)
+    report.check("a new commit updates the same comment instead of adding one", ok, f"{result!r} {body}")
+
+    # A red result, then a re-run of the same run that passes.
+    topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("flaky\n"))
+    event = project.pull_event(topic, 210)
+    project.check(event, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    project.comment(event)
+    event = project.pull_event(topic, 210, attempt=2)
+    project.check(event)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    ok = ("check passed" in visible(body).splitlines()[0] and "Other answers for this commit: 1, 1 blocked." in body
+          and "- worse, check blocked: [run 210, attempt 1](https://github.invalid/owner/demo/actions/runs/210/"
+              "attempts/1)" in body)
+    report.check("a re-run that passes keeps the earlier red answer as a line", ok, f"{result!r} {body}")
+
+    # Another commit, then back to the red one: the answers for it are still known.
+    other = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("in between\n"))
+    event = project.pull_event(other, 211)
+    project.check(event)
+    project.comment(event)
+    between = project.comments()[-1]["body"]
+    project.head(topic)
+    event = project.pull_event(topic, 212)
+    project.check(event)
+    project.comment(event)
+    body = project.comments()[-1]["body"]
+    ok = "Other answers" not in between and "Other answers for this commit: 2, 1 blocked." in body
+    report.check("going back to an earlier commit brings its earlier answers back", ok, f"{between}\n{body}")
+
+    # Runs that finish out of order, on one commit: 221 is done first, then 220 with a red answer.
+    topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("order\n"))
+    newer, older = project.pull_event(topic, 221), project.pull_event(topic, 220)
+    project.check(newer)
+    project.comment(newer)
+    before = project.comments()[-1]["body"]
+    project.check(older, env={"FIXTURE_FAIL": json.dumps(SIX)})
+    result = project.comment(older)
+    body = project.comments()[-1]["body"]
+    ok = (visible(body).splitlines()[0] == visible(before).splitlines()[0] and "runs/221/attempts/1#artifacts" in body
+          and "- worse, check blocked: [run 220, attempt 1]" in body and result.outputs["verdict"] == "blocked")
+    report.check("an older run that finishes last adds a line and does not replace the newer answer", ok,
+                 f"{result!r} {body}")
+
+    # The head moved while this run was busy.
+    before = project.comments()
+    newest = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("moved on\n"))
+    calls = len(project.calls("PATCH")) + len(project.calls("POST"))
+    event = project.pull_event(topic, 230)
+    project.check(event)
+    result = project.comment(event)
+    ok = (result.code == 0 and project.comments() == before and result.outputs["comment-url"] == ""
+          and len(project.calls("PATCH")) + len(project.calls("POST")) == calls
+          and "newer head commit than the one checked here" in result.summary)
+    report.check("nothing is written when the head is no longer the checked commit", ok, f"{result!r} {result.summary}")
+
+    # The check made nothing: the comment must not keep an old answer for the new commit.
+    event = project.pull_event(newest, 240)
+    crashed = project.check(event, env={"FIXTURE_CRASH": "1"})
+    shutil.rmtree(project.base/"artifacts-240", ignore_errors=True)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    ok = (crashed.failed and result.code == 0 and result.outputs["verdict"] == "error"
+          and visible(body).splitlines()[0] == "### TallyLock (release): no answer, check did not complete"
+          and f"commit {newest.head[:8]}" in body)
+    report.check("a check that left no receipt gives a comment without an answer", ok, f"{crashed!r} {result!r} {body}")
+
+    # Attempt 2 whose check made no receipt still finds the artifact of attempt 1. Attempt 1 left no comment.
+    event = project.pull_event(newest, 250)
+    project.check(event)
+    event = project.pull_event(newest, 250, attempt=2)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    ok = ("The receipt is from attempt 1 of this run." in body
+          and "Attempts of this run that left no answer here: 1." in body)
+    report.check("a receipt of an earlier attempt is named, and so is an attempt without an answer", ok,
+                 f"{result!r} {body}")
+
+    # A person edited the hidden line.
+    now = project.comments()
+    now[-1]["body"] = now[-1]["body"].replace("answers: shown=", "answers: shown=x")
+    (project.gh/"comments.json").write_text(json.dumps(now))
+    event = project.pull_event(newest, 260)
+    project.check(event)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    report.check("a hidden line that cannot be read counts as no earlier answers", result.code == 0
+                 and len(project.comments()) == 5 and "Other answers" not in body, f"{result!r} {body}")
+
+
+def hostile(report, venv):
+    """Case names and artifacts made to do harm."""
+    names = [*HOSTILE, *(f"case-{number:03d}" for number in range(1, 81))]
+    project = pulls.Project(WORK, "hostile", venv, names=names)
+    for name in REFUSED:
+        (project.repo/"evals"/"names.json").write_text(json.dumps([name]))
+        try:
+            project.make_lock()
+            refused = False
+        except RuntimeError as error:
+            refused = "case ID rule" in str(error)
+        report.check(f"TallyLock refuses the case name {name[:30]!r}", refused)
+    h.sh(["git", "checkout", "-q", "--", "evals"], cwd=project.repo)
+    project.record(300)
+    topic = project.pull(fail=[*HOSTILE, *(f"case-{number:03d}" for number in range(10, 71))])
+    event = project.pull_event(topic, 301)
+    red = project.check(event)
+    result = project.comment(event)
+    body = project.comments()[-1]["body"]
+    rest = outside(visible(body)).replace("](https://github.invalid/owner/demo/actions/runs/301/attempts/1", "](")
+    listed = [line for line in visible(body).splitlines() if line.startswith("- `")]
+    found = pulls.gate_report(red)
+    count = found["compare"]["pass_rate"]["broken"]["count"] if found.get("compare") else None
+    ok = (red.code == 3 and result.outputs["verdict"] == "blocked" and "worse, check blocked" in body
+          and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest))
+    report.check("hostile case names stay inside code spans: no mention, link, HTML, heading or new line", ok,
+                 f"{result!r}\n{rest}\n=====\n{body}")
+    report.check("76 broken cases: ten are listed, the rest is counted, and the comment is short", count == 76
+                 and len(listed) == 10 and "- and 66 more" in body and len(body) < 8000,
+                 f"{count} {len(listed)} {len(body)} {body[-900:]}")
+    print("----- hostile names -----\n" + body + "\n-------------------------", flush=True)
+
+    # The artifact of a hostile check. The comment reads the one receipt file and nothing else.
+    artifact = project.base/"artifacts-301"/"tallylock-release"
+    keep = project.base/"kept"
+    shutil.copytree(artifact, keep)
+    receipt = next(artifact.glob("*.tallylock.json"))
+    gate = artifact/"tallylock-release-gate.json"
+
+    def with_artifact(edit, label, run_id, pull=topic):
+        shutil.rmtree(artifact)
+        shutil.copytree(keep, artifact)
+        edit()
+        shutil.copytree(artifact, project.base/f"artifacts-{run_id}"/"tallylock-release", symlinks=True)
+        return project.comment(project.pull_event(pull, run_id), label=label), project.comments()[-1]["body"]
+
+    def forge_pass():
+        value = json.loads(gate.read_text())
+        value.update(verdict="pass", code=0, reasons=[], claims={key: "not_worse" for key in value["claims"]})
+        gate.write_text(json.dumps(value))
+    result, body = with_artifact(forge_pass, "forged", 302)
+    report.check("a forged gate report changes nothing: the comment decides from the receipt",
+                 "worse, check blocked" in visible(body).splitlines()[0], f"{result!r} {body}")
+    result, body = with_artifact(lambda: shutil.copyfile(receipt, artifact/"tallylock-release-00000000.tallylock.json"),
+                                 "two", 303)
+    report.check("two receipt files: neither is read", "no answer" in visible(body).splitlines()[0]
+                 and "exactly one receipt file" in body and result.code == 0, f"{result!r} {body}")
+
+    def link_job(job):
+        # The runner's download never makes links. Should one appear, it is not followed.
+        folder = job.temp/"tallylock-comment"/"release"/"artifact"
+        folder.mkdir(parents=True)
+        (folder/receipt.name).symlink_to("/etc/passwd")
+    result = project.comment(project.pull_event(topic, 304), label="link", before=link_job)
+    body = project.comments()[-1]["body"]
+    report.check("a link in place of the receipt is not followed", "no answer" in visible(body).splitlines()[0]
+                 and "root:" not in body + result.summary, f"{result!r} {body}")
+    result, body = with_artifact(lambda: receipt.write_text("{\"format\": \"<img src=x>\"}"), "garbage", 305)
+    report.check("a broken receipt blocks", "check blocked" in visible(body).splitlines()[0] and "<img" not in body
+                 and result.outputs["verdict"] == "blocked", f"{result!r} {body}")
+
+    # A good receipt of another commit.
+    good = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("good\n"))
+    project.check(project.pull_event(good, 310))
+    bad = project.pull(fail=HOSTILE)
+    shutil.copytree(project.base/"artifacts-310"/"tallylock-release",
+                    project.base/"artifacts-311"/"tallylock-release")
+    result = project.comment(project.pull_event(bad, 311))
+    body = project.comments()[-1]["body"]
+    report.check("a receipt of another commit blocks", "check blocked" in visible(body).splitlines()[0]
+                 and result.state.get("verdict") == "blocked", f"{result!r} {body}")
+
+    # A planted plan of the base branch in the store, rewritten: the comment says so, whatever the check says.
+    tip = project.tip()
+    project.edit_store(lambda folder: shutil.rmtree(next(folder.iterdir())))
+    result, body = with_artifact(lambda: None, "rewritten", 312, pull=bad)
+    ok = (result.code == 0 and "check blocked" in visible(body).splitlines()[0]
+          and "ledger store branch was rewritten" in body)
+    report.check("a rewritten store blocks here too, and the comment says why", ok, f"{result!r} {body}")
+    project.put_back(tip)
+
+
+def trouble(report, venv):
+    """Failing calls, races, forks and misuse."""
+    project = pulls.Project(WORK, "trouble", venv)
+    project.record(400)
+    topic = project.pull(fail=SIX)
+    event = project.pull_event(topic, 401)
+    project.check(event)
+
+    def faults(*items):
+        (project.gh/"faults.json").write_text(json.dumps(items))
+
+    def attempt(label, **more):
+        (project.gh/"comments.json").unlink(missing_ok=True)
+        (project.gh/"calls.log").unlink(missing_ok=True)
+        return project.comment(event, label=label, **more)
+
+    faults({"call": "GET pulls/7", "error": "gh: HTTP 502: Bad Gateway", "times": 1})
+    result = attempt("read-502")
+    report.check("one failed read is tried again", result.code == 0 and len(project.comments()) == 1, repr(result))
+    faults({"call": "POST issues/7/comments", "error": "gh: HTTP 502: Bad Gateway", "times": 1, "after": True})
+    result = attempt("post-502")
+    report.check("a create whose answer was lost is not repeated", result.code == 0 and len(project.comments()) == 1
+                 and len(project.calls("POST")) == 1, f"{result!r} {len(project.comments())}")
+    faults({"call": "POST issues/7/comments", "error": "gh: API rate limit exceeded (HTTP 403)", "times": 1})
+    result = attempt("rate")
+    report.check("a rate limit is tried again", result.code == 0 and len(project.comments()) == 1, repr(result))
+    faults({"call": "POST issues/7/comments", "error": "gh: HTTP 502: Bad Gateway", "times": 99})
+    result = attempt("down")
+    ok = (result.code == 5 and len(project.calls("POST")) == 3 and "worse, check blocked" in result.summary
+          and "in three tries" in result.log and "could not be written" in result.summary)
+    report.check("after three tries the job fails, with the answer in the job summary", ok, f"{result!r}")
+    faults({"call": "POST issues/7/comments", "error": "gh: Resource not accessible by integration (HTTP 403)",
+            "times": 99})
+    result = attempt("forbidden")
+    ok = (result.code == 2 and len(project.calls("POST")) == 1 and "pull-requests: write" in result.log
+          and "worse, check blocked" in result.summary)
+    report.check("a token without the permission fails at once and names it (exit 2)", ok, repr(result))
+    faults()
+
+    # Another job of this pull request creates its comment between our list and our create.
+    rival = f"{MARKER}\n<!-- tallylock-action answers: shown=390.1 dropped=0; 390.1 {topic.head} blocked worse -->\nx"
+    (project.gh/"comments.json").unlink(missing_ok=True)
+    (project.gh/"race.json").write_text(json.dumps(rival))
+    result = project.comment(event, label="race")
+    now = project.comments()
+    ok = (result.code == 0 and len(now) == 1 and now[0]["id"] == 101 and "1, 1 blocked" in now[0]["body"]
+          and len(project.calls("DELETE")) == 1)
+    report.check("two jobs that create at once end with one comment that has both answers", ok, f"{result!r} {now}")
+
+    result = attempt("other-login", env={"MOCK_GH_LOGIN": "my-app[bot]"})
+    report.check("another token's comment could not be found again, so it is removed (exit 2)", result.code == 2
+                 and project.comments() == [] and "GITHUB_TOKEN" in result.log, repr(result))
+
+    many = [{"id": number, "body": "talk", "user": {"login": "somebody", "type": "User"}} for number in range(1, 8)]
+    mine = {"id": 6, "body": f"{MARKER}\n<!-- x -->\nold", "user": {"login": BOT, "type": "Bot"}}
+    (project.gh/"comments.json").write_text(json.dumps([*many[:5], mine, many[6]]))
+    result = project.comment(event, label="pages", env={"MOCK_GH_PAGE": "2"})
+    now = project.comments()
+    report.check("our comment is found on a later page", len(now) == 7 and "worse, check blocked" in now[5]["body"],
+                 f"{result!r}")
+
+    before = project.comments()
+    (project.gh/"calls.log").unlink()
+    fork = project.pull_event(topic, 401, fork=True)
+    result = project.comment(fork, label="fork")
+    ok = (result.code == 0 and project.comments() == before and "worse, check blocked" in result.summary
+          and "comes from a fork" in result.summary and not any(project.calls(name) for name in (
+              "GET", "POST", "PATCH", "DELETE")) and result.outputs["verdict"] == "blocked")
+    report.check("a fork: the same text in the job summary, no call that writes, and success", ok, f"{result!r}")
+
+    for name, github, sentence in (
+            ("pull_request_target", {**event, "GITHUB_EVENT_NAME": "pull_request_target"}, "Never run a check"),
+            ("push", {**event, "GITHUB_EVENT_NAME": "push"}, "runs on pull_request events only")):
+        result = project.comment(github, label=name)
+        report.check(f"comment refuses {name} (exit 2)", result.code == 2 and sentence in result.log, repr(result))
+    result = project.comment(event, {"rule": "exact"}, label="exact")
+    report.check("comment refuses rule: exact (exit 2)", result.code == 2 and "needs rule: noise" in result.log,
+                 repr(result))
+    result = project.comment(event, label="same-job",
+                             before=lambda job: (job.temp/"tallylock"/"check-release").mkdir(parents=True))
+    report.check("comment refuses to share a job with the check (exit 2)", result.code == 2
+                 and "must run in its own job" in result.log, repr(result))
+    log = attempt("quiet").log
+    acted = [line for line in h.commands(log) if not line.startswith("::add-mask::")]
+    report.check("nothing the job prints is a workflow command", not acted, repr(acted))
+
+
+def pieces(report, venv):
+    """The parts that a whole run reaches only after a hundred others."""
+    action = load_action()
+    os.environ.update({"GITHUB_REPOSITORY": "owner/demo", "GITHUB_SERVER_URL": "https://github.com",
+                       "GITHUB_RUN_ID": "500", "GITHUB_RUN_ATTEMPT": "1"})
+    commit, other = "a" * 40, "b" * 40
+    body, limit = None, 0
+    for number in range(1, 301):
+        # Every tenth answer is a red one for this commit. All others passed, on another commit or this one.
+        answer = (number, 1, commit if number % 5 == 0 else other, "blocked" if number % 10 == 0 else "pass", "worse"
+                  if number % 10 == 0 else "better")
+        body = action.compose("release", f"### TallyLock (release): text {number}\n\n{'long line ' * 9000}\n", answer,
+                              body)
+        limit = max(limit, len(body.encode("utf-8")))
+    shown, dropped, answers = action.read_answers(body)
+    red = [item for item in answers if item[3] == "blocked"]
+    ok = (len(answers) == 100 and dropped == 200 and shown == (300, 1) and len(red) == 30 and limit <= 60000
+          and "Other answers for this commit" in body and "29 blocked" in body and "- and " in body
+          and "The rest was cut to fit a comment" in body)
+    report.check("300 answers: the comment stays under the limit and no red answer is dropped for a green one", ok,
+                 f"{len(answers)} {dropped} {shown} {len(red)} {limit} {body[-900:]}")
+    lines = body.splitlines()
+    report.check("the hidden lines stay the first two", lines[0] == MARKER and lines[1].endswith(" -->")
+                 and lines[2].startswith("### TallyLock (release): text 300"), str(lines[:1]))
+    page = "https://github.com/owner/demo/actions/runs/500/attempts/1"
+    head = "### TallyLock (release): worse, check blocked\n\n"
+    for text, safe in ((f"[Run]({page}) and [Receipt]({page}#artifacts)", True), ("`@a <b> https://x`", True),
+                       ("- ``a ` @b``", True), ("5 \\< 6 and \\`", True), ("@org/team", False), ("a <b>", False),
+                       ("https://x.example", False), ("[a](https://x.example)", False), ("[a](/x)", False),
+                       ("www.x.example", False), ("`open @a", False), ("\\`@a\\`", False), ("&#64;a", False),
+                       ("``a` @b", False), (f"[Run]({page}0)", False)):
+        report.check(f"the last check of the text says {'safe' if safe else 'unsafe'}: {text[:40]}",
+                     action.shown_safely(head + text + "\n", "release") is safe)
+    report.check("a text with another first line is unsafe", not action.shown_safely("hello\n", "release"))
+    # Should tallylock ever let such a text through, only the verdict line is posted.
+    os.environ.update({"RUNNER_TEMP": str(WORK/"pieces"), "TL_NAME": "release"})
+    state = action.State("comment")
+    state.save({})
+    state.path("comment.md").write_text(head + "Broken: @org/team <img src=x>\n")
+    data = {"inputs": {"name": "release"}, "pull": {"head": commit}, "baseline": {"kind": "none"}, "verdict": "blocked",
+            "blocks": []}
+    verdict, word, text = action.answer_text(state, data)
+    report.check("an unsafe text is replaced by the verdict line and a sentence", (verdict, word) == ("blocked", "worse")
+                 and text.startswith("### TallyLock (release): worse, check blocked\n") and "@" not in text
+                 and "not safe to show" in text, text)
+    verdict, word, text = action.answer_text(state, {**data, "blocks": ["branch_baseline_not_found"]})
+    report.check("a reason the action adds changes the verdict line", text.startswith(
+        "### TallyLock (release): worse, check blocked\n") and verdict == "blocked", text)
+
+
+def main():
+    if WORK.exists():
+        shutil.rmtree(WORK)
+    WORK.mkdir(parents=True)
+    report = h.Report("T-C")
+    parts = {"pieces": pieces, "life": life, "hostile": hostile, "trouble": trouble}
+    wanted = os.environ.get("PARTS", " ".join(parts)).split()
+    venv = pulls.make_venv(WORK) if wanted != ["pieces"] else None
+    for name in wanted:
+        parts[name](report, venv)
+    return report.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
