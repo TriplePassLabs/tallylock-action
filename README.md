@@ -86,7 +86,7 @@ How many cases and runs? The check runs your eval 5 times on each commit (`repea
 
 ### An eval that prints one number
 
-No cases, only a score? Print a line `tallylock: score=0.83`, leave out the lock, and say which way is better. In the check:
+No cases, only a score? Let your eval print it on a line of its own. In Python: `print(f"tallylock: score={passed / total}")`. Leave out the lock, and say which way is better. In the check:
 
 ```yaml
         with:
