@@ -1,11 +1,12 @@
-"""Write the hash-pinned requirements files of this action.
+"""Write the hash-pinned requirements files of this action for one TallyLock version, a beta included.
 
 Usage: python tools/gen_requirements.py OUT_DIR TALLYLOCK_VERSION [LINT_SPEC ...]
 
-Resolves TallyLock and its dependencies with pip for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64,
-takes every matching wheel's SHA-256 from PyPI (and TallyLock's own sdist, for the attestation check), writes
-requirements/tallylock-VERSION.txt, then checks that every target downloads with --require-hashes for the
-glibc of ubuntu-22.04 (2.35) and ubuntu-24.04 (2.39). Needs network access to PyPI only.
+Writes OUT_DIR/tallylock-VERSION.txt, OUT_DIR/sign/tallylock-VERSION.txt (the sign extra too) and, with a LINT_SPEC,
+OUT_DIR/lint.txt. uv resolves TallyLock and its dependencies for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64.
+The hashes are PyPI's: every matching wheel, and TallyLock's own sdist for the attestation check. Then every target
+downloads both files with --require-hashes for the glibc of ubuntu-22.04 (2.35) and ubuntu-24.04 (2.39). Needs uv, pip
+and PyPI.
 """
 import json
 import re
@@ -18,90 +19,84 @@ from pathlib import Path
 PYS = ["3.11", "3.12", "3.13", "3.14"]
 ARCHES = ["x86_64", "aarch64"]
 WANT_ABI = {"cp311", "cp312", "cp313", "cp314", "abi3", "none"}
-
-
-def platforms(arch, top):
-    return [f"manylinux_2_{n}_{arch}" for n in range(17, top + 1)] + [f"manylinux2014_{arch}"]
-
-
-def download(spec, py, arch, top, dest):
-    abi = "cp" + py.replace(".", "")
-    cmd = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check", "--only-binary", ":all:",
-           "--python-version", py, "--implementation", "cp", "--abi", abi, "--abi", "abi3", "--abi", "none",
-           "-d", str(dest)]
-    for name in platforms(arch, top):
-        cmd += ["--platform", name]
-    return subprocess.run(cmd + spec, capture_output=True, text=True)
-
-
-def normalize(name):
-    return re.sub(r"[-_.]+", "-", name).lower()
+INSTALL = "# Install: pip install --require-hashes --only-binary :all: --no-deps -r THIS_FILE"
+WHEELS = ("# Wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64; TallyLock's own sdist hash is\n"
+          "# listed too, so it can be compared with the PyPI attestation (README, Supply chain).\n"
+          f"{INSTALL}\n# Generated with tools/gen_requirements.py; see README, Supply chain.")
 
 
 def resolve(spec, targets):
-    """(name, version) of every distribution pip picks, over all targets."""
-    found = set()
+    """(name, version) of every distribution that a target needs, over all targets."""
+    found = {}
     for py, arch in targets:
-        with tempfile.TemporaryDirectory() as folder:
-            result = download([spec], py, arch, 39, folder)
-            if result.returncode != 0:
-                sys.exit(f"resolving {spec} failed for CPython {py} {arch}:\n{result.stderr}")
-            for path in Path(folder).iterdir():
-                match = re.match(r"([A-Za-z0-9_.]+)-([0-9][^-]*)-", path.name)
-                found.add((normalize(match.group(1)), match.group(2)))
-    return found
+        result = subprocess.run(["uv", "pip", "compile", "-", "--no-config", "--quiet", "--no-header", "--no-annotate",
+                                 "--only-binary", ":all:", "--refresh-package", "tallylock", "--python-version", py,
+                                 "--python-platform", f"{arch}-manylinux_2_35"], input=spec, capture_output=True,
+                                text=True)
+        if result.returncode != 0:
+            sys.exit(f"resolving {spec} failed for CPython {py} {arch}:\n{result.stderr}")
+        for name, version in re.findall(r"^([a-z0-9-]+)==([^\s;]+)$", result.stdout, re.M):
+            if found.setdefault(name, version) != version:
+                sys.exit(f"{spec} needs {name} {found[name]} on one target and {version} on another")
+    return sorted(found.items())
 
 
 def wanted(filename, arches):
     if not filename.endswith(".whl"):
         return False
-    _, abi, platform = filename[:-4].split("-")[-3:]
+    _, abi, platform = filename[:-4].rsplit("-", 2)
     if not set(abi.split(".")) & WANT_ABI:
         return False
     return platform == "any" or any(item.startswith("manylinux") and item.endswith("_" + arch)
                                     for item in platform.split(".") for arch in arches)
 
 
-def write(path, header, found, arches, sdist_for=()):
+def write(path, header, found, arches):
     lines = [header]
-    for name, version in sorted(found):
+    for name, version in found:
         with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=60) as response:
             files = json.load(response)["urls"]
         hashes = sorted((item["filename"], item["digests"]["sha256"]) for item in files
-                        if wanted(item["filename"], arches) or (name in sdist_for and item["packagetype"] == "sdist"))
+                        if wanted(item["filename"], arches) or (name == "tallylock" and item["packagetype"] == "sdist"))
+        if not hashes:
+            sys.exit(f"PyPI has no wheel of {name} {version} for these targets")
         lines.append(f"{name}=={version} \\")
         lines += [f"    --hash=sha256:{digest}" + (" \\" if index < len(hashes) - 1 else "")
                   for index, (_, digest) in enumerate(hashes)]
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
+
+
+def download(path, py, arch, top):
+    """Whether pip finds a wheel with a listed hash for every line of a file, for a glibc of 2.top at most."""
+    cmd = [sys.executable, "-m", "pip", "download", "--disable-pip-version-check", "--quiet", "--only-binary", ":all:",
+           "--no-deps", "--require-hashes", "-r", str(path), "--python-version", py, "--implementation", "cp"]
+    for abi in ("cp" + py.replace(".", ""), "abi3", "none"):
+        cmd += ["--abi", abi]
+    for name in [f"manylinux_2_{number}_{arch}" for number in range(17, top + 1)] + [f"manylinux2014_{arch}"]:
+        cmd += ["--platform", name]
+    with tempfile.TemporaryDirectory() as folder:
+        result = subprocess.run([*cmd, "-d", folder], capture_output=True, text=True)
+    print(f"{path.parent.name}/{path.name} CPython {py} {arch} glibc 2.{top}: "
+          + ("ok" if result.returncode == 0 else f"FAILED\n{result.stderr}"), flush=True)
+    return result.returncode == 0
 
 
 def main():
     out, version, lint = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
-    out.mkdir(parents=True, exist_ok=True)
-    target = out/f"tallylock-{version}.txt"
-    header = (f"# TallyLock {version} and every dependency, pinned with SHA-256 hashes.\n"
-              "# Wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64; TallyLock's own sdist hash is\n"
-              "# listed too, so it can be compared with the PyPI attestation (README, Supply chain).\n"
-              "# Install: pip install --require-hashes --only-binary :all: --no-deps -r THIS_FILE\n"
-              "# Generated with tools/gen_requirements.py; see README, Supply chain.")
-    write(target, header, resolve(f"tallylock=={version}", [(py, arch) for py in PYS for arch in ARCHES]),
-          ARCHES, sdist_for={"tallylock"})
+    targets = [(py, arch) for py in PYS for arch in ARCHES]
+    base, sign = out/f"tallylock-{version}.txt", out/"sign"/f"tallylock-{version}.txt"
+    write(base, f"# TallyLock {version} and every dependency, pinned with SHA-256 hashes.\n{WHEELS}",
+          resolve(f"tallylock=={version}", targets), ARCHES)
+    write(sign, f"# TallyLock {version} with the sign extra and every dependency, pinned with SHA-256 hashes.\n"
+                f"{WHEELS}",
+          resolve(f"tallylock[sign]=={version}", targets), ARCHES)
     if lint:
-        found = set()
-        for spec in lint:
-            found |= resolve(spec, [("3.12", "x86_64")])
         write(out/"lint.txt", "# Lint tools for the action's own tests (T-1), pinned with SHA-256 hashes.\n"
-              "# CPython 3.12 on manylinux x86_64 (ubuntu-24.04 runner).\n"
-              "# Install: pip install --require-hashes --only-binary :all: --no-deps -r THIS_FILE", found, ["x86_64"])
-    failed = 0
-    for py in PYS:
-        for arch in ARCHES:
-            for top in (35, 39):
-                with tempfile.TemporaryDirectory() as folder:
-                    result = download(["--no-deps", "--require-hashes", "-r", str(target)], py, arch, top, folder)
-                print(f"CPython {py} {arch} glibc 2.{top}: {'ok' if result.returncode == 0 else 'FAILED'}")
-                failed += result.returncode != 0
-    sys.exit(1 if failed else 0)
+              f"# CPython 3.12 on manylinux x86_64 (ubuntu-24.04 runner).\n{INSTALL}",
+              resolve("\n".join(lint), [("3.12", "x86_64")]), ["x86_64"])
+    results = [download(path, py, arch, top) for path in (base, sign) for py, arch in targets for top in (35, 39)]
+    sys.exit(0 if all(results) else 1)
 
 
 if __name__ == "__main__":

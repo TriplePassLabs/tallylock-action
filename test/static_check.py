@@ -8,10 +8,14 @@
 - the check's outputs equal the outputs the script sets, and the README tables list the same inputs and
   outputs with the same defaults;
 - the README pins every action to one full commit, and each of its workflow jobs has the permissions and the
-  conditions the design needs.
+  conditions the design needs;
+- on a release tag of the action, the requirements files hold final versions of TallyLock only. A beta is fine on a
+  branch and on a tag such as v2.0.0-beta.1. Try a tag before you push it:
+  GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v2.0.0 python3 test/static_check.py
 Usage: python3 test/static_check.py
 """
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
@@ -138,6 +142,30 @@ if readme.exists():
     uses = [block for block in blocks if "\njobs:\n" in block]
     check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
           "README: every job of the two workflows has a time limit")
+
+
+def shipped(folder):
+    return {path.stem.removeprefix("tallylock-") for path in (ROOT/folder).glob("tallylock-*.txt")}
+
+
+def refusal(tag, base, sign):
+    """Why the action must not be released under a tag with these versions of TallyLock, or None."""
+    if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+        return None
+    if not base or base != sign:
+        return "each version needs a file in requirements/ and one in requirements/sign/"
+    betas = sorted(version for version in base if not re.fullmatch(r"\d+(\.\d+)*", version))
+    return f"not a final version: {', '.join(betas)}" if betas else None
+
+
+final, beta = {"0.3.0"}, {"0.3.0b1"}
+check([bool(refusal(*case)) for case in (
+    ("v2.0.0", beta, beta), ("v2.0.0", final | beta, final | beta), ("v2.0.0", final, set()), ("v2.0.0", set(), set()),
+    ("v2.0.0", final, final), ("v2.0.0-beta.1", beta, beta), ("", beta, beta))] == [True] * 4 + [False] * 3,
+      "a release tag takes final versions of TallyLock only, each with a sign file; a branch takes a beta")
+tag = os.environ.get("GITHUB_REF_NAME", "") if os.environ.get("GITHUB_REF_TYPE") == "tag" else ""
+problem = refusal(tag, shipped("requirements"), shipped("requirements/sign"))
+check(problem is None, f"the requirements files may be released as {tag or 'this branch'}: {problem or 'yes'}")
 
 print(f"static checks: {len(failures)} failed")
 sys.exit(1 if failures else 0)
