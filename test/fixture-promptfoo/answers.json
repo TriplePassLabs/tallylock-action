@@ -1,0 +1,13 @@
+[
+  {"question": "Can I get my money back after 20 days?", "needs": "30 days", "answer": "Yes, within 30 days."},
+  {"question": "Who pays for the return parcel?", "needs": "we pay", "answer": "Do not worry, we pay for it."},
+  {"question": "How long does a refund take?", "needs": "5 business days", "answer": "It takes 5 business days."},
+  {"question": "How do I cancel my plan?", "needs": "settings", "answer": "Open the settings and choose Cancel."},
+  {"question": "Do I keep access after I cancel?", "needs": "end of the month",
+   "answer": "Yes, until the end of the month."},
+  {"question": "I forgot my password", "needs": "reset link", "answer": "I have sent you a reset link."},
+  {"question": "My login code never arrives", "needs": "spam folder", "answer": "Please look into your spam folder."},
+  {"question": "How long does delivery take?", "needs": "3 to 5 days", "answer": "It takes 3 to 5 days."},
+  {"question": "Do you ship to Canada?", "needs": "also to Canada", "answer": "Yes, we send parcels to Canada."},
+  {"question": "Where is my parcel?", "needs": "tracking link", "answer": "Follow the tracking link in our mail."}
+]

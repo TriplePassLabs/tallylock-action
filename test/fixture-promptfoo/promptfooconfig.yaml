@@ -1,0 +1,28 @@
+# Written as JSON, which YAML allows, so that the stand-in for promptfoo can read it with Python's own library.
+{
+  "description": "Support assistant",
+  "prompts": ["file://prompts/support.txt"],
+  "providers": ["file://provider.js"],
+  "tests": [
+    {"description": "refund-after-20-days", "vars": {"question": "Can I get my money back after 20 days?"},
+     "assert": [{"type": "icontains", "value": "30 days"}]},
+    {"description": "return-parcel", "vars": {"question": "Who pays for the return parcel?"},
+     "assert": [{"type": "icontains", "value": "we pay"}]},
+    {"description": "refund-time", "vars": {"question": "How long does a refund take?"},
+     "assert": [{"type": "icontains", "value": "5 business days"}]},
+    {"description": "cancel-plan", "vars": {"question": "How do I cancel my plan?"},
+     "assert": [{"type": "icontains", "value": "settings"}]},
+    {"description": "access-after-cancel", "vars": {"question": "Do I keep access after I cancel?"},
+     "assert": [{"type": "icontains", "value": "end of the month"}]},
+    {"description": "forgot-password", "vars": {"question": "I forgot my password"},
+     "assert": [{"type": "icontains", "value": "reset link"}]},
+    {"description": "login-code", "vars": {"question": "My login code never arrives"},
+     "assert": [{"type": "icontains", "value": "spam folder"}]},
+    {"description": "delivery-time", "vars": {"question": "How long does delivery take?"},
+     "assert": [{"type": "icontains", "value": "3 to 5 days"}]},
+    {"description": "ship-to-canada", "vars": {"question": "Do you ship to Canada?"},
+     "assert": [{"type": "icontains", "value": "yes"}]},
+    {"description": "where-is-my-parcel", "vars": {"question": "Where is my parcel?"},
+     "assert": [{"type": "icontains", "value": "tracking link"}]}
+  ]
+}

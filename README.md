@@ -14,7 +14,7 @@ What it costs, and what leaves the runner:
 
 ## Check every pull request
 
-1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with exit code 1 when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
+1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with any exit code when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md). [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for promptfoo, and what is different for Inspect AI.
 2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and the files of step 3 out of your commits, and `.tallylock/` too, because in CI the record lives in the runs' receipt files and, for releases, in [the store](#what-the-ledger-store-keeps):
 
    ```sh

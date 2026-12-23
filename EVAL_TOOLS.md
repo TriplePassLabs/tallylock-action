@@ -1,0 +1,141 @@
+# The check for promptfoo and Inspect AI
+
+The [README](README.md) shows the check for a Python script that writes `results.jsonl`. This page has the whole way for a promptfoo eval, and the lines that are different for Inspect AI. The rest of the README stays true for both: what the comment says, required checks, forks and releases.
+
+## promptfoo
+
+1. Give each test in `promptfooconfig.yaml` a short `description`. The comment calls the case by that name. Without one it takes the test's variables, so your question stands there. Everybody who can read the repository can read these names.
+
+   ```yaml
+   tests:
+     - description: refund-after-20-days
+       vars: { question: 'Can I get my money back after 20 days?' }
+       assert: [{ type: icontains, value: '30 days' }]
+   ```
+
+2. Run the eval, lock the list of cases, once, and commit the lock:
+
+   ```sh
+   pip install tallylock
+   npm install -g promptfoo@0.128.0
+   promptfoo eval --no-cache -o results.json
+   tallylock lock new --profile promptfoo-results-v1 --cases-from results.json --name "my cases" --out lock.json
+   printf '%s\n' '' results.json .tallylock/ /before.json /after.json /comment.md >> .gitignore
+   git add promptfooconfig.yaml lock.json .gitignore && git commit -m "Lock the eval cases"
+   ```
+
+3. Try it on your computer before you push, if you like: step 3 of the [README](README.md#check-every-pull-request), with this as the first of its three commands.
+
+   ```sh
+   tallylock run --repeat 5 --no-tsa --no-anchor --lock lock.json --import promptfoo-results-v1:results.json -- promptfoo eval --no-cache -o results.json
+   ```
+
+4. Give the repository your key: Settings, "Secrets and variables", "Actions". If it is not called `OPENAI_API_KEY`, change the three places where the workflow says that name. An eval without a key needs neither the first step nor the `env` of the check.
+
+5. Save this as `.github/workflows/tallylock.yml`, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer. Then go on with step 5 of the README.
+
+```yaml
+name: TallyLock
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  schedule:
+    - cron: '23 5 1 * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Stop when there is no key
+        env:
+          KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=The eval did not run::This run got no key. Forks and Dependabot get none, so a maintainer has to push their changes to a branch of this repository."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm install -g promptfoo@0.128.0
+      - uses: TriplePassLabs/tallylock-action@3a830c1c219ad610a83b7a57fca693a4c7952082 # v2.1.1
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        with:
+          lock: lock.json
+          command: '["promptfoo", "eval", "--no-cache", "-o", "results.json"]'
+          import: promptfoo-results-v1:results.json
+          dataset: promptfooconfig.yaml
+          baseline: branch
+  comment:
+    needs: check
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: tallylock-comment-${{ github.event.pull_request.number }}
+      queue: max
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: TriplePassLabs/tallylock-action/comment@3a830c1c219ad610a83b7a57fca693a4c7952082 # v2.1.1
+        with:
+          lock: lock.json
+          dataset: promptfooconfig.yaml
+          baseline: branch
+          check-result: ${{ needs.check.result }}
+```
+
+Good to know:
+
+- **Exit code 100.** promptfoo ends with it when a test failed. That is fine here, because only the results count.
+- **No cache.** promptfoo keeps answers on disk, and then every run would show the same ones. A file with such answers is refused, so keep `--no-cache`.
+- **More runs.** The check runs the whole eval 5 times. [`repeat`](README.md#how-many-cases-and-runs) changes that, not promptfoo's own `--repeat`.
+- **Your checks.** The `assert` lines are in `promptfooconfig.yaml`, not in the lock. `dataset` names that file, so the comment says "this pull request changes the check itself" when somebody changes it. Keep your prompts in files of their own, such as `file://prompts/support.txt`. Otherwise every new prompt is called that too.
+- **The log.** promptfoo prints a table with the answers. Add `"--no-table"` to `command` if not everybody who can read the repository may see them.
+- **Another folder.** The command starts in the top folder of the repository. Add `"-c", "evals/promptfooconfig.yaml"` when the file lies in `evals/`, and write that path in `dataset` too.
+- **Two providers or prompts.** Each test then counts once for each of them, as a case of its own. A second one renames every case, so it needs a new lock.
+- **Other tests.** When you add, rename or remove tests, delete `lock.json` and give the third and fourth command of step 2 again, in the same pull request. [When your cases change](README.md#when-your-cases-change) says what the comment shows then.
+
+## Inspect AI
+
+Give every sample an `id`: the comment calls the case by it. Put the eval into a script, `evals/inspect.sh`, with your task and your model:
+
+```sh
+rm -rf inspect-logs
+inspect eval evals/task.py --model YOUR_MODEL --log-format json --log-dir inspect-logs --no-fail-on-error
+mv inspect-logs/*.json inspect.json
+```
+
+Lock the cases. The rule says which score is a pass, here a right answer of the scorer `match`:
+
+```sh
+echo '{"conditions": [{"name": "match", "source": "any", "test": ">=", "value": "1"}]}' > evals/pass-rule.json
+sh evals/inspect.sh
+tallylock lock new --profile inspect-log-v1 --cases-from inspect.json --name "my cases" --pass-rule evals/pass-rule.json --out evals/lock.json
+```
+
+Put `inspect.json`, `inspect-logs/` and `.tallylock/` into `.gitignore`, and `inspect-ai` with the package of your model's provider into `evals/requirements.txt`. Then take the README's workflow and change two lines:
+
+```yaml
+          command: '["sh", "evals/inspect.sh"]'
+          import: inspect-log-v1:inspect.json
+```
+
+For every other tool, see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).

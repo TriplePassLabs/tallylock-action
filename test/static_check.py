@@ -117,20 +117,32 @@ if readme.exists():
     section = text[text.index("### Outputs of the check"):] if "### Outputs of the check" in text else ""
     listed = re.findall(r"^\| `([a-z-]+)` \|", section[:section.index("\n#", 1)] if section else "", re.M)
     check(listed == [name for name, _ in outputs], "README: the outputs table lists every output in order")
-    blocks = re.findall(r"```yaml\n(.*?)```", text, re.S)
-    pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", "".join(
-        blocks) + (ROOT/"SIGNED_LABELS.md").read_text()))
+    blocks, pages = re.findall(r"```yaml\n(.*?)```", text, re.S), {
+        path.name: path.read_text() for path in sorted(ROOT.glob("*.md"))}
+    shown = "".join(pages[name] for name in ("README.md", "EVAL_TOOLS.md", "SIGNED_LABELS.md"))
+    pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", shown))
     check(len(pins) == 1 and bool(re.fullmatch(r"[0-9a-f]{40} # v2\.\d+\.\d+", min(pins))),
-          f"README and SIGNED_LABELS.md: every use of this action names one full commit and its version ({pins})")
+          f"README, EVAL_TOOLS.md and SIGNED_LABELS.md name one full commit of this action and its version ({pins})")
     check(f"The eval runs {action.CHECK_INPUTS['repeat']} times for each push" in text,
           "README: the runs that it says you pay for are the default")
-    names = {re.sub(r"[^\w\- ]", "", head.lower()).strip().replace(" ", "-") for head in re.findall(
-        r"^#+ (.+)$", re.sub(r"```.*?```", "", text, flags=re.S), re.M)}
-    links = set(re.findall(r"\]\(#([^)]+)\)", text))
-    check(links <= names, f"README: every link inside it has a target ({sorted(links - names)})")
-    others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)", "".join(blocks))
-    check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) for ref in others),
-          "README: every other action is pinned by commit")
+    files = {name: (ROOT/name).read_text() for name in TABLES}
+    most = re.search(r"repeat must be a whole number from 1 to (\d+)\.", source).group(1)
+    check(all(f"Runs per check, 1 to {most}, and at least 3" in where for where in (text, files["action.yml"]))
+          and f"with {most}, which is the most that `repeat` takes" in text,
+          f"the README and action.yml say that repeat takes up to {most} runs, as the script does")
+    said = "The share of your cases that may break outright without this check usually noticing."
+    check(all(page.count(said) == ("min-detectable:" in page or page == text) for page in (text, *files.values())),
+          "the README and the action files say the same about min-detectable")
+    heads = {name: {re.sub(r"[^\w\- ]", "", head.lower()).strip().replace(" ", "-") for head in re.findall(
+        r"^#+ (.+)$", re.sub(r"```.*?```", "", page, flags=re.S), re.M)} for name, page in pages.items()}
+    lost = [(name, link) for name, page in pages.items() for link in re.findall(r"\]\(([^)]+)\)", page)
+            if "://" not in link and not (ROOT/link.split("#")[0]).exists()
+            or link.partition("#")[2] and "://" not in link
+            and link.partition("#")[2] not in heads.get(link.split("#")[0] or name, ())]
+    check(not lost, f"every link inside this repository's documents has a target ({lost})")
+    others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)(.*)", shown)
+    check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) and re.fullmatch(r" # v\d+\.\d+\.\d+", rest)
+                               for ref, rest in others), "every other action in them is pinned by commit")
     first = blocks[0]
     jobs = {match.group(1): match.group(2) for match in re.finditer(
         r"^  ([a-z]+):\n(.*?)(?=^  [a-z]+:\n|\Z)", first[first.index("\njobs:\n") + 7:], re.M | re.S)}
@@ -150,6 +162,25 @@ if readme.exists():
     uses = [block for block in blocks if "\njobs:\n" in block]
     check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
           "README: every job of the two workflows has a time limit")
+
+    # The workflow for promptfoo is the README's, with other lines for the eval and with the step for a missing key.
+    flow = re.search(r"```yaml\n(name: .*?)```", pages["EVAL_TOOLS.md"], re.S).group(1)
+    step = next(block for block in blocks if block.startswith("      - name: Stop when there is no key\n"))
+    gone = [line.strip() for line in first.splitlines() if line not in flow.splitlines()]
+    new = [line.strip() for line in flow.replace(step, "").splitlines() if line not in first.splitlines()]
+    node = next(line for line in new if line.startswith("- uses: actions/setup-node@"))
+    check(flow.count(step) == 1 and flow.index(step) < flow.index("uses:") and gone == [
+        "- run: python -m pip install -r evals/requirements.txt", "lock: evals/lock.json",
+        """command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
+        "lock: evals/lock.json"] and new == [
+            node, "node-version: '24'", "- run: npm install -g promptfoo@0.128.0", "env:",
+            "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}", "lock: lock.json",
+            """command: '["promptfoo", "eval", "--no-cache", "-o", "results.json"]'""",
+            "import: promptfoo-results-v1:results.json", "dataset: promptfooconfig.yaml", "lock: lock.json",
+            "dataset: promptfooconfig.yaml"],
+          f"EVAL_TOOLS.md: its workflow is the README's, with other lines for the eval only ({gone} {new})")
+    check(flow.count("OPENAI_API_KEY") == 3 and "change the three places" in pages["EVAL_TOOLS.md"]
+          and flow.count("secrets.") == 2, "EVAL_TOOLS.md: a reader with another key changes three places")
 
 
 # A part of a long test that no job names would never run in the CI.

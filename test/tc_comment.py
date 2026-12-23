@@ -872,15 +872,41 @@ def trouble(report, venv):
     report.check("nothing the job prints is a workflow command", not acted, repr(acted))
 
 
+def workflow(text):
+    """What the pull request workflow of a page gives to the check and to the comment."""
+    flow, given = re.search(r"```yaml\n(name: .*?)```", text, re.S).group(1), {}
+    step = r"uses: TriplePassLabs/tallylock-action(/[a-z]+)?@\S+ # \S+\n((?:        .*\n)*)"
+    for kind, body in re.findall(step, flow):
+        pairs = re.findall(r"^          ([a-z-]+): (.*)$", body, re.M)
+        given[kind or "/check"] = {key: value[1:-1] if value.startswith("'") else value for key, value in pairs}
+    return given
+
+
+def commands(text):
+    """The commands of a page's numbered steps, as they are written: one list for each step that has some."""
+    blocks = re.findall(r"^   ```sh\n(.*?)^   ```$", text, re.S | re.M)
+    return [[line.strip() for line in block.splitlines()] for block in blocks]
+
+
+def shell(project, line):
+    """A person's own shell in the repository, with TallyLock and the tools of the project."""
+    return subprocess.run(["sh", "-ec", line], cwd=project.repo, capture_output=True, text=True, env={
+        **os.environ, **h.GIT_ID, "PATH": f"{project.venv/'bin'}{os.pathsep}{project.env['PATH']}"})
+
+
+def recorded(project, three, name):
+    """The three commands of step 3. A person takes the ID from what tallylock score shows in a terminal."""
+    run, score, export = three
+    ran = shell(project, run)
+    plan = re.search(r"^Plan ([0-9a-f]{8}): ", shell(project, f"{score} --human").stdout, re.M)
+    out = shell(project, export.replace("PLAN", plan.group(1) if plan else "none").replace("before.json", name))
+    return out.returncode == 0 and (project.repo/name).exists(), f"{ran} {plan} {out}"
+
+
 def readme(report, venv):
     """The README's own commands and pull request workflow, run as they are written. Only the eval is this fixture's."""
     text = (h.ROOT/"README.md").read_text()
-    first = re.search(r"```yaml\n(.*?)```", text, re.S).group(1)
-    given = {}
-    step = r"uses: TriplePassLabs/tallylock-action(/[a-z]+)?@\S+ # \S+\n((?:        .*\n)*)"
-    for kind, body in re.findall(step, first):
-        pairs = re.findall(r"^          ([a-z-]+): (.*)$", body, re.M)
-        given[kind or "/check"] = {key: value[1:-1] if value.startswith("'") else value for key, value in pairs}
+    given = workflow(text)
     asked = given["/comment"].pop("check-result", None)
     lock_command = re.search(r"^   (tallylock lock new .*)$", text, re.M).group(1)
     project = pulls.Project(WORK, "readme", venv)
@@ -994,33 +1020,21 @@ def newcomer(report, venv):
     text = (h.ROOT/"README.md").read_text()
     project = pulls.Project(WORK, "newcomer", venv)
     repo = project.repo
-
-    def shell(line):
-        return subprocess.run(["sh", "-ec", line], cwd=repo, capture_output=True, text=True, env={
-            **os.environ, **h.GIT_ID, "PATH": f"{venv/'bin'}{os.pathsep}{os.environ['PATH']}"})
     (repo/"evals"/"run_eval.py").write_text(SMALL_EVAL)
     (repo/"evals"/"run.sh").write_text(SHELL_EVAL)
     (repo/"evals"/"names.txt").write_text("".join(f"{name}\n" for name in json.loads(
         (repo/"evals"/"names.json").read_text())))
     (repo/"evals"/"lock.json").unlink()
-    blocks = re.findall(r"^   ```sh\n(.*?)^   ```$", text, re.S | re.M)
-    lock, record, compare = [[line.strip() for line in block.splitlines()] for block in blocks[:3]]
+    lock, record, compare = commands(text)[:3]
 
     def status():
         return h.sh(["git", "status", "--porcelain"], cwd=repo)
-    done, kept = shell("\n".join(lock[1:])), h.sh(["git", "ls-files"], cwd=repo).split("\n")
+    done, kept = shell(project, "\n".join(lock[1:])), h.sh(["git", "ls-files"], cwd=repo).split("\n")
     report.check("step 2 installs TallyLock, locks the cases, commits the eval and leaves nothing behind",
                  done.returncode == 0 and lock[0] == "pip install tallylock" and not status()
                  and "evals/lock.json" in kept and "results.jsonl" not in kept and (repo/"results.jsonl").exists(),
                  f"{done} {status()} {kept}")
-
-    def recorded(name):
-        """The three commands. A person takes the ID from what tallylock score shows in a terminal."""
-        run, score, export = record
-        ran, plan = shell(run), re.search(r"^Plan ([0-9a-f]{8}): ", shell(f"{score} --human").stdout, re.M)
-        out = shell(export.replace("PLAN", plan.group(1) if plan else "none").replace("before.json", name))
-        return out.returncode == 0 and (repo/name).exists(), f"{ran} {plan} {out}"
-    ok, seen = recorded("before.json")
+    ok, seen = recorded(project, record, "before.json")
     report.check("step 3 records and exports the version that is there", ok, seen)
     here = ""
     for fail, code, line in (([], 0, "no clear change, check passed"), (SIX, 3, "worse, check blocked")):
@@ -1031,8 +1045,8 @@ def newcomer(report, venv):
         (repo/"notes.txt").write_text(line)
         h.sh(["git", "add", "evals", "notes.txt"], cwd=repo)
         h.sh(["git", "commit", "-q", "-m", "my change"], cwd=repo)
-        ok, seen = recorded("after.json")
-        result = shell(compare[0])
+        ok, seen = recorded(project, record, "after.json")
+        result = shell(project, compare[0])
         here = (repo/"comment.md").read_text() if (repo/"comment.md").exists() else ""
         report.check(f"and compares a change with it: {line}", ok and result.returncode == code and here.startswith(
             f"### TallyLock (release): {line}\n") and not status(), f"{seen} {result} {here} {status()}")
@@ -1074,6 +1088,106 @@ def newcomer(report, venv):
     report.check("the lock may lie at the top of the repository", first.outputs["verdict"] == "recorded"
                  and result.code == 3 and body.startswith("### TallyLock (release): worse, check blocked\n"),
                  f"{first!r} {result!r} {body}")
+
+
+def tools(report, venv):
+    """EVAL_TOOLS.md with a promptfoo eval: its commands and its workflow as they are written. The model is made up and
+    needs no key. test/mock/promptfoo stands in for promptfoo, unless PROMPTFOO names the folder of the real one."""
+    page, start = (h.ROOT/"EVAL_TOOLS.md").read_text(), (h.ROOT/"README.md").read_text()
+    given = workflow(page)
+    given["/comment"].pop("check-result")
+    project = pulls.Project(WORK, "tools", venv)
+    repo, config, prompt = project.repo, project.repo/"promptfooconfig.yaml", project.repo/"prompts"/"support.txt"
+    if "PROMPTFOO" in os.environ:
+        project.env["PATH"] = f"{os.environ['PROMPTFOO']}{os.pathsep}{project.env['PATH']}"
+    shutil.copytree(h.ROOT/"test"/"fixture-promptfoo", repo, dirs_exist_ok=True)
+    project.commit("a promptfoo eval", edit=project.workflow)
+    names, whole = re.findall(r'"description": "([a-z0-9-]+)"', config.read_text()), prompt.read_text()
+    weak = "".join(line for line in whole.splitlines(True) if not line.startswith("Logins:"))
+    lost = ["forgot-password", "login-code"]
+
+    def status():
+        return h.sh(["git", "status", "--porcelain"], cwd=repo)
+    lock, (record,) = commands(page)
+    done, kept = shell(project, "\n".join(lock[2:])), h.sh(["git", "ls-files"], cwd=repo).split("\n")
+    report.check("promptfoo: step 2 locks the tests by their descriptions, commits the lock and leaves nothing behind",
+                 done.returncode == 0 and lock[:2] == ["pip install tallylock", "npm install -g promptfoo@0.128.0"]
+                 and not status() and "lock.json" in kept and "results.json" not in kept and len(names) == 10
+                 and json.loads((repo/"lock.json").read_text())["set"]["case_ids"] == sorted(names),
+                 f"{done} {status()} {kept} {names}")
+
+    # On one's own computer: the README's step 3 with the page's command, then a prompt that lost a line.
+    _, three, compare = commands(start)[:3]
+    ok, seen = recorded(project, [record, *three[1:]], "before.json")
+    prompt.write_text(weak)
+    h.sh(["git", "commit", "-q", "-am", "a shorter prompt"], cwd=repo)
+    also, more = recorded(project, [record, *three[1:]], "after.json")
+    result = shell(project, compare[0])
+    here = (repo/"comment.md").read_text() if (repo/"comment.md").exists() else ""
+    report.check("promptfoo: the page's command and the README's step 3 show the two tests that the prompt breaks",
+                 ok and also and result.returncode == 3 and here.startswith("### TallyLock (release): worse, check bl")
+                 and all(f"- `{name}`" in here for name in lost) and not status(), f"{seen} {more} {result} {here}")
+    for name in ("before.json", "after.json", "comment.md"):
+        (repo/name).unlink(missing_ok=True)
+
+    # In the pull request workflow. "spam" stands in one of the model's answers and nowhere else.
+    check, comment = {**given["/check"], "repeat": "5"}, given["/comment"]
+    project.commit("the whole prompt", edit=lambda: prompt.write_text(whole))
+    first = project.record(650, inputs=check)
+    report.check("promptfoo: the page's workflow records a baseline, and the answers stand in the log",
+                 first.outputs["verdict"] == "recorded" and "spam" in first.log, f"{first!r} {first.log[-1500:]}")
+
+    def answer(run_id, edit, **more):
+        event = project.pull_event(project.pull(edit=edit), run_id)
+        result = project.check(event, {**check, **more})
+        project.comment(event, {**comment, **{key: more[key] for key in ("dataset", "lock") if key in more}})
+        return result, visible(project.comments()[-1]["body"])
+    result, body = answer(651, lambda: (repo/"notes.txt").write_text("nothing\n"))
+    report.check("promptfoo: a pull request that changes nothing passes", result.code == 0 and body.startswith(
+        "### TallyLock (release): no clear change, check passed\n"), f"{result!r} {body}")
+    result, body = answer(652, lambda: prompt.write_text(weak))
+    counts = pulls.gate_report(result)["candidate"]
+    report.check("promptfoo: a prompt that lost a line is worse, and the comment names the two tests", result.code == 3
+                 and body.startswith("### TallyLock (release): worse, check blocked\n")
+                 and all(f"- `{name}`" in body for name in lost), f"{result!r} {body}")
+    report.check("promptfoo: its exit code 100 for a failed test is no failed run", (counts["completed"], counts[
+        "failed"]) == (5, 0) and "too_many_failed_runs" not in pulls.reasons(result), f"{counts} {result.log[-900:]}")
+    easy = config.read_text().replace('"value": "reset link"', '"value": "i"')
+    result, body = answer(653, lambda: config.write_text(easy))
+    said = "this pull request changes the check itself"
+    report.check("promptfoo: a pull request that makes a check easier says that it changes the check",
+                 easy != config.read_text() and result.code == 0 and f'"{said}"' in page and body.startswith(
+                     f"### TallyLock (release): {said}, check passed\n") and "the test set" in body,
+                 f"{result!r} {body}")
+
+    made = []
+
+    def renew():
+        config.write_text(config.read_text().replace('"return-parcel"', '"pays-for-return"'))
+        (repo/"lock.json").unlink()
+        made.append(shell(project, "\n".join(lock[2:4])).returncode)
+    result, body = answer(654, renew)
+    report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
+                 and "the third and fourth command of step 2" in page and result.code == 3
+                 and body.startswith(f"### TallyLock (release): not compared, and {said}, check blocked\n")
+                 and "- `return-parcel`" in body, f"{made} {result!r} {body}")
+
+    # The config in a folder of its own, and no table in the log, both as the page says it.
+    folder = re.search(r'Add `("-c", "(evals/\S+)")` when the file lies in `evals/`', page)
+    quiet = re.search(r'Add `("--no-table")` to `command`', page).group(1)
+    moved = {"command": check["command"].replace('"eval"', f'"eval", {folder.group(1)}, {quiet}'),
+             "dataset": folder.group(2)}
+
+    def move():
+        for path in ("promptfooconfig.yaml", "prompts", "provider.js", "answers.json"):
+            h.sh(["git", "mv", path, f"evals/{path}"], cwd=repo)
+    project.commit("the eval in a folder", edit=move)
+    first = project.record(655, inputs={**check, **moved})
+    result, body = answer(656, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
+    report.check("promptfoo: the config may lie in a folder, and the answers may stay out of the log", result.code == 3
+                 and first.outputs["verdict"] == "recorded" and "spam" not in first.log
+                 and body.startswith("### TallyLock (release): worse, check blocked\n"),
+                 f"{first!r} {result!r} {body} {first.log[-900:]}")
 
 
 def pieces(report, venv):
@@ -1319,7 +1433,7 @@ def main():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     report = h.Report("T-C")
-    parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "life": life, "review": review,
+    parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "tools": tools, "life": life, "review": review,
              "hostile": hostile, "trouble": trouble}
     venv = pulls.make_venv(WORK)
     for name in os.environ.get("PARTS", " ".join(parts)).split():
