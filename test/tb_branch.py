@@ -1416,6 +1416,14 @@ def older(report, venv):
                      and gate_report(result)["candidate"]["time"] == "checked"
                      and gate_report(result)["tallylock_version"] == version,
                      f"{first!r} {result!r} {here.asked} {gate_report(result)}")
+        event = project.pull_event(project.pull(fail=SIX), 954)
+        red, _ = project.check(event, usual), project.comment(event, {"tallylock-version": version})
+        body = (project.comments() or [{"body": "\n\n\n"}])[-1]["body"].split("\n", 3)[3]
+        report.check(f"the comment that is made with {version} begins and ends like every other", red.code == 3
+                     and body.startswith("### TallyLock: worse, so this check is red\n\nThe pass rate fell ")
+                     and "- `case-10`" in body and "\n\nTested on top of `main` at " in body and body.endswith(
+                         "[What does this comment mean?](https://github.com/TriplePassLabs/tallylock-action/blob/v2/"
+                         "COMMENT.md)\n"), f"{red!r} {body}")
         project.venv = venv
         fine, worse = project.check(project.pull_event(pull, 952)), project.check(
             project.pull_event(project.pull(fail=SIX), 953))
