@@ -4,7 +4,7 @@ What is new in each version of the action. The tags `v1` and `v2` move, so pin t
 
 ## v2.1.2
 
-- TallyLock 0.3.4. The comment says how small a drop can look like noise. When a tenth of the results are errors, it says so first. A closed list at its end names the cases that moved. `tallylock-version` still takes 0.3.0, 0.3.2 and 0.3.3.
+- TallyLock 0.3.4. The comment says how small a drop can look like noise. When a tenth of the results are errors, it says so first. A closed list at its end names the cases that moved. With `dataset`, it also says when the baseline was recorded with another version of that file. `tallylock-version` still takes 0.3.0, 0.3.2 and 0.3.3.
 - `repeat` takes up to 50 runs, not 20. A small drop that is spread over many cases needs that many.
 - [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for a promptfoo eval, and what is different for Inspect AI.
 - `min-detectable` is described as what it is: the share of your cases that may break outright without this check usually noticing. What it does has not changed.

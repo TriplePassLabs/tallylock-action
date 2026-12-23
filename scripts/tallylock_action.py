@@ -2150,6 +2150,18 @@ def without_advice(text, blocks):
     return LOCK_LINE.sub(r"\1", text) if "baseline_old_lock" in blocks else text
 
 
+# tallylock gate's warning that the two sides recorded different test set files. It cannot know who changed the file.
+DATASET_LINE = "- Warning: The dataset file that the runs recorded is not the same on both sides. "
+
+
+def said_once(text, changed):
+    """The gate's comment without that warning, when this pull request changes the file: the first line says so."""
+    if "the test set" not in changed:
+        return text
+    kept = "".join(line for line in text.splitlines(True) if not line.startswith(DATASET_LINE))
+    return kept.replace("\n\n\n", "\n\n")
+
+
 # What a branch baseline said of itself when it was recorded, when that was not good.
 DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
           "unknown": ", whose own comparison gave no clear answer"}
@@ -3110,7 +3122,7 @@ def answer_text(st, data):
             body = ("The details were left out, because they are too long or not safe to show in a comment. The job "
                     "summary of the check has them.")
         body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]),
-                            without_advice(body, data["blocks"]).strip("\n")])
+                            said_once(without_advice(body, data["blocks"]), changed).strip("\n")])
     passed = inp["check_result"] == "success"
     heading = f"### TallyLock ({name}): {headline(word, baseline, changed)}, {ending(verdict, passed)}"
     if verdict == "pass" and not passed:

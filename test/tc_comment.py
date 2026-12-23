@@ -1193,11 +1193,21 @@ def tools(report, venv):
     said = "this pull request changes the check itself"
     report.check("promptfoo: a pull request that makes a check easier says that it changes the check",
                  easy != config.read_text() and result.code == 0 and f'"{said}"' in page and body.startswith(
-                     f"### TallyLock (release): {said}, check passed\n") and "the test set" in body,
-                 f"{result!r} {body}")
+                     f"### TallyLock (release): {said}, check passed\n") and "changes the test set" in body
+                 and "`dataset_changed`" in result.summary and "same on both sides" not in body,
+                 f"{result!r} {result.summary[:900]} {body}")
+    # On main the check got easier too, and its run is not done yet. Only the gate can tell, so its warning stays.
+    now = config.read_text()
+    project.commit("an easier check on main", edit=lambda: config.write_text(easy))
+    result, body = answer(654, lambda: (repo/"notes.txt").write_text("on top of it\n"))
+    report.check("promptfoo: and one that did not change it is told that the baseline had other checks", result.code
+                 == 0 and body.startswith("### TallyLock (release): no clear change, baseline 1 commit older than the "
+                                          "base, check passed\n") and "\n- Warning: The dataset file that the runs "
+                 "recorded is not the same on both sides. " in body, f"{result!r} {body}")
+    project.commit("the old check on main", edit=lambda: config.write_text(now))
 
     # The service was down. No answer is no wrong answer, and the comment says so before anything else.
-    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 654)
+    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 655)
     result = project.check(event, check, env={"MODEL_DOWN": "1"})
     project.comment(event, comment)
     body = visible(project.comments()[-1]["body"]).split("\n\n")
@@ -1207,22 +1217,22 @@ def tools(report, venv):
                  f"{result!r} {body}")
     # The same on main: its own run says so, and every pull request that is compared with it.
     project.commit("while the service is down", edit=lambda: (repo/"notes.txt").write_text("down\n"))
-    first = project.record(655, inputs=check, env={"MODEL_DOWN": "1"})
-    result, body = answer(656, lambda: (repo/"notes.txt").write_text("up again\n"))
+    first = project.record(656, inputs=check, env={"MODEL_DOWN": "1"})
+    result, body = answer(657, lambda: (repo/"notes.txt").write_text("up again\n"))
     report.check("promptfoo: and on main: its summary says so, and so does the next pull request", first.outputs[
         "verdict"] == "recorded" and "Warning: `errors`. 50 of 50 candidate results are errors" in first.summary
                  and body.startswith("### TallyLock (release): better") and body.split("\n\n")[1].startswith(
                      "Warning: 50 of 50 baseline results are errors and count as failed"),
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
-    project.record(657, inputs=check)
+    project.record(658, inputs=check)
     made = []
 
     def renew():
         config.write_text(config.read_text().replace('"return-parcel"', '"pays-for-return"'))
         (repo/"lock.json").unlink()
         made.append(shell(project, "\n".join(lock[2:4])).returncode)
-    result, body = answer(658, renew)
+    result, body = answer(659, renew)
     report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
                  and "the third and fourth command of step 2" in page and result.code == 3
                  and body.startswith(f"### TallyLock (release): not compared, and {said}, check blocked\n")
@@ -1238,8 +1248,8 @@ def tools(report, venv):
         for path in ("promptfooconfig.yaml", "prompts", "provider.js", "answers.json"):
             h.sh(["git", "mv", path, f"evals/{path}"], cwd=repo)
     project.commit("the eval in a folder", edit=move)
-    first = project.record(659, inputs={**check, **moved})
-    result, body = answer(660, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
+    first = project.record(660, inputs={**check, **moved})
+    result, body = answer(661, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
     report.check("promptfoo: the config may lie in a folder, and the answers may stay out of the log", result.code == 3
                  and first.outputs["verdict"] == "recorded" and "spam" not in first.log
                  and body.startswith("### TallyLock (release): worse, check blocked\n"),
@@ -1362,6 +1372,16 @@ def pieces(report, venv):
     report.check("the advice after another lock, a first one and one that is gone is left out where it does not help",
                  len(seen) == 20 and all(all(item[2:]) for item in seen), str([item for item in seen if not all(
                      item[2:])]))
+    # The gate's warning about another test set file goes when the first line says that this pull request changes it.
+    line, other = ("- Warning: The dataset file that the runs recorded is not the same on both sides. More.\n",
+                   "- Warning: The setup differs.\n")
+    for case, text, left in (("alone", f"\nA.\n\n{line}\n[Run](x)\n", "\nA.\n\n[Run](x)\n"),
+                             ("the first", f"\nA.\n\n{line}{other}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n"),
+                             ("the last", f"\nA.\n\n{other}{line}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n"),
+                             ("not there", f"\nA.\n\n{other}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n")):
+        report.check(f"a comment says once that the pull request changes the test set: {case} in the list",
+                     action.said_once(text, ["the lock", "the test set"]) == left
+                     and action.said_once(text, ["the lock"]) == action.said_once(text, []) == text, text)
     # Should tallylock ever let such a text through, only the verdict line is posted.
     os.environ.update({"RUNNER_TEMP": str(WORK/"pieces"), "TL_NAME": "release"})
     state = action.State("comment")
@@ -1401,9 +1421,9 @@ def pieces(report, venv):
     os.environ["GITHUB_EVENT_NAME"] = usual
     asks_services(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
-        "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "drop_within_tolerance",
-        "errors", "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"},
-        str(sorted(left)))
+        "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "dataset_changed",
+        "drop_within_tolerance", "errors", "policy_changed", "runs_disagree", "same_plan", "setup_differs",
+        "tolerance_narrowed"}, str(sorted(left)))
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),
