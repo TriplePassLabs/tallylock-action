@@ -106,6 +106,7 @@ Good to know:
 
 - **Exit code 100.** promptfoo ends with it when a test failed. That is fine here, because only the results count.
 - **No cache.** promptfoo keeps answers on disk, and then every run would show the same ones. A file with such answers is refused, so keep `--no-cache`.
+- **Its packages.** `npm install -g` fixes the version of promptfoo, but not of the packages below it, and those run next to your key. To fix them too, commit a `package.json` and a `package-lock.json` with promptfoo in them, write `npm ci` in place of `npm install -g`, and begin `command` with `"npx", "promptfoo"`.
 - **More runs.** The check runs the whole eval 5 times. [`repeat`](README.md#how-many-cases-and-runs) changes that, not promptfoo's own `--repeat`.
 - **Your checks.** The `assert` lines are in `promptfooconfig.yaml`, not in the lock. `dataset` names that file, so the comment says "this pull request changes the check itself" when somebody changes it. Keep your prompts in files of their own, such as `file://prompts/support.txt`. Otherwise every new prompt is called that too.
 - **The log.** promptfoo prints a table with the answers. Add `"--no-table"` to `command` if not everybody who can read the repository may see them.

@@ -217,7 +217,7 @@ jobs:
           package-manager-cache: false
 
       - name: Install promptfoo as EVAL_TOOLS.md does
-        run: npm install -g promptfoo@0.128.0
+        run: npm install -g promptfoo@0.128.0 # zizmor: ignore[adhoc-packages]
 
       - name: Run T-C tools with it
         env:
