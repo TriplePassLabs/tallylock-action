@@ -1116,20 +1116,27 @@ def removed(report, venv):
                  and result.outputs["pass-rate"] == "worse" and "`case-30`" in body, f"{result!r} {body}")
     changed = "not compared, and this pull request changes the check itself"
     gone = "The lock changed since the baseline (1 case is gone), so nothing was compared."
+    named = "Case that is gone since the baseline (1):\n"
+    advice = "If the pull request is meant to change the lock, set"
+
+    def once(result, body):
+        """Whether the summary and the comment say what changed, and name the case once."""
+        return all(text.count(gone) == text.count(named) == text.count("- `case-30`\n") == 1 for text in (
+            result.summary.replace("\\", ""), body))
     pull = project.pull(edit=lock)
     result, line, body = told(pull, 822)
-    report.check("a lock without one of them blocks: the first line says not compared, the comment says what changed",
-                 result.code == 3 and result.outputs["reasons"] == "lock_changed"
-                 and line == f"## TallyLock release check: blocked, {changed}."
-                 and gone in result.summary.replace("\\", "")
-                 and body.startswith(f"### TallyLock (release): {changed}, check blocked\n") and gone in body,
-                 f"{result!r} {result.summary[:600]} {body}")
+    report.check("a lock without one of them blocks: the first line says not compared, the comment says what changed, "
+                 "which case is gone and what to do", result.code == 3 and result.outputs["reasons"] == "lock_changed"
+                 and line == f"## TallyLock release check: blocked, {changed}." and once(result, body)
+                 and body.startswith(f"### TallyLock (release): {changed}, check blocked\n")
+                 and f"{gone} That can hide a drop, so a person has to decide. {advice} on-lock-change: accept" in body,
+                 f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 823, accept)
     report.check("on-lock-change: accept in both jobs lets it pass, and the first line still says it", result.code == 0
                  and reasons(result).get("lock_changed") == "warn"
-                 and line == f"## TallyLock release check: passed, {changed}."
-                 and body.startswith(f"### TallyLock (release): {changed}, check passed\n") and gone in body
-                 and "`on-lock-change: accept`" in body, f"{result!r} {result.summary[:600]} {body}")
+                 and line == f"## TallyLock release check: passed, {changed}." and once(result, body)
+                 and body.startswith(f"### TallyLock (release): {changed}, check passed\n") and advice not in body
+                 and "`on-lock-change: accept`" in body, f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 824, accept, {})
     report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
         f"### TallyLock (release): {changed}, blocked here, but the check job passed\n"), f"{result!r} {body}")
@@ -1148,6 +1155,9 @@ def removed(report, venv):
             and body.splitlines()[2] == f"- Blocked: {said}"
             and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
             f"{result!r} {result.summary[:900]} {body}")
+        report.check("and it is told nothing else to do, but which case is gone", once(result, body) and all(
+            text.count(f"{gone}\n") == 1 for text in (result.summary.replace("\\", ""), body)),
+            f"{result.summary[:1200]} {body}")
     # A lock that the workflow makes from another file is no part of the difference, but the option is, when it is set.
     for run_id, what, edit in ((827, "changes the lock itself", lambda: project.make_lock("noise set, second")),
                                (832, "sets the option in the workflow", lambda: project.workflow(f"{pulls.ASKS}\n"))):

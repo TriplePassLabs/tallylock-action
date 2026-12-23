@@ -2136,6 +2136,16 @@ def old_lock_blocks(raw, baseline, changed):
     return ["baseline_old_lock"] * any(item["code"] == "lock_changed" for item in report.get("reasons", []))
 
 
+# tallylock gate's line about another lock. After its first sentence it says how a pull request can change the lock.
+LOCK_LINE = re.compile(r"^(- (?:Blocked|Warning): (?:`lock_changed`\. )?The lock changed since the baseline [^\n]*?, "
+                       r"so nothing was compared\.) [^\n]*$", re.M)
+
+
+def without_advice(text, blocks):
+    """baseline_old_lock is for a pull request that does not change the lock, and it says something else to do."""
+    return LOCK_LINE.sub(r"\1", text) if "baseline_old_lock" in blocks else text
+
+
 # What a branch baseline said of itself when it was recorded, when that was not good.
 DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
           "unknown": ", whose own comparison gave no clear answer"}
@@ -2202,6 +2212,7 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
     reasons = report.get("reasons") or []
     text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
     text = HEADING.sub(lambda match: f"{match.group(1)}{headline(match.group(2), baseline, changed)}.", text, count=1)
+    text = without_advice(text, blocks)
     if blocks:
         report["verdict"], report["code"] = "blocked", 3
         report["reasons"] = reasons + [
@@ -3083,7 +3094,8 @@ def answer_text(st, data):
         if not by_gate:
             body = ("The details were left out, because they are too long or not safe to show in a comment. The job "
                     "summary of the check has them.")
-        body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]), body.strip("\n")])
+        body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]),
+                            without_advice(body, data["blocks"]).strip("\n")])
     passed = inp["check_result"] == "success"
     heading = f"### TallyLock ({name}): {headline(word, baseline, changed)}, {ending(verdict, passed)}"
     if verdict == "pass" and not passed:

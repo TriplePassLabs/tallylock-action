@@ -557,7 +557,7 @@ def disagree(report, venv):
     ok = (check.code == 0 and check.outputs["pass-rate"] == "unclear" and not check.outputs["reasons"]
           and check.summary.startswith(f"## TallyLock release check: passed, {words}.\n")
           and done.outputs["verdict"] == "pass" and line == f"### TallyLock (release): {words}, check passed"
-          and "- Warning: `runs_disagree`" in check.summary and "No claim got worse" not in body
+          and "- Warning: `runs_disagree`" in check.summary and "No average got worse" not in body
           and "The baseline is from run 540, started by a push." in body)
     report.check("a bad baseline run that hides a drop is the first line, in the summary and the comment", ok,
                  f"{check!r} {check.summary[:1200]} {done!r} {body}")
@@ -610,6 +610,25 @@ def hostile(report, venv):
                  and len(listed) == 10 and "- and 66 more" in body and len(body) < 8000,
                  f"{count} {len(listed)} {len(body)} {body[-900:]}")
     print("----- hostile names -----\n" + body + "\n-------------------------", flush=True)
+    # The names of cases that a new lock does not have. tallylock gate shows five.
+    for number in range(0, len(HOSTILE), 5):
+        gone = HOSTILE[number:number + 5]
+
+        def lock():
+            (project.repo/"evals"/"names.json").write_text(json.dumps([name for name in names if name not in gone]))
+            project.make_lock()
+        event = project.pull_event(project.pull(edit=lock), 320 + number)
+        red = project.check(event)
+        result = project.comment(event)
+        body, title = project.comments()[-1]["body"], "Cases that are gone since the baseline (5):\n"
+        rest = outside(visible(body)).replace(f"](https://github.invalid/owner/demo/actions/runs/{320 + number}/", "](")
+        shown = [text.partition(title)[2].strip("\n").split("\n\n")[0].splitlines() for text in (body, red.summary)]
+        ok = (red.outputs["reasons"] == "lock_changed" and body.count(title) == 1 and red.summary.count(title) == 1
+              and shown[0] == shown[1] and len(shown[0]) == 5 and all(outside(line) == "- " for line in shown[0])
+              and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest))
+        report.check(f"the names of cases that are gone, from {gone[0]!r} on, are code in the summary and the comment",
+                     ok, f"{red!r} {result!r} {shown}\n{rest}\n=====\n{body}")
+    project.head(topic)
 
     # The artifact of a hostile check. The comment reads the one receipt file and nothing else.
     artifact = project.base/"artifacts-301"/"tallylock-release"
@@ -834,7 +853,7 @@ def readme(report, venv):
     for run_id, case, now, code, said, more in (
             (620, "added", [*before, "case-31"], 0, "this pull request changes the check itself", "of 30 cases"),
             (621, "removed", before[:-1], 3, "not compared, and this pull request changes the check itself",
-             "1 case is gone")):
+             "Case that is gone since the baseline (1):\n\n- `case-30`\n")):
         event = project.pull_event(project.pull(edit=lambda: renew(now)), run_id)
         result = project.check(event, inputs)
         project.comment(event, given["/comment"])
@@ -842,7 +861,7 @@ def readme(report, venv):
         ended = "check blocked" if code else "check passed"
         report.check(f"a case {case}: the first line is what the section says", result.code == code and body.splitlines(
             )[0] == f"### TallyLock (release): {said}, {ended}" and more in body and f'"{said}"' in part
-            and (not code or f'"{more}"' in part), f"{result!r} {body}")
+            and (not code or "the comment names up to five of the cases that are gone" in part), f"{result!r} {body}")
 
     # How many runs a small set needs, when no case is flaky.
     said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "
