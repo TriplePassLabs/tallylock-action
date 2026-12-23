@@ -90,6 +90,8 @@ A line "Looser than the default" lists options that let more through than usual.
 
 <details><summary>Is this the real comment?</summary>
 
-The check's comment comes from `github-actions`, with GitHub's label "bot" beside the name, and it usually links its run. Nobody can type that label: only a workflow of this repository can write under that name. If this project gave the action a token of its own, the name is another one.
+The check's comment comes from `github-actions`, with GitHub's label "bot" beside the name, and it usually links its run. Nobody can type that label: only a workflow of this repository can write under that name. That can also be a workflow that the pull request itself brings. So when it changes a file under `.github/`, read that change before you trust a comment. The real one then says that the pull request changes the check itself, unless it has no answer.
+
+The check edits its own comment after each new run, so the word "edited" alone says nothing. GitHub's menu behind that word shows who changed the comment last. If this project gave the action a token of its own, the name is another one.
 
 </details>

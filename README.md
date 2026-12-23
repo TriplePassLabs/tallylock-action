@@ -168,16 +168,16 @@ This is the comment of [an example](https://github.com/TriplePassLabs/tallylock-
 >
 > This is for commit 5233ea06, as it would be after the merge into `example`. The check ran this pull request's own code, so it cannot tell whether the eval itself got easier.
 
-The first line is the answer: worse, no clear change, better, not enough runs, not compared or no answer. [COMMENT.md](COMMENT.md) explains each of them to people who did not install the check, and every comment links to it. Two things are good to know:
+The first line is the answer: worse, no clear change, better, not enough runs, not compared or no answer. [COMMENT.md](COMMENT.md) explains each of them to people who did not install the check, and every comment links to it. Good to know:
 
 - "Better" means that something improved and that no average got worse by more than your tolerance. Single cases can still break. The first line then says "better overall, but 3 cases broke", the comment names them, and the check stays green.
 - The comment names every option of the comparison that is not the default. "Looser than the default" lists those that let more through.
 
 #### Files that are a part of the test
 
-A pull request can make its own test easier, and the numbers do not show that. The first line says "this pull request changes the check itself" for the lock, the file of `dataset`, the baseline file and anything under `.github/`. When the check is green, it says "may change the test itself" for a file of `check-files` and for what `command` runs: a program, a config, or tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name (not "retrieval" or "latest"). What your eval loads from elsewhere is not seen, and `npm run eval` shows no file at all.
+A pull request can make its own test easier, and the numbers do not show that. The first line says "this pull request changes the check itself" for the lock, the file of `dataset`, the baseline file and anything under `.github/`. When the check is green, it says "may change the test itself" for a file of `check-files` and for what `command` runs: a program, a config, or tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name (not "retrieval" or "latest"). What your eval loads from elsewhere is not seen, and `npm run eval` shows no file.
 
-Keep what you test, such as a prompt, out of `evals/`, or every new one counts. If it has to stay there, put it into a folder below or a `.txt` or `.md` file, and let `check-files` name the files of the test one by one. `*` stays within one folder, `**` does not, and a folder stands for every file in it. Name a submodule by its folder, and a linked file by its real path.
+Keep what you test, such as a prompt, out of `evals/`, or every new one counts. If it must stay there, make it a `.txt` or `.md` file. A folder below helps too, unless a tool like pytest gets all of `evals/`. Let `check-files` name the files of the test one by one. `*` stays within one folder, `**` does not, and a folder stands for all its files. Name a submodule by its folder, a linked file by its real path.
 
 ### How many cases and runs
 
