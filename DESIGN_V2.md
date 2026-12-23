@@ -110,7 +110,7 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 
 ## Seen live
 
-What live runs of v2 showed on GitHub, where the design depends on it. The first was on 2026-12-22. The second and the third, on 2026-12-23 at the commits of v2.0.0 and v2.1.0, showed the same in T-P12, T-P14, T-P16 and T-P17.
+What live runs of v2 showed on GitHub, where the design depends on it. The first was on 2026-12-22. Those at the commits of v2.0.0, v2.1.0 and v2.1.1 showed the same in T-P12, T-P14, T-P16 and T-P17.
 
 - After two attempts of a run, GitHub lists one artifact of a name: that of the newest attempt (T-P12, T-P16, T-P17). It is in the list as soon as the run is done.
 - Attempt 2 of a push run cannot see what attempt 1 recorded. In T-P16 it found nothing to compare with and called itself `unknown`. So it cannot count like attempt 1 when it is as good. Decided: a run that was started again counts as started by hand, and the comment and the README say what to do (F2 of review r5).
