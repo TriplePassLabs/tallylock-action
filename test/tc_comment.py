@@ -37,6 +37,15 @@ def visible(body):
     return body.split("\n", 3)[3]
 
 
+def prose(body, run_id):
+    """What is left of a comment without its code, and without the only links and tags that may be there."""
+    text, run = outside(visible(body)), f"https://github.invalid/owner/demo/actions/runs/{run_id}/attempts/1"
+    for link in (run, f"{run}#artifacts", "https://triplepasslabs.com/tallylock/verify/",
+                 "https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md"):
+        text = text.replace(f"]({link})", "]")
+    return re.sub(r"^(?:<details><summary>More: [a-z ,]+</summary>|</details>)$", "", text, flags=re.M)
+
+
 def outside(body):
     """Text of the comment that Markdown does not show as code, by the CommonMark rule for code spans."""
     lines = []
@@ -100,7 +109,8 @@ def life(report, venv):
     first = visible(body).splitlines()[0]
     ok = (red.code == 3 and result.code == 0 and result.outputs["verdict"] == "blocked"
           and first == "### TallyLock: worse, so this check is red" and body.startswith(MARKER + "\n")
-          and body.count(f"baseline: the receipt recorded by this repository's own run on `main` at {base[:8]}") == 1
+          and body.count("Before (the baseline): the receipt recorded by this repository's own run on `main` at "
+                         f"{base[:8]}.") == 1
           and f"This is for commit {topic.head[:8]}, as it would be after the merge into `main`." in body
           and f"\n\nTested on top of `main` at {base[:8]}. The baseline is from run 100, started by a push. " in body
           and "Options that are not the default: `require-timestamp: false`." in body and "Earlier commits" not in body
@@ -693,7 +703,7 @@ def hostile(report, venv):
     red = project.check(event)
     result = project.comment(event)
     body = project.comments()[-1]["body"]
-    rest = outside(visible(body)).replace("](https://github.invalid/owner/demo/actions/runs/301/attempts/1", "](")
+    rest = prose(body, 301)
     listed = [line for line in visible(body).splitlines() if line.startswith("- `")]
     found = pulls.gate_report(red)
     count = found["compare"]["pass_rate"]["broken"]["count"] if found.get("compare") else None
@@ -705,23 +715,21 @@ def hostile(report, venv):
                  and len(listed) == 10 and "- and 66 more" in body and len(body) < 8000,
                  f"{count} {len(listed)} {len(body)} {body[-900:]}")
     print("----- hostile names -----\n" + body + "\n-------------------------", flush=True)
-    # The same names in the closed list of the cases that moved: some passed less often than before, some more often.
+    # The same names among the cases that moved, in the comment's fold: some passed less often, some more often.
     moved = pulls.Project(WORK, "moved", venv, names=names)
     moved.commit("eight names that fail now and then", edit=moved.workflow, flaky=HOSTILE[:8])
     moved.record(306)
     event = moved.pull_event(moved.pull(flaky=HOSTILE[8:]), 307)
     moved.check(event)
     moved.comment(event)
-    body = visible(moved.comments()[-1]["body"])
-    lines = body.splitlines()
-    opens = [line for line in lines if line.startswith("<details><summary>Cases that moved (7 passed less often, 8 ")]
-    rest = outside("\n".join(line for line in lines if line not in (*opens, "</details>"))).replace(
-        "](https://github.invalid/owner/demo/actions/runs/307/attempts/1", "](")
-    listed = [line for line in lines if line.startswith("- `")]
-    report.check("hostile names stay code in the list of the cases that moved, and it is closed", len(opens) == 1
-                 and lines.count("</details>") == 1 and len(listed) == 15 and all(
-                     outside(line).startswith("- : ") for line in listed)
-                 and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest), f"{rest}\n=====\n{body}")
+    body = moved.comments()[-1]["body"]
+    rest, fold = prose(body, 307), body.partition("\n<details><summary>More: the runs, cases that moved, ")[2]
+    listed = [[line for line in part.splitlines() if line.startswith("- `")] for part in fold.partition(
+        "\nPassed more often:\n")[::2]]
+    report.check("hostile names stay code among the cases that moved, and those are in the fold", [
+        len(names) for names in listed] == [7, 8] and body.count("\n- `") == 15 and all(
+            outside(line).startswith("- : ") for names in listed for line in names)
+        and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest), f"{rest}\n=====\n{body}")
     # The names of cases that a new lock does not have. tallylock gate shows five.
     for number in range(0, len(HOSTILE), 5):
         gone = HOSTILE[number:number + 5]
@@ -733,7 +741,7 @@ def hostile(report, venv):
         red = project.check(event)
         result = project.comment(event)
         body, title = project.comments()[-1]["body"], "Cases that are gone since the baseline (5):\n"
-        rest = outside(visible(body)).replace(f"](https://github.invalid/owner/demo/actions/runs/{320 + number}/", "](")
+        rest = prose(body, 320 + number)
         shown = [text.partition(title)[2].strip("\n").split("\n\n")[0].splitlines() for text in (body, red.summary)]
         ok = (red.outputs["reasons"] == "lock_changed" and body.count(title) == 1 and red.summary.count(title) == 1
               and shown[0] == shown[1] and len(shown[0]) == 5 and all(outside(line) == "- " for line in shown[0])
@@ -973,14 +981,14 @@ def readme(report, venv):
         project.comment(event, given["/comment"])
         body = project.comments()[-1]["body"]
         report.check(f"and answer a pull request: {line}", visible(body).splitlines()[0]
-                     == f"### TallyLock: {line}" and "5 baseline runs and 5 candidate runs" in body,
+                     == f"### TallyLock: {line}" and "\n5 runs before and 5 now, with 30 cases each.\n" in body,
                      f"{result!r} {body}")
 
     # A case without an answer, written down as step 1 says: the comment names it, and says so first when many are.
     line = json.loads(re.search(r"When a case got no answer, write `(\{.*?\})`", text).group(1))
     for run_id, lost, place, said in (
-            (612, SIX[:2], slice(2, None), "10 of 150 candidate results are errors and count as failed."),
-            (613, SIX, slice(1, 2), "Warning: 30 of 150 candidate results are errors: the eval got no answer")):
+            (612, SIX[:2], slice(2, None), "10 of 150 results now are errors and count as failed."),
+            (613, SIX, slice(1, 2), "Warning: 30 of 150 results now are errors: the eval got no answer")):
         event = project.pull_event(project.pull(no_answer=lost), run_id)
         result = project.check(event, inputs)
         project.comment(event, given["/comment"])
@@ -988,7 +996,7 @@ def readme(report, venv):
         report.check(f"{len(lost)} of 30 cases without an answer: the comment says that they are errors", result.code
                      == 3 and sorted(line) == ["case", "error"] and body.startswith("### TallyLock: worse, ")
                      and any(part.startswith(said) for part in body.split("\n\n")[place])
-                     and all(f"- `{name}`: an error or no result in every candidate run" in body for name in lost),
+                     and all(f"- `{name}`: only errors or no result now" in body for name in lost),
                      f"{result!r} {body}")
 
     # "When your cases change": its commands as they are written, and what it quotes.
@@ -1006,7 +1014,7 @@ def readme(report, venv):
         h.sh(["python3", *commands[1][1:], "--seed", "2", "--cases"], cwd=project.repo)
         h.sh([venv/"bin"/"tallylock", *commands[2][1:]], cwd=project.repo)
     for run_id, case, now, code, said, more in (
-            (620, "added", [*before, "case-31"], 0, "this pull request changes the check itself", "of 30 cases"),
+            (620, "added", [*before, "case-31"], 0, "this pull request changes the check itself", "with 30 cases each"),
             (621, "removed", before[:-1], 3, "not compared, so this check is red, and this pull request changes the "
              "check itself",
              "Case that is gone since the baseline (1):\n\n- `case-30`\n")):
@@ -1244,7 +1252,7 @@ def tools(report, venv):
     body = visible(project.comments()[-1]["body"]).split("\n\n")
     report.check("promptfoo: a model that gives no answer: errors are the first thing that the comment says",
                  result.code == 3 and body[0] == "### TallyLock: worse, so this check is red" and body[
-                     1].startswith("Warning: 50 of 50 candidate results are errors: the eval got no answer"),
+                     1].startswith("Warning: 50 of 50 results now are errors: the eval got no answer"),
                  f"{result!r} {body}")
     # The same on main: its own run says so, and every pull request that is compared with it.
     project.commit("while the service is down", edit=lambda: (repo/"notes.txt").write_text("down\n"))
@@ -1253,7 +1261,7 @@ def tools(report, venv):
     report.check("promptfoo: and on main: its summary says so, and so does the next pull request", first.outputs[
         "verdict"] == "recorded" and "Warning: `errors`. 50 of 50 candidate results are errors" in first.summary
                  and body.startswith("### TallyLock: better") and body.split("\n\n")[1].startswith(
-                     "Warning: 50 of 50 baseline results are errors and count as failed"),
+                     "Warning: 50 of 50 results before are errors and count as failed"),
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
     project.record(659, inputs=check)

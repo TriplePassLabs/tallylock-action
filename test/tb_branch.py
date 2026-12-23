@@ -1169,14 +1169,14 @@ def added(report, venv):
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(more))), 801)
     report.check("new cases and the old lock: the old cases are compared, and a warning counts the new ones",
                  result.code == 0 and line == "## TallyLock release check: passed, no clear change."
-                 and reasons(result).get("cases_not_locked") == "warn" and "of 30 cases." in body
+                 and reasons(result).get("cases_not_locked") == "warn" and "with 30 cases each." in body
                  and "2 cases in the candidate's results are not in the lock" in body, f"{result!r} {body}")
     result, line, body = told(project.pull(edit=lock), 802)
     report.check("new cases and a new lock: the old cases are compared at once, and the new ones are counted",
                  result.code == 0 and result.outputs["pass-rate"] == "not_worse"
                  and reasons(result).get("cases_added") == "note" and "lock_changed" not in reasons(result)
                  and line == "## TallyLock release check: passed, this pull request changes the check itself."
-                 and "of 30 cases" in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
+                 and "with 30 cases each." in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
     result, line, body = told(project.pull(edit=lock, fail=SIX), 803)
     report.check("and a drop beside them is found", result.code == 3 and result.outputs["pass-rate"] == "worse"
                  and body.startswith("### TallyLock: worse, so this check is red, and this pull request changes the "
@@ -1187,13 +1187,13 @@ def added(report, venv):
     result, line, body = told(other, 804)
     report.check("the next pull request need not wait for main's run", result.code == 0 and body.startswith(
         "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than the base\n")
-        and "of 30 cases" in body, f"{result!r} {body}")
+        and "with 30 cases each." in body, f"{result!r} {body}")
     state = gate_report(project.record(805))["action"]["branch_state"]
     report.check("main's first run with the new lock is compared with the one before it",
                  state == {"state": "fine", "commit": start}, str(state))
     result, line, body = told(other, 806)
     report.check("and then every case counts", result.code == 0 and result.outputs["baseline-commit"] == merged
-                 and "of 32 cases" in body and "cases_added" not in reasons(result), f"{result!r} {body}")
+                 and "with 32 cases each." in body and "cases_added" not in reasons(result), f"{result!r} {body}")
 
 
 def removed(report, venv):
@@ -1209,12 +1209,13 @@ def removed(report, venv):
         project.make_lock()
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(before[:-6]))), 821)
-    absent = ("6 cases have no result in any candidate run. Were they taken out of the eval? Then write a new lock, "
-              "but first check whether anything else got worse: a new lock would hide it.",
-              "- `case-30`: no result in any candidate run\n")
+    ask = ("Were they taken out of the eval? Then write a new lock, but first check whether anything else got worse: a "
+           "new lock would hide it.")
     report.check("cases that the lock names and the results do not hold count as not passed, and are told from cases "
                  "that failed", result.code == 3 and result.outputs["pass-rate"] == "worse" and all(
-                     text.count(words) == 1 for words in absent for text in (result.summary.replace("\\", ""), body)),
+                     text.count(f"6 cases have no result {when}. {ask}") == text.count(
+                         f"- `case-30`: no result {when}\n") == 1 for text, when in (
+                             (result.summary.replace("\\", ""), "in any candidate run"), (body, "now"))),
                  f"{result!r} {result.summary[:900]} {body}")
     ours = "and this pull request changes the check itself"
     changed = f"not compared, {ours}"
@@ -1277,7 +1278,7 @@ def removed(report, venv):
                  and "not clearly worse" not in first.summary, f"{first!r} {first.summary[-900:]}")
     result, line, body = told(other, 829)
     report.check("then the same pull request is compared", result.code == 0
-                 and line == "## TallyLock release check: passed, no clear change." and "of 29 cases" in body
+                 and line == "## TallyLock release check: passed, no clear change." and "with 29 cases each." in body
                  and body.startswith("### TallyLock: no clear change, so this check is green\n"), f"{result!r} {body}")
     again = project.again(828)
     result, line, body = told(other, 830)
@@ -1465,8 +1466,7 @@ def many(report, venv):
     """A small drop that is spread over ten cases: 5 runs a side cannot tell it from noise, and 50 can."""
     project = pulls.Project(WORK, "many", venv)
     project.commit("ten cases that fail now and then", edit=project.workflow, flaky=[], weak=[10, 10])
-    for run_id, repeat, code, line, size in ((980, "5", 0, "passed, no clear change.", "5 baseline runs and 5"),
-                                             (982, "50", 3, "blocked, worse.", "50 baseline runs and 50")):
+    for run_id, repeat, code, line in ((980, "5", 0, "passed, no clear change."), (982, "50", 3, "blocked, worse.")):
         inputs, began = {"repeat": repeat, "name": f"runs-{repeat}"}, time.time()
         first = project.record(run_id, inputs=inputs)
         event = project.pull_event(project.pull(weak=[10, 6]), run_id + 1)
@@ -1476,7 +1476,7 @@ def many(report, venv):
         print(f"{repeat} runs a side: {time.time() - began:.0f} s, files of {[*map(len, kept.values())]} bytes")
         report.check(f"with {repeat} runs a side the check says: {line}", first.outputs["verdict"] == "recorded"
                      and result.code == code and result.summary.startswith(f"## TallyLock release check: {line}\n")
-                     and f"{size} candidate runs of 30 cases." in body
+                     and f"\n{repeat} runs before and {repeat} now, with 30 cases each.\n" in body
                      and "can look like noise when it is spread over many cases" in body,
                      f"{first!r} {result!r} {body}")
 
