@@ -463,12 +463,15 @@ def review(report, venv):
     body = project.comments()[-1]["body"]
     report.check("when the runs of main cannot be read there is no answer (exit 2)", result.code == 2
                  and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
-    # with_renewal() takes the place of one sentence of the gate, so it has to be the gate's exact words.
+    # with_renewal() takes the place of one sentence of the gate, and COMMENT.md explains the one before it.
     program = ("from tallylock import gatewords; print(gatewords._older({'baseline_days_older': 45, 'compare': "
                "{'same_plan': False}}, '.', ''))")
     said = subprocess.run([venv/"bin"/"python", "-c", program], capture_output=True, text=True)
+    fact, _, advice = said.stdout.partition(". ")
     report.check("the gate ends its words about an old baseline with the advice that this action replaces",
-                 said.stdout.endswith(f" days older. {RECORD_AGAIN}\n"), f"{said}")
+                 advice == f"{RECORD_AGAIN}\n", f"{said}")
+    report.check("COMMENT.md explains those words as the gate says them",
+                 (h.ROOT/"COMMENT.md").read_text().count(f'\n- "{fact}": ') == 1, f"{said}")
 
 
 def asks_services(report, action):
@@ -1447,7 +1450,7 @@ def first_lines(report, action):
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
-             "the baseline's runs are 45 days older", "the next push to the base branch records a newer baseline",
+             "days before the new ones", "the next push to the base branch records a newer baseline",
              "github's label \"bot\""]
     missing = [part for part in parts if part not in page.lower()] + [
         word for words, lines in ((reds, red), (greens, green)) for word in words
@@ -1648,8 +1651,8 @@ def whole_comment(report, action, state, data):
         del os.environ[key]
     # An old baseline. The gate's advice is right for one that a person records. A branch gets its own by a push.
     usual, os.environ["GITHUB_EVENT_NAME"] = os.environ.get("GITHUB_EVENT_NAME"), "pull_request"
-    aged = ("The baseline's runs are 45 days older. A change outside your code since then, such as the model behind an "
-            "API, is in this comparison too.")
+    aged = ("The baseline's runs were timestamped 45 days before the new ones. A change outside the code since then, "
+            "such as the model behind an API, can be in this comparison too.")
     text = GATE_TEXT.replace("- `a`\n\n", f"- `a`\n\n{step.format('its code').strip()} {aged} {RECORD_AGAIN}\n\n")
     text = text.replace("5 runs before and 5 now.", f"5 runs before and 5 now. {aged} {RECORD_AGAIN}")
     for baseline, way in (
@@ -2294,8 +2297,8 @@ def pieces(report, venv):
     asks_services(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
         "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "dataset_changed",
-        "drop_within_tolerance", "errors", "policy_changed", "runs_disagree", "same_plan", "setup_differs",
-        "tolerance_narrowed"}, str(sorted(left)))
+        "drop_within_tolerance", "errors", "metrics_changed", "policy_changed", "runs_disagree", "same_plan",
+        "setup_differs", "tolerance_narrowed", "tool_disagrees"}, str(sorted(left)))
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),
