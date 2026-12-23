@@ -15,7 +15,7 @@ What it costs, and what leaves the runner:
 ## Check every pull request
 
 1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with exit code 1 when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
-2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results, TallyLock's own records and the files of step 3 out of your commits:
+2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and the files of step 3 out of your commits, and `.tallylock/` too, because in CI the record lives in the runs' receipt files and, for releases, in [the store](#what-the-ledger-store-keeps):
 
    ```sh
    pip install tallylock
@@ -41,7 +41,7 @@ What it costs, and what leaves the runner:
 
    `comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would block. To try another change, delete `after.json` and `comment.md` first.
 
-4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. Then merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
+4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. The lock may lie anywhere in the repository: write its path in both jobs. `{seed}` in `command` becomes the number of the run. Then merge the file into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
 ```yaml
 name: TallyLock
@@ -100,7 +100,7 @@ jobs:
 
 No job here can write to your repository. The last run on `main` is the baseline, and the monthly run is there because GitHub deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity. If a check says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
 
-If your eval calls a model, give the key to the check step only:
+If your eval calls a model, give the key to the check step only ([forks](#forks) get none):
 
 ```yaml
         env:
@@ -113,7 +113,7 @@ If your eval calls a model, give the key to the check step only:
 
 **Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
 
-**How do we take a bad case out without an admin?** In a pull request of its own that sets `on-lock-change: accept` in `check` and in `comment`. The steps are under [When your cases change](#when-your-cases-change).
+**How do we take a bad case out without an admin?** With `on-lock-change: accept`: see [When your cases change](#when-your-cases-change).
 
 **Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep `setup-python`: the action itself runs on Python.
 
@@ -207,21 +207,33 @@ GitHub counts a skipped job as a success. So do not put an `if:` or a `paths:` f
 
 ### Forks
 
-A pull request from a fork gets a read-only token and no secrets. The check still runs when the eval needs no key. The comment job writes its text to the job summary instead, and succeeds. Never use `pull_request_target`: the action refuses it. Repository variables do not reach forks either, so write inputs such as `name` as plain text in the workflow.
+A pull request from a fork gets a read-only token and no secrets. An eval that needs no key is checked as always, and the comment job writes its text to the job summary instead. Never use `pull_request_target`: the action refuses it. Repository variables do not reach forks either, so write inputs such as `name` as plain text in the workflow.
+
+An eval that needs a key cannot run there. The check is red, and its job summary says "not enough runs", or "worse" when your eval counts a case without an answer as failed. Put this step before the check, and it says the real reason:
+
+```yaml
+      - name: Stop when there is no key
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if [ -z "$OPENAI_API_KEY" ]; then
+            echo "::error title=The eval did not run::This run got no key. Forks and Dependabot get none, so a maintainer has to push their changes to a branch of this repository."
+            exit 1
+          fi
+```
+
+To get it checked, read the change first, because its code then runs with your key. Push it to a branch of your own repository, and open and merge a pull request from there:
+
+```sh
+gh pr checkout 123 --branch from-fork-123
+git push origin from-fork-123
+```
 
 A fork can change the workflow file in its own pull request, and then the check runs as the fork wrote it. Turn on [approval for workflow runs from outside contributors](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks), and read changes to `.github/workflows` before you approve.
 
 ### Dependabot
 
-Dependabot's runs get no Actions secrets, so an eval that needs a key cannot run there. Add the key as a Dependabot secret, or put this step before the check. It stops the job with a clear message, and a person decides:
-
-```yaml
-      - name: Dependabot has no key for the eval
-        if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' }}
-        run: |
-          echo "::error title=The eval did not run::Dependabot gets no Actions secrets. Push this branch yourself to run it."
-          exit 1
-```
+Dependabot's runs get no Actions secrets either. Add the key as a Dependabot secret, or push the change yourself in the same way.
 
 ### Merge queue
 
@@ -327,12 +339,10 @@ jobs:
 - Push one tag at a time. GitHub creates no event when more than three tags are pushed at once.
 - With both workflows in one repository, give the two checks the same `name` only when they run the same eval and the same lock.
 
-## What changed in v2.1.0
+## What changed since v2.0.0
 
-- TallyLock 0.3.2. When a lock lost cases, the comment names them. `tallylock-version: 0.3.0` still works.
-- When the baseline limits the answer, the first line names its commit.
-- An earlier check against another base branch names that branch.
-- Where no timestamp is required, a silent service costs 10 seconds, not 30.
+- v2.1.1: TallyLock 0.3.3. The comment says when a case was not run, and what to do about a first lock and a dropped one. `tallylock-version: 0.3.0` still works.
+- v2.1.0: when a lock lost cases, the comment names them. When the baseline limits the answer, the first line names its commit. An earlier check against another base branch names that branch. Where no timestamp is required, a silent service costs 10 seconds, not 30.
 
 ## What changed from v1
 
@@ -340,16 +350,14 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 
 - The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. `rule: exact` brings back v1's rule and its report format.
 - `repeat` is 5 by default, not 1, and at least 3 in `mode: gate`. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`. Set `rule: exact` for that one release.
-- Results identical to an earlier run's are a note, not a warning, unless you set `on-identical`.
-- TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
-- New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
-- `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when no service answers.
+- TallyLock 0.3.0 or later only. If you need an older one, stay on v1.
+- New: the `comment` action, `baseline: branch`, plain scores, merge queues, and their options.
+- `require-timestamp` is `auto`. A release still needs a timestamp, and a pull request does not.
 - Fixed: v1 ignored `tsa-urls` without `anchor: true`.
-- A check of a pull request no longer reads the ledger store. The store is for releases.
-- `baseline` is `release` by default, the same as v1's `release:previous`, which still works.
+- Only releases use the ledger store.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
 - `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
-- Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
+- Every command but the eval has a time limit, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
 
 ## Signed labels (`sign: true`)
@@ -409,10 +417,10 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 - To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one got worse and the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
-- When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. If the check stops every merge until then, wait for the scheduled run, push to `main` directly, or take the check off the required ones for one merge. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
+- When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
 - The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
-- GitHub deletes artifacts after 90 days, or sooner if your settings say so. The monthly schedule makes a new one in time. With no baseline left, the check blocks with `branch_baseline_not_found`, or with `baseline_expired` when GitHub still says so. Run the workflow on the base branch, then run the check again.
-- The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch does not have the workflow file, or has it with `release`, `release:<tag>`, `file:<path>` or `none` written out as every `baseline`, and while no branch has a baseline. An expression counts as a branch baseline, and so does the use of a reusable workflow or of an action from your own repository (`uses: ./...`), because the file does not show what they do. Otherwise a missing baseline would give a green check.
+- GitHub deletes artifacts after 90 days, or sooner if you set that. With no baseline left, the check blocks with `branch_baseline_not_found` or `baseline_expired`. Run the workflow on the base branch, then run the check again.
+- The first pull request that brings the workflow has nothing to compare with. It passes with a warning, but only while no branch has a baseline, and the workflow file on the base branch is missing or writes out `release`, `release:<tag>`, `file:<path>` or `none` as every `baseline`. An expression, a reusable workflow or an action from your own repository (`uses: ./...`) counts as a branch baseline, because the file does not show what it does. Otherwise a missing baseline would give a green check.
 - A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
 
 When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](#when-your-cases-change), and the summary says so.
@@ -426,7 +434,7 @@ Sometimes the run of `main` is the problem, for example after an outage of your 
 
 Do neither when `main` got worse on purpose. Pull requests are already compared with the new level, and a re-run would take it away.
 
-After a new run, run the check of the pull request again. Its first line then says that the baseline was started by hand.
+After a new run, run the check of the pull request again.
 
 ### Releases
 
@@ -447,7 +455,7 @@ The store keeps every attempt of your releases, so that a re-run cannot hide a b
 
 The same rule covers the artifact that carries the plan from the check job to the store job, `tallylock-<name>-ledger`. Anyone who can read a public repository can download its artifacts until they expire. So when the content mode is redacted, the check uploads the plan only after `tallylock merge-ledger --redact` has removed the outputs, and the artifact is kept for 1 day in every mode. Set `ledger-store-content` to the same value on the check and on `store`: a redacted plan is never merged over a full one.
 
-Everyone who can write to the repository can push to this branch, and can also push tags and publish releases by hand. So the store does not protect a release from them. The rulesets below do more.
+Everyone who can write to the repository can push to this branch, so the store does not protect a release from them. The rulesets below do more.
 
 ## Repository settings
 
@@ -644,7 +652,7 @@ Every `uses:` in the actions and in the examples is pinned to a full commit with
 TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
 
 ```sh
-python tools/gen_requirements.py requirements 0.3.2 zizmor==1.33.1
+python tools/gen_requirements.py requirements 0.3.3 zizmor==1.33.1
 ```
 
 It takes the hashes from PyPI, and checks them for every Python version and architecture.
@@ -652,7 +660,7 @@ It takes the hashes from PyPI, and checks them for every Python version and arch
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
 ```sh
-pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.2-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.3-py3-none-any.whl
 ```
 
 The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers.
@@ -666,7 +674,7 @@ What remains:
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code. Every comment says so.
 - A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
-- A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner, and read such changes in the review.
+- A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
 - Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself. Without any run the check blocks.
 - For releases, people with write access are trusted. They can push to the store branch, push a tag, or publish a weak release that then becomes the anchor. The settings above make that harder.
 - A check job taken over by its eval can choose not to record, or forge the plan that `store` merges. That is why `store` accepts only a ledger that verifies and only appends to it.

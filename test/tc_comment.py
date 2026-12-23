@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import textwrap
 import types
 from pathlib import Path
 
@@ -932,6 +933,29 @@ def readme(report, venv):
             )[0] == f"### TallyLock (release): {said}, {ended}" and more in body and f'"{said}"' in part
             and (not code or "the comment names up to five of the cases that are gone" in part), f"{result!r} {body}")
 
+    # "Forks": the words that a run without a key ends with, and the step that gives the real reason.
+    part = text.split("### Forks\n")[1].split("\n### ")[0]
+    step = re.search(r"```yaml\n(.*?)```", part, re.S).group(1)
+    script, ran = project.base/"step.sh", {}
+    script.write_text(textwrap.dedent(re.search(r"^        run: \|\n(.*)", step, re.S | re.M).group(1)))
+    for key in ("", "a key"):
+        done = subprocess.run(["bash", "-e", script], capture_output=True, text=True, env={
+            "PATH": os.environ["PATH"], "OPENAI_API_KEY": key})
+        ran[key] = [done.returncode, done.stderr, *done.stdout.splitlines()]
+    report.check("the step for a run without a key stops it with one error, and does nothing when there is a key",
+                 "          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}\n" in step and ran["a key"] == [0, ""]
+                 and ran[""][:2] == [1, ""] and len(ran[""]) == 3
+                 and ran[""][2].startswith("::error title=The eval did not run::"), f"{step} {ran}")
+    for run_id, case, values, word in ((630, "writes no results", {"crash": True}, "not enough runs"),
+                                       (631, "calls every case failed", {"fail": before}, "worse")):
+        event = project.pull_event(project.pull(**values), run_id, fork=True)
+        result, answer = project.check(event, inputs), project.comment(event, given["/comment"])
+        report.check(f"a fork's eval that {case}: both job summaries say what the section says", f'"{word}"' in part
+                     and result.code == 3 and result.summary.startswith(
+                         f"## TallyLock release check: blocked, {word}.") and answer.code == 0
+                     and f"### TallyLock (release): {word}, check blocked\n" in answer.summary
+                     and "comes from a fork" in answer.summary, f"{result!r} {result.summary[:900]} {answer.summary}")
+
     # How many runs a small set needs, when no case is flaky.
     said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "
             "cases.")
@@ -1038,6 +1062,16 @@ def newcomer(report, venv):
     report.check("an eval in another language works in the same way", first.outputs["verdict"] == "recorded"
                  and result.code == 0 and counts["completed"] == 5 and result.summary.startswith(
                      "## TallyLock release check: passed, no clear change."), f"{first!r} {result!r} {result.summary}")
+    given["lock"] = "lock.json"
+    project.commit("the lock at the top", edit=lambda: (repo/"evals"/"lock.json").rename(repo/"lock.json"))
+    first = project.record(644, inputs=given)
+    event = project.pull_event(project.pull(edit=lambda: (repo/"evals"/"names.txt").write_text("case-01\n")), 645)
+    result = project.check(event, given)
+    project.comment(event, {"lock": given["lock"]})
+    body = visible(project.comments()[-1]["body"])
+    report.check("the lock may lie at the top of the repository", first.outputs["verdict"] == "recorded"
+                 and result.code == 3 and body.startswith("### TallyLock (release): worse, check blocked\n"),
+                 f"{first!r} {result!r} {body}")
 
 
 def pieces(report, venv):
