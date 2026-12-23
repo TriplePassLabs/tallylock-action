@@ -78,7 +78,7 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 
 <details><summary>Three more lines of the comment</summary>
 
-- "The baseline's runs are 45 days older": in that time something outside the code may have changed, such as the model behind an API. So a loss need not come from this pull request. The next push to the base branch records a newer baseline. Update the pull request after that, with "Update branch" or a new commit. Then both sides are from about the same time.
+- "By their timestamps, the baseline's runs are 45 days older": in that time something outside the code may have changed, such as the model behind an API. So a loss need not come from this pull request. The next push to the base branch records a newer baseline. Update the pull request after that, with "Update branch" or a new commit. Then both sides are from about the same time.
 - "No file matches `evals/judge.py` of the input check-files": this project's list of test files names something that is not there, perhaps because it has a new name. A change of the right file may not show then, so somebody should correct that list.
 - "This pull request changes `prompts/new.json`, which the check's command names: look at that change": the file stands in the command that starts the eval. It can be what is tested, such as a prompt, or something that decides the numbers, such as a list of cases.
 
