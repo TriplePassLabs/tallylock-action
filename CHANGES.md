@@ -2,6 +2,14 @@
 
 What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
 
+## v2.1.4
+
+- TallyLock 0.3.6. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.5.
+- When the runs of the baseline are more than a week older than the new ones, the comment says that a change outside your code is in the comparison too, such as the model behind an API, and how to get a newer baseline.
+- [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole way for DeepEval and for Inspect AI too: the commands, the lines of the workflow, and what each tool does when a test fails.
+- New for DeepEval: the format `deepeval-test-run-v2` takes DeepEval's own answer for each case, so the lock needs no rule. `deepeval-test-run-v1` works as before.
+- [COMMENT.md](COMMENT.md) lists the first lines as red and green, which is easier to read on a phone.
+
 ## v2.1.3
 
 - TallyLock 0.3.5. The comment is written for people who did not install the check, and it fits a phone: the answer, the broken cases and the next step come first, the numbers are in percent, and the rest opens with a tap. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.4.
