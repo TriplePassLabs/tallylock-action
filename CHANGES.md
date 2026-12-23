@@ -6,8 +6,9 @@ What is new in each version of the action. The tags `v1` and `v2` move, so pin t
 
 - TallyLock 0.3.6. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.5.
 - When the runs of the baseline are more than a week older than the new ones, the comment says that a change outside your code is in the comparison too, such as the model behind an API, and how to get a newer baseline.
+- After a run that failed for a reason outside your version, such as an outage, the comment says what to do. The job summary names the next step too.
 - [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole way for DeepEval and for Inspect AI too: the commands, the lines of the workflow, and what each tool does when a test fails.
-- New for DeepEval: the format `deepeval-test-run-v2` takes DeepEval's own answer for each case, so the lock needs no rule. `deepeval-test-run-v1` works as before.
+- New for DeepEval: the format `deepeval-test-run-v2` takes DeepEval's own answer for each case, so the lock needs no rule. `deepeval-test-run-v1` works as before. With the new format, the comment also warns when a metric or its threshold is not the same on both sides.
 - [COMMENT.md](COMMENT.md) lists the first lines as red and green, which is easier to read on a phone.
 
 ## v2.1.3

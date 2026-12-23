@@ -1389,6 +1389,10 @@ def others(report, venv):
                      == 0 and f'"{said}"' in part and body.startswith(
                          f"### TallyLock: no clear change, so this check is green, {said}\n")
                      and f"changes {diff_link(f'evals/{file}', 'the test set')}." in body, f"{result!r} {body}")
+        if word == "deepeval":
+            report.check("DeepEval: and the comment names the metric whose threshold changed", re.search(
+                r"\n\nWarning: The thresholds of the DeepEval metrics are not the same on both sides: `Contains` "
+                r"1(?:\.0)? before, 0(?:\.0)? now \(10 cases\)\. ", body), body)
         result, body = answer(run_id + 3, lambda: (repo/"notes.txt").write_text("a change\n"),
                               **{"JUDGE_DOWN" if word == "deepeval" else "MODEL_DOWN": "1"})
         body = body.split("\n\n")
