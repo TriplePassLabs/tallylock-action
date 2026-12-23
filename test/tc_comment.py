@@ -1723,8 +1723,8 @@ def changed_files(report, action):
     for command, wanted in (
             (["python", "evals/run.py"], ["evals/run.py"]),
             (["python", "./evals/run.py", "--data=evals.py"], ["evals.py", "evals/run.py"]),
-            (["python", "-m", "evals.run"], ["evals/run.py", "evals/run/__main__.py"]),
-            (["sh", "-c", "cd . && python 'evals/run.py' >out; python -m src.run"], ["evals/run.py", "src/run.py"]),
+            (["pytest", "-m", "evals", "src/run.py"], ["src/run.py"]),
+            (["sh", "-c", "cd . && python 'evals/run.py' >out; python src/run.py"], ["evals/run.py", "src/run.py"]),
             (["python", "with space.py"], ["with space.py"]), (["pytest", "evals/"], []), (["python", "run.py"], []),
             (["python", "/evals/run.py"], []), (["-m"], []), ([], []), (None, [])):
         found = action.named_by(command, paths)

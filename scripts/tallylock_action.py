@@ -1267,13 +1267,10 @@ def plan_command(path):
 
 
 def named_by(command, paths):
-    """The paths that a command names: as an argument, inside one (--data=evals/a.csv, or the text for a shell), or as a
-    Python module after -m. What such a file loads is not seen."""
+    """The paths that a command names as an argument, or inside one: --data=evals/a.csv, or the text for a shell."""
     command = command or []
     words = [word for item in command for word in re.split(r"""[\s"'`=:,;&|()<>]+""", item)]
-    modules = [after.replace(".", "/") for word, after in zip(words, words[1:]) if word == "-m"]
-    named = {*command, *words, *(module + end for module in modules for end in (".py", "/__main__.py"))}
-    named = {posixpath.normpath(word) for word in named if word}
+    named = {posixpath.normpath(word) for word in (*command, *words) if word}
     return [path for path in paths if path in named]
 
 
