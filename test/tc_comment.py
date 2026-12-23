@@ -1195,7 +1195,7 @@ def newcomer(report, venv):
 def tools(report, venv):
     """EVAL_TOOLS.md with a promptfoo eval: its commands and its workflow as they are written. The model is made up and
     needs no key. test/mock/promptfoo stands in for promptfoo, unless PROMPTFOO names the folder of the real one."""
-    page, start = (h.ROOT/"EVAL_TOOLS.md").read_text(), (h.ROOT/"README.md").read_text()
+    page, start = h.tool_part((h.ROOT/"EVAL_TOOLS.md").read_text(), "promptfoo"), (h.ROOT/"README.md").read_text()
     given = workflow(page)
     given["/comment"].pop("check-result")
     project = pulls.Project(WORK, "tools", venv)
