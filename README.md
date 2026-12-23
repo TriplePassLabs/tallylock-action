@@ -151,7 +151,7 @@ If the command names what you compare, for example `--model B`, set `on-command-
 | worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
 | no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
 | better | A rise that noise does not explain, and nothing got worse | passes |
-| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now. "Have no result" or "gave only errors": no run now has an answer for them | passes |
+| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now. "No result" or "only errors": no run now has an answer for them | passes |
 | a real drop, inside your tolerance | Noise does not explain it, and your lock's tolerance allows it | passes |
 | the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | passes, unless `on-unclear: block` |
 | the baseline runs disagree with each other | A few very bad runs of `main` pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record `main` again](#record-main-again). The last release can have such runs too: "the anchor runs" | passes, unless `on-unclear: block` |

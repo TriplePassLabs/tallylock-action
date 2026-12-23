@@ -961,7 +961,7 @@ def readme(report, venv):
         report.check(f"{len(lost)} of 30 cases without an answer: the comment says that they are errors", result.code
                      == 3 and sorted(line) == ["case", "error"] and body.startswith("### TallyLock (release): worse, ")
                      and any(part.startswith(said) for part in body.split("\n\n")[place])
-                     and all(f"- `{name}`: an error in every candidate run" in body for name in lost),
+                     and all(f"- `{name}`: an error or no result in every candidate run" in body for name in lost),
                      f"{result!r} {body}")
 
     # "When your cases change": its commands as they are written, and what it quotes.
@@ -1350,7 +1350,7 @@ def pieces(report, venv):
                    "a real drop, inside your tolerance", "better overall, but 1 case broke",
                    "no clear change overall, but 12 cases now always need a human",
                    "better overall, but 1 case has no result", "no clear change overall, but 2 cases have no result",
-                   "no clear change overall, but 1 case gave only errors"):
+                   "no clear change overall, but 1 case gave only errors or no result"):
         for ending, heading in (("passed", "passed"), ("blocked", "blocked")):
             text = f"### TallyLock (release): {answer}, check {ending}\n\nThe text.\n"
             shown = action.HEADING.match(f"## TallyLock release check: {heading}, {answer}.")
