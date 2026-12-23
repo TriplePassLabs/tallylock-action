@@ -1,4 +1,4 @@
-# TallyLock 0.3.0b1 and every dependency, pinned with SHA-256 hashes.
+# TallyLock 0.3.0 and every dependency, pinned with SHA-256 hashes.
 # Wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64; TallyLock's own sdist hash is
 # listed too, so it can be compared with the PyPI attestation (README, Supply chain).
 # Install: pip install --require-hashes --only-binary :all: --no-deps -r THIS_FILE
@@ -29,8 +29,8 @@ rpds-py==2026.9.1 \
     --hash=sha256:7868b85224291c6cb6759f9b5adb9745f486d226f62b16a614dd5a2a5ab2b35b \
     --hash=sha256:07deecbfce94c78473018bc7d10b337cc651d12df87a1eb2cb3e4024bc9c33d0 \
     --hash=sha256:eac2f5dbafd585dfe31f86a23ebf0d3ba480a9d49ebc87947267b5608d4ea0cd
-tallylock==0.3.0b1 \
-    --hash=sha256:eff8866f69345a74d4efbf4bb2bb9427f5def62477c3536a1cd2d0173376c255 \
-    --hash=sha256:27c3ef43d8078a8ff2e6698aeeafe156685dcb19fa2c37b73e9db0175aa24f2e
+tallylock==0.3.0 \
+    --hash=sha256:6a63439cfe45ef8f360ce6652774af35c3f177c5e6f53c21d802eed3d79829ca \
+    --hash=sha256:ef8ca9391fb6a57f3755313ec7610a3d1eadf5767a09e2ecd9b2f9ae2267b21e
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
