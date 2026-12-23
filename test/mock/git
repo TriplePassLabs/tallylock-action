@@ -8,8 +8,9 @@ if [[ "${GITHUB_SERVER_URL:-}" == https://* ]] \
     || "${GIT_CONFIG_VALUE_0:-}" != "$header" ]]; then
   export GIT_ALLOW_PROTOCOL=none
 fi
-while read -r found; do
+IFS=$'\n'  # A loop that reads its lines would take the input that is meant for git.
+for found in $(type -ap git); do
   [[ "$found" -ef "$0" ]] || exec "$found" "$@"
-done < <(type -ap git)
+done
 echo "There is no git beside this stand-in." >&2
 exit 127
