@@ -42,6 +42,10 @@ inputs:
     description: 'The file with your cases or their checks, passed as --dataset, so a change of it shows: a warning with a lock, a block with a plain score.'
     required: false
     default: ''
+  check-files:
+    description: 'Files that decide how answers are counted, such as a grader, one on each line: a path, a folder, or a pattern with * and **. When a pull request changes one, the first line says so.'
+    required: false
+    default: ''
   max-attempts:
     description: 'Passed as --max-attempts: the most runs that one plan may record (part of the plan identity). Empty means the value of repeat, and 100 where a later check can add runs, as for a release with the ledger store.'
     required: false
@@ -221,6 +225,7 @@ runs:
         TL_CONFIGS: ${{ inputs.configs }}
         TL_SETUP: ${{ inputs.setup }}
         TL_DATASET: ${{ inputs.dataset }}
+        TL_CHECK_FILES: ${{ inputs.check-files }}
         TL_MAX_ATTEMPTS: ${{ inputs.max-attempts }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}

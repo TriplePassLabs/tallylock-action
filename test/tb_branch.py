@@ -46,6 +46,11 @@ def inputs(report, venv):
             ("baseline: branch on another event", comment, {}, "Use baseline: release for a tag"),
             ("repeat: 2 in gate mode", tag, {**release, "repeat": "2"}, "repeat must be at least 3 in gate mode"),
             ("repeat: 51", tag, {**release, "repeat": "51"}, "from 1 to 50"),
+            ("max-attempts: 0", tag, {**release, "max-attempts": "0"}, "Input max-attempts is not valid"),
+            ("max-attempts under repeat", tag, {**release, "max-attempts": "2"},
+             "max-attempts must be at least the value of repeat"),
+            ("check-files as a list of YAML", tag, {**release, "check-files": "- evals/a.py"},
+             "Input check-files is not valid"),
             ("rule: exact with a noise option", tag, {**release, "rule": "exact", "on-unclear": "block"},
              "Input on-unclear needs rule: noise"),
             ("on-identical: note with the exact rule", tag, {**release, "rule": "exact", "on-identical": "note"},
@@ -176,7 +181,7 @@ def branch(report, venv):
     result = project.check(project.pull_event(later, 130))
     ok = (result.code == 0 and result.outputs["baseline-commit"] == one
           and f"recorded by this repository's own run on main at {one[:8]}" in result.summary
-          and "no clear change, baseline 2 commits older than the base." in result.summary.splitlines()[0])
+          and "no clear change, with a baseline 2 commits older than the base." in result.summary.splitlines()[0])
     report.check("the nearest recorded ancestor is used, and the headline says how old it is", ok,
                  f"{result!r} {result.summary[:1500]}")
 
@@ -349,7 +354,7 @@ def runs(report, venv):
     project.forget(152, runs=False)
     result = project.check(project.pull_event(bad, 172))
     ok = (result.code == 3 and result.outputs["baseline-commit"] == one
-          and "worse, baseline 1 commit older than the base." in result.summary.splitlines()[0])
+          and "worse, with a baseline 1 commit older than the base." in result.summary.splitlines()[0])
     report.check("without the newer artifacts an older baseline is used, and its age is named", ok,
                  f"{result!r} {result.summary[:200]}")
     for case, kept in (("every artifact deleted", True),
@@ -522,7 +527,7 @@ def hand(report, venv):
 
     def passed_over(run, attempt, state):
         return {"commit": tip, "run": run, "attempt": attempt, "state": state}
-    blocked = "## TallyLock release check: blocked, worse, baseline 1 commit older than the base."
+    blocked = "## TallyLock release check: blocked, worse, with a baseline 1 commit older than the base."
 
     # The reviewer's steps: the push run is run again until six cases fail, then a pull request breaks the same six.
     project.record(220)
@@ -544,7 +549,8 @@ def hand(report, venv):
                  "the first line", lines[1:4] == ["", words, ""] and said_there[4:7] == ["", words, ""]
                  and result.summary.count(words) == body.count(words) == 1
                  and "The baseline is from run 210, started by a push." in body
-                 and "worse, baseline 1 commit older than the base, check blocked" in said_there[3],
+                 and said_there[3] == "### TallyLock: worse, so this check is red, with a baseline 1 commit older than "
+                 "the base",
                  f"{result.summary} {body}")
     result, at, line, body = told(229, good)
     lines, said_there = result.summary.splitlines(), body.splitlines()
@@ -881,7 +887,7 @@ def own(report, venv):
     result = project.check(event)
     line = result.summary.splitlines()[0]
     ok = (result.code == 0 and line.endswith("passed, this pull request changes the check itself.")
-          and "changes the check itself: the workflow file." in result.summary
+          and "- This pull request changes the workflow file. Look at that change first: it" in result.summary
           and gate_report(result)["action"]["changes_check"] == ["the workflow file"])
     report.check("a changed workflow file is named in place of no clear change", ok, f"{result!r} {line}")
     result = project.check(project.pull_event(project.pull(edit=lambda: project.make_lock("mine")), 402))
@@ -892,6 +898,26 @@ def own(report, venv):
     ok = (gate_report(result)["action"]["changes_check"] == ["another file under .github"]
           and "this pull request changes the check itself" in result.summary.splitlines()[0])
     report.check("so is any other file under .github, because that workflow could write the comment", ok, repr(result))
+    # A file of check-files, and one that the command names. Neither is a part of the check itself.
+    grader, run_eval = project.repo/"evals"/"grader.py", project.repo/"evals"/"run_eval.py"
+    counts = "this pull request may change how answers are counted"
+    result = project.check(project.pull_event(project.pull(edit=lambda: grader.write_text("# new\n")), 408),
+                           {"check-files": "evals/grader.py\ngone/*.py"})
+    found = gate_report(result)["action"]
+    ok = (result.code == 0 and result.summary.splitlines()[0] == f"## TallyLock release check: passed, {counts}."
+          and all(f"\n- {said}\n" in result.summary for said in (
+              "This pull request changes `evals/grader.py`. Look at that change first: it may change how answers are "
+              "counted.", "No file matches `gone/*.py` of the input check-files, so a change there would not show."))
+          and found["check_files"] == ["evals/grader.py"] and "changes_check" not in found)
+    report.check("a file of check-files is named in place of no clear change, and so is a line that names no file", ok,
+                 f"{result!r} {found} {result.summary}")
+    result = project.check(project.pull_event(project.pull(
+        edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n")), 409))
+    named = "This pull request changes `evals/run_eval.py`, which the check's command names: look at that change."
+    ok = (result.code == 0 and result.summary.splitlines()[0] == "## TallyLock release check: passed, no clear change."
+          and f"\n- {named}\n" in result.summary and "check_files" not in gate_report(result)["action"])
+    report.check("a file that the command names is named in the summary, and the first line stays", ok,
+                 f"{result!r} {result.summary}")
     moved = project.repo/"evals"/"lock.json"
     result = project.check(project.pull_event(project.pull(edit=lambda: moved.rename(moved.with_name("old.json"))),
                                               407))
@@ -1153,14 +1179,14 @@ def added(report, venv):
                  and "of 30 cases" in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
     result, line, body = told(project.pull(edit=lock, fail=SIX), 803)
     report.check("and a drop beside them is found", result.code == 3 and result.outputs["pass-rate"] == "worse"
-                 and "worse, and this pull request changes the check itself, check blocked" in body.splitlines()[0],
-                 f"{result!r} {body}")
+                 and body.startswith("### TallyLock: worse, so this check is red, and this pull request changes the "
+                                     "check itself\n"), f"{result!r} {body}")
     # It is merged. A pull request that is checked before the run of main is done has the older baseline.
     merged = project.commit("two more cases, and their lock", edit=lock)
     other = project.pull(edit=lambda: note.write_text("another change\n"))
     result, line, body = told(other, 804)
     report.check("the next pull request need not wait for main's run", result.code == 0 and body.startswith(
-        "### TallyLock (release): no clear change, baseline 1 commit older than the base, check passed\n")
+        "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than the base\n")
         and "of 30 cases" in body, f"{result!r} {body}")
     state = gate_report(project.record(805))["action"]["branch_state"]
     report.check("main's first run with the new lock is compared with the one before it",
@@ -1190,7 +1216,8 @@ def removed(report, venv):
                  "that failed", result.code == 3 and result.outputs["pass-rate"] == "worse" and all(
                      text.count(words) == 1 for words in absent for text in (result.summary.replace("\\", ""), body)),
                  f"{result!r} {result.summary[:900]} {body}")
-    changed = "not compared, and this pull request changes the check itself"
+    ours = "and this pull request changes the check itself"
+    changed = f"not compared, {ours}"
     gone = "The lock changed since the baseline (1 case is gone), so nothing was compared."
     named = "Case that is gone since the baseline (1):\n"
     advice = "If the pull request is meant to change the lock, set"
@@ -1204,18 +1231,21 @@ def removed(report, venv):
     report.check("a lock without one of them blocks: the first line says not compared, the comment says what changed, "
                  "which case is gone and what to do", result.code == 3 and result.outputs["reasons"] == "lock_changed"
                  and line == f"## TallyLock release check: blocked, {changed}." and once(result, body)
-                 and body.startswith(f"### TallyLock (release): {changed}, check blocked\n")
+                 and body.startswith(f"### TallyLock: not compared, so this check is red, {ours}\n")
                  and f"{gone} That can hide a drop, so a person has to decide. {advice} on-lock-change: accept" in body,
                  f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 823, accept)
     report.check("on-lock-change: accept in both jobs lets it pass, and the first line still says it", result.code == 0
                  and reasons(result).get("lock_changed") == "warn"
                  and line == f"## TallyLock release check: passed, {changed}." and once(result, body)
-                 and body.startswith(f"### TallyLock (release): {changed}, check passed\n") and advice not in body
-                 and "`on-lock-change: accept`" in body, f"{result!r} {result.summary[:900]} {body}")
+                 and body.startswith(f"### TallyLock: not compared, but this check is green, {ours}\n")
+                 and advice not in body and "\n\nLooser than the default: `on-lock-change: accept`.\n\n" in body,
+                 f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 824, accept, {})
     report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
-        f"### TallyLock (release): {changed}, blocked here, but the check job passed\n"), f"{result!r} {body}")
+        f"### TallyLock: not compared, but this check is green, {ours}\n\nThis pull request changes the lock. Look at "
+        "that change first: it decides what this check can say.\n\nThe check job passed, but the same comparison, "),
+        f"{result!r} {body}")
 
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.
     merged = project.commit("a case less, and the new lock", edit=lock)
@@ -1225,8 +1255,8 @@ def removed(report, venv):
         result, line, body = told(other, run_id, inputs)
         report.check("a pull request that leaves the lock alone waits for that run" + ", also with accept" * bool(
             inputs), result.code == 3 and result.outputs["reasons"] == codes and body.startswith(
-                "### TallyLock (release): not compared, baseline 1 commit older than the base, check blocked\n")
-            and body.splitlines()[2] == f"- Blocked: {said}"
+                "### TallyLock: not compared, so this check is red, with a baseline 1 commit older than the base\n")
+            and body.splitlines()[2] == f"- Fails the check: {said}"
             and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
             f"{result!r} {result.summary[:900]} {body}")
         report.check("and it is told nothing else to do, but which case is gone", once(result, body) and all(
@@ -1248,7 +1278,7 @@ def removed(report, venv):
     result, line, body = told(other, 829)
     report.check("then the same pull request is compared", result.code == 0
                  and line == "## TallyLock release check: passed, no clear change." and "of 29 cases" in body
-                 and body.startswith("### TallyLock (release): no clear change, check passed\n"), f"{result!r} {body}")
+                 and body.startswith("### TallyLock: no clear change, so this check is green\n"), f"{result!r} {body}")
     again = project.again(828)
     result, line, body = told(other, 830)
     report.check("a second attempt of that run is a first baseline too, and the first line says by hand",
@@ -1297,7 +1327,8 @@ def stamps(report, _):
                      f"{result!r} {asked} {row} {seconds:.0f} s {reasons(result)} {result.summary[-900:]}")
     project.comment(project.pull_event(pull, 861), {"require-timestamp": usual["require-timestamp"]})
     body = project.comments()[-1]["body"]
-    report.check("the comment says nothing of it", "no clear change, check passed" in body and "timestamp" not in body,
+    report.check("the comment says nothing of it", "no clear change, so this check is green" in body
+                 and "timestamp" not in body,
                  body)
     result, asked, _, _ = check(project.pull_event(pull, 863), {"require-timestamp": "false"})
     report.check("require-timestamp: false passes without a word", result.code == 0 and asked == once

@@ -39,7 +39,7 @@ What it costs, and what leaves the runner:
    tallylock gate after.json --baseline before.json --no-require-timestamp --name release --comment-md comment.md
    ```
 
-   `comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would block. To try another change, delete `after.json` and `comment.md` first.
+   `comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would fail. To try another change, delete `after.json` and `comment.md` first.
 
 4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. The lock may lie anywhere in the repository: write its path in both jobs. `{seed}` in `command` becomes the number of the run. Then merge the file into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
@@ -109,7 +109,7 @@ If your eval calls a model, give the key to the check step only ([forks](#forks)
 
 ### Questions
 
-**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option of the comparison that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
+**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment names every option of the comparison that is not the default. A change of the eval's own code is named only [where the check can see it](#files-that-decide-how-answers-are-counted), and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
 **Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. See [How many cases and runs](#how-many-cases-and-runs).
 
@@ -145,32 +145,42 @@ If the command names what you compare, for example `--model B`, set `on-command-
 
 ### What the comment says
 
-| First line | What it means | Check |
-|---|---|---|
-| worse | A drop that noise does not explain. The comment lists the cases that broke, or else those that passed less often | blocks |
-| worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
-| no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
-| better | A rise that noise does not explain, and nothing got worse | passes |
-| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now. "No result" or "only errors": no run now has an answer for them | passes |
-| a real drop, inside your tolerance | Noise does not explain it, and your lock's tolerance allows it | passes |
-| the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | passes, unless `on-unclear: block` |
-| the baseline runs disagree with each other | A few very bad runs of `main` pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record `main` again](#record-main-again). The last release can have such runs too: "the anchor runs" | passes, unless `on-unclear: block` |
-| not enough runs | This check might not have noticed if cases had broken outright. It does not say that something got worse | blocks |
-| the cost is not known | Some tasks have no recorded cost, or no run finished a task | blocks |
-| not compared | There was nothing to compare with, and the comment says why | blocks, except for a first adoption and with `on-lock-change: accept` |
-| no answer | The check left no receipt file. See its log | failed |
+This is the comment of [an example](https://github.com/TriplePassLabs/tallylock-action-demo/pull/41), without its links and the details that open with a tap (its commits can be newer by now):
 
-The first line also says what limits the answer:
+> **TallyLock: worse, so this check is red**
+>
+> The pass rate fell from 96.7% to 85.0%. That is more than noise: with nothing changed, a drop this large shows up at most 2 times in 10,000.
+>
+> Broken cases (3). They passed all 5 runs before and none of the 5 runs now:
+>
+> - `date-launch`
+> - `date-outage`
+> - `date-renewal`
+>
+> Next: look for the cause in what changed since commit 243a2ba7, or in something outside the code, such as the model itself.
+>
+> | | Result | Before | Now |
+> |---|---|---|---|
+> | pass rate | worse | 96.7% | 85.0% |
+>
+> This is for commit 5233ea06, as it would be after the merge into `example`. The check ran this pull request's own code, so it cannot tell whether the eval itself got easier.
 
-- "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. This stands in place of "better" and "no clear change", and next to every other answer. The comment also lists every option of the comparison that is not the default.
-- "against the baseline at 57a8b38c, which had itself got worse": that run of `main` was worse than the one before it, so "no clear change" means as bad as that.
-- "with no older one to compare it with": none was left, none could be read, or the base branch is new. So that run may have got worse. "Whose own comparison gave no clear answer" means that too.
-- "started by hand": a manual run of `main`, or one that somebody ran again. A person can repeat those until the numbers suit them.
-- "baseline 3 commits older than the base": the newer commits on `main` have no baseline.
-- "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
-- "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
+The first line is the answer: worse, no clear change, better, not enough runs, not compared or no answer. [COMMENT.md](COMMENT.md) explains each of them, says which ones are red, and lists the rare ones. It is made for people who did not install the check, and every comment links to it. Two things are good to know when you set the check up:
 
-There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started it. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One line counts the answers for earlier commits. So neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+- "Better" means that something improved and that no average got worse by more than your tolerance. Single cases can still break. The first line then says "better overall, but 3 cases broke", the comment names them, and the check stays green.
+- The comment names every option of the comparison that is not the default. Those that let more through stand in a line of their own, "Looser than the default".
+
+#### Files that decide how answers are counted
+
+A pull request can make its own eval easier, and the numbers do not show that. The first line says "this pull request changes the check itself" when it changes the lock, the file of `dataset`, the baseline file or anything under `.github/`. The end of the comment names a changed file when your `command` names it, such as `evals/run_eval.py`. What that file imports is not seen. So list your grader and the like in both jobs:
+
+```yaml
+          check-files: |
+            evals/grader.py
+            evals/prompts/judge*.txt
+```
+
+The first line then says "this pull request may change how answers are counted". `*` stands for any characters within one folder, `**` goes through folders, and a folder stands for every file in it.
 
 ### How many cases and runs
 
@@ -495,6 +505,7 @@ All inputs are strings.
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
 | `dataset` | (empty) | The file with your cases or their checks, passed as `--dataset`, so a change of it shows: a warning with a lock, a block with a plain score |
+| `check-files` | (empty) | [Files that decide how answers are counted](#files-that-decide-how-answers-are-counted), such as a grader, one on each line: a path, a folder, or a pattern with `*` and `**`. When a pull request changes one, the first line says so |
 | `max-attempts` | (empty) | Passed as `--max-attempts`: the most runs that one plan may record (part of the plan identity). Empty means the value of `repeat`, so that the receipt file shows that no run is missing. It means 100 where a later check can add runs, as for [a release with the ledger store](#releases), and for `import` without `command` |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
@@ -559,6 +570,7 @@ Reason codes the action adds itself (the rest come from `tallylock gate`): `base
 | `check-result` | (empty) | Required: `${{ needs.check.result }}`, where `check` is the job that ran the check. Without it the comment could say that a failed check passed |
 | `lock` | (empty) | Same value as the check, so that a pull request that changes the lock is named. Give this or `score-direction` |
 | `dataset` | (empty) | Same value as the check, so that a pull request that changes the test set is named |
+| `check-files` | (empty) | Same value as the check, so that a pull request that changes one of these files is named |
 | `tallylock-version` | (empty) | As for the check |
 | `baseline` | `release` | Same value as the check |
 | `baseline-prereleases` | `false` | Same value as the check |
@@ -661,7 +673,7 @@ The eval is code in the check job. It runs with the job's read-only token and th
 What remains:
 
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code.
-- A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
+- A pull request that changes the lock, the test set, the baseline file, a file of `check-files` or anything under `.github/` is named in the first line, and a changed file that `command` names is named at the end. A change of what those files load, or of a script that the workflow calls, is not. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
 - Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself. Without any run the check blocks.

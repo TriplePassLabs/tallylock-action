@@ -59,7 +59,7 @@ STAMPED = ("stamped", "unchanged")
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
 CHECK_INPUTS = {
     "mode": "gate", "name": "release", "lock": "", "command": "", "import": "", "repeat": "5", "configs": "",
-    "setup": "", "dataset": "", "max-attempts": "", "baseline": "release",
+    "setup": "", "dataset": "", "check-files": "", "max-attempts": "", "baseline": "release",
     "baseline-prereleases": "false",
     "on-no-baseline": "first-only", "allow-unknown": "", "on-lock-change": "block", "on-tolerance-widen": "block",
     "max-failed-runs": "0", "on-identical": "", "require-timestamp": "auto",
@@ -90,7 +90,7 @@ STORE_INPUTS = {"name": "release", "ledger-branch": "tallylock-ledger", "ledger-
 ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "", "prerelease": "false",
                  "publish": "true", "tallylock-version": "", **POLICY_INPUTS, "sign": "false",
                  "sign-private-repository": "false"}
-COMMENT_INPUTS = {"name": "release", "check-result": "", "lock": "", "dataset": "", **POLICY_INPUTS,
+COMMENT_INPUTS = {"name": "release", "check-result": "", "lock": "", "dataset": "", "check-files": "", **POLICY_INPUTS,
                   "tallylock-version": ""}
 # The most runs of a plan that a later check may go on with, when nobody sets max-attempts.
 OPEN_PLAN = 100
@@ -557,6 +557,24 @@ def lines(value):
     return [line.strip() for line in value.replace("\r", "").split("\n") if line.strip()]
 
 
+def file_patterns(values):
+    """The lines of check-files. A list of YAML, a path from the root and a "!" are mistakes, so they are refused."""
+    found = lines(values["check-files"])
+    if len(found) > 100 or any(len(item) > 1000 or item[0] in "-/!" or "\x00" in item or ".." in item.split("/")
+                               for item in found):
+        raise bad("check-files")
+    return found
+
+
+def matching(patterns, paths):
+    """The paths that one of these patterns names. "*" and "?" stay inside a folder, "**" does not, and a folder stands
+    for all files in it."""
+    signs = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    rules = [re.compile("".join(signs.get(part, re.escape(part)) for part in re.split(
+        r"(\*\*/|\*\*|\*|\?)", posixpath.normpath(pattern))) + "(?:/.*)?", re.S) for pattern in patterns]
+    return [path for path in paths if any(rule.fullmatch(path) for rule in rules)]
+
+
 def parse_command(text):
     """A-5: a JSON array of 1 to 256 nonempty strings, each at most 4096 bytes; nothing else."""
     def refuse(*_):
@@ -643,6 +661,7 @@ def check_inputs():
     out["configs"] = [safe_path(item, "configs") for item in lines(values["configs"])]
     out["setup"] = safe_path(values["setup"], "setup") if values["setup"] else None
     out["dataset"] = safe_path(values["dataset"], "dataset") if values["dataset"] else None
+    out["check_files"] = file_patterns(values)
     if out["import"] and not out["command"]:
         if values["repeat"] not in (CHECK_INPUTS["repeat"], "1") or out["configs"] or out["setup"] or out["dataset"]:
             raise Stop(2, None, "With import and no command, TallyLock records one existing export: repeat, configs, "
@@ -1070,7 +1089,7 @@ def check_baseline(st):
     base = None
     if pull and git("rev-parse", "--is-shallow-repository") == "false":
         base = base_commit(candidate, pull, None)
-        st.update(base=base, changed=changed_here(inp, git_changes(base, candidate)))
+        st.update(base=base, **what_changed(inp, base, candidate, {}, inp["command"]))
     elif pull and inp["baseline"].startswith("file:"):
         raise Stop(2, "shallow_clone", "Check out with fetch-depth: 0. A pull request's baseline file is read at the "
                                        "commit it starts from.")
@@ -1083,6 +1102,8 @@ def check_baseline(st):
     baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, current, data["tallylock"],
                                         Commits(True, token), base, pull and pull["base_ref"])
     st.update(baseline=baseline, anchor=anchor)
+    if base:
+        st.update(**what_changed(inp, base, candidate, baseline, inp["command"]))
 
 
 def baselines_before(st, inp, candidate, tallylock, token):
@@ -1161,8 +1182,8 @@ def resolve_baseline(st, policy, name, token, candidate, current, tallylock, com
 
 # Baselines a gate compares with, as opposed to the reasons for having none.
 COMPARED = ("file", "release", "branch")
-# Where the comment job keeps the commit under test and the one it is merged into.
-TESTED_REF, BASE_REF = "refs/tallylock/tested", "refs/tallylock/base"
+# Where the comment job keeps the commit under test, the one it is merged into, and the baseline's.
+TESTED_REF, BASE_REF, OLD_REF = "refs/tallylock/tested", "refs/tallylock/base", "refs/tallylock/baseline"
 
 
 def fetch_commits(cwd, refs, token, *extra):
@@ -1187,10 +1208,14 @@ def base_commit(candidate, pull, cwd):
 
 def git_changes(base, candidate, cwd=None):
     """The paths a change touches, both sides of a rename included. Only the trees of the two commits are read."""
-    result = run([tool("git"), "diff-tree", "-r", "--name-only", "--no-renames", "-z", base, candidate], cwd=cwd)
+    return git_paths(["diff-tree", "-r", "--name-only", "--no-renames", "-z", base, candidate], cwd)
+
+
+def git_paths(args, cwd):
+    result = run([tool("git"), *args], cwd=cwd)
     if result.returncode != 0:
         raise Stop(5, None, "Could not read what this pull request changes.")
-    return set(result.stdout.decode("utf-8", "replace").split("\0"))
+    return set(result.stdout.decode("utf-8", "replace").split("\0")) - {""}
 
 
 def workflow_path():
@@ -1199,15 +1224,59 @@ def workflow_path():
     return path if re.fullmatch(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml", path) else None
 
 
+def own_parts(inp):
+    """The files of the check itself that have fixed words: {path: words}."""
+    baseline = inp["baseline"][len("file:"):] if inp["baseline"].startswith("file:") else None
+    return {posixpath.normpath(path): words for words, path in (
+        ("the workflow file", workflow_path()), ("the lock", inp.get("lock")), ("the test set", inp.get("dataset")),
+        ("the baseline file", baseline)) if path}
+
+
 def changed_here(inp, paths):
     """The parts of the check itself among the paths a pull request changes, in fixed words. Every other file under
     .github counts too: another workflow of the pull request could write as the same bot."""
-    baseline = inp["baseline"][len("file:"):] if inp["baseline"].startswith("file:") else None
-    watched = (("the workflow file", workflow_path()), ("the lock", inp.get("lock")),
-               ("the test set", inp.get("dataset")), ("the baseline file", baseline))
-    changed = [words for words, path in watched if path and posixpath.normpath(path) in paths]
+    changed = [words for path, words in own_parts(inp).items() if path in paths]
     more = any(path.startswith(".github/") and path != workflow_path() for path in paths)
     return changed + ["another file under .github"] * more
+
+
+def plan_command(path):
+    """The command in the plan of a receipt file, or nothing when it cannot be read."""
+    try:
+        plan = json.loads(json.loads(Path(path).read_text(encoding="utf-8"))["plan"])
+        return [item for item in plan["metadata"]["tallylock_plan"]["argv"] if isinstance(item, str)]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return []
+
+
+def named_by(command, paths):
+    """The paths that a command names: as an argument, inside one (--data=evals/a.csv, or the text for a shell), or as a
+    Python module after -m. What such a file loads is not seen."""
+    command = command or []
+    words = [word for item in command for word in re.split(r"""[\s"'`=:,;&|()<>]+""", item)]
+    modules = [after.replace(".", "/") for word, after in zip(words, words[1:]) if word == "-m"]
+    named = {*command, *words, *(module + end for module in modules for end in (".py", "/__main__.py"))}
+    named = {posixpath.normpath(word) for word in named if word}
+    return [path for path in paths if path in named]
+
+
+def what_changed(inp, base, candidate, baseline, command, cwd=None):
+    """What a pull request changes of its own check, for the state: changed holds fixed words. counting holds the files
+    of check-files. eval_files holds the other files that the command names, and those of check-files that somebody else
+    changed after the baseline: [path, whether this pull request changes it]. lost holds the lines of check-files that
+    name no file."""
+    own, since = git_changes(base, candidate, cwd), None
+    if baseline.get("commit") not in (None, base):
+        since = git_changes(baseline["commit"], candidate, cwd)
+    parts, patterns = own_parts(inp), inp["check_files"]
+    rest = sorted(path for path in (own if since is None else since) | own
+                  if path not in parts and not path.startswith(".github/"))
+    counting = [path for path in matching(patterns, rest) if path in own]
+    asked = {*named_by(command, rest), *matching(patterns, rest)} - {*counting, *(own - (since or own))}
+    there = own | git_paths(["ls-tree", "-r", "--name-only", "-z", candidate], cwd) if patterns else ()
+    return {"changed": changed_here(inp, own), "counting": counting,
+            "eval_files": [[path, path in own] for path in sorted(asked)],
+            "lost": [pattern for pattern in patterns if not matching([pattern], there)]}
 
 
 # A-2: the baseline of a pull request is the artifact that the base branch's own run made. GitHub says which run made
@@ -2059,7 +2128,8 @@ def check_gate(st):
         if inp["on_earlier_blocked"] == "block":
             blocks.append("earlier_plan_unknown_head")
     own = push_state(st, data, context) if data.get("before") else None
-    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), baseline, data.get("changed") or (), own)
+    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), baseline, data.get("changed") or (), own,
+                         data.get("counting") or ())
     canonical(data["tallylock"], raw, report_path)
     st.update(gate_code=code, gate_report=str(report_path))
     for reason in blocks:
@@ -2184,9 +2254,9 @@ def old_lock_blocks(raw, baseline, changed):
 
 # tallylock gate's line about another lock, or a lock on one side only. After its first sentence it says how a pull
 # request can change the lock.
-LOCK_LINE = re.compile(r"^(- (?:Blocked|Warning): (?:`lock_changed`\. )?The (?:lock changed since the baseline [^\n]*?|"
-                       r"candidate has a lock and the baseline has none|baseline has a lock and the candidate has none"
-                       r"), so nothing was compared\.) [^\n]*$", re.M)
+LOCK_LINE = re.compile(r"^(- (?:Blocked|Fails the check|Warning): (?:`lock_changed`\. )?The (?:lock changed since the "
+                       r"baseline [^\n]*?|candidate has a lock and the baseline has none|baseline has a lock and the "
+                       r"candidate has none), so nothing was compared\.) [^\n]*$", re.M)
 
 
 def without_advice(text, blocks):
@@ -2206,26 +2276,72 @@ def said_once(text, changed):
     return kept.replace("\n\n\n", "\n\n")
 
 
+def series(items):
+    """a, b and c"""
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def listed(names, most=3):
+    """Names that somebody else chose, as code spans, and how many more there are."""
+    more = len(names) - most
+    return series([safe_code(name) for name in names[:most]] + [f"{more} more"] * (more > 0))
+
+
+def first_looks(data):
+    """What a pull request changes of its own check, for a place right under the answer."""
+    said = []
+    if data.get("changed"):
+        said.append(f"This pull request changes {series(data['changed'])}. Look at that change first: it decides what "
+                    "this check can say.")
+    if data.get("counting"):
+        said.append(f"This pull request changes {listed(data['counting'])}. Look at that change first: it may change "
+                    "how answers are counted.")
+    if data.get("lost"):
+        said.append(f"No file matches {listed(data['lost'])} of the input check-files, so a change there would not "
+                    "show.")
+    return said
+
+
+def eval_changes(files):
+    """Other files that decide what the numbers mean, as [path, whether this pull request changes it]."""
+    said = []
+    for wanted, text in ((True, "This pull request changes {}, which the check's command names"),
+                         (False, "{} changed after the baseline, outside this pull request")):
+        names = [path for path, own in files if own is wanted]
+        if names:
+            look = "that change" if len(names) == 1 else "those changes"
+            said.append(f"{text.format(listed(names))}: look at {look}.")
+    return " ".join(said)
+
+
 # What a branch baseline said of itself when it was recorded, when that was not good.
 DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
           "unknown": ", whose own comparison gave no clear answer"}
 
 
-def headline(word, baseline, changed):
-    """The gate's answer with what limits it (A-2): fixed words, commit IDs and a number."""
-    text = word
-    if changed:
+def headline(word, baseline, changed, counting=()):
+    """(the answer, what limits it): the gate's answer with what it cannot know (A-2), in fixed words, commit IDs and a
+    number. The comment says between the two whether the check is red or green."""
+    more = ""
+    if changed or counting:
+        ours = ("this pull request changes the check itself" if changed else
+                "this pull request may change how answers are counted")
         # Only better and no clear change give way to this. "better overall, but 2 cases broke" keeps its second half.
         good = re.fullmatch(r"(?:better|no clear change)(?: overall, but (.+))?", word)
-        text = f"{'' if good else word + ', and '}this pull request changes the check itself"
-        text += f", and {good.group(1)}" if good and good.group(1) else ""
+        if good:
+            word = ours + (f", and {good.group(1)}" if good.group(1) else "")
+        else:
+            more = f", and {ours}"
+    limits, behind = "", baseline.get("behind")
     if word not in ("not compared", "no answer"):
         state = baseline.get("state")
         state = "alone" if state == "unknown" and not baseline.get("against") else state
         limits = ", started by hand" * by_hand(baseline) + (DOUBTS.get(state, "") if word != "worse" else "")
-        text += f", against the baseline at {baseline['commit'][:8]}{limits}" if limits else ""
-    behind = baseline.get("behind")
-    return text + (f", baseline {counted(behind, 'commit')} older than the base" if behind else "")
+    if limits:
+        more += f", against the baseline at {baseline['commit'][:8]}{limits}"
+    if behind:
+        more += (", " if limits else ", with a baseline ") + f"{counted(behind, 'commit')} older than the base"
+    return word, more
 
 
 def run_words(item):
@@ -2244,7 +2360,7 @@ def passed_over(baseline):
             "branch directly, or take this check off the required ones for one merge."] if item else []
 
 
-def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
+def action_verdict(raw, blocks, summary, baseline, changed=(), own=None, counting=()):
     """Write the action's own verdict into the gate report before anything uploads or stores it.
 
     B-1a and G-18 read only the verdict of a stored report, and attach reads the uploaded one, so a block the
@@ -2268,10 +2384,13 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):
         report["action"]["branch_state"] = own
     if changed:
         report["action"]["changes_check"] = list(changed)
+    if counting:
+        report["action"]["check_files"] = list(counting)
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
     reasons = report.get("reasons") or []
     text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
-    text = HEADING.sub(lambda match: f"{match.group(1)}{headline(match.group(2), baseline, changed)}.", text, count=1)
+    text = HEADING.sub(lambda match: match.group(1) + "".join(headline(match.group(2), baseline, changed, counting))
+                       + ".", text, count=1)
     text = without_advice(text, blocks)
     if blocks:
         report["verdict"], report["code"] = "blocked", 3
@@ -2423,8 +2542,9 @@ def check_summary(st):
         text = f"{first}\n\n{newer[0]}\n{rest}"
     else:
         notes += newer
-    if data.get("changed"):
-        notes.append(f"This pull request changes the check itself: {', '.join(data['changed'])}.")
+    notes += first_looks(data)
+    if data.get("eval_files"):
+        notes.append(eval_changes(data["eval_files"]))
     if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
         if report is None:
             notes.append(NOTES["pr_not_stored"])
@@ -2927,8 +3047,8 @@ ANSWERS_KEPT = 100
 # of the base branches is left out when it does not fit, so no visible text gives way to it.
 COMMENT_LIMIT = 65536
 GATE_TEXT_LIMIT = 40000
-COMMENT_NOTES = (*UNCOUNTED, "anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found",
-                 "branch_first", "artifact_refused")
+COMMENT_NOTES = (*UNCOUNTED, "branch_not_found", "branch_first", "artifact_refused")
+FOLD_NOTES = ("anchor_left_out", "anchor_mutable", "anchor_skipped")
 
 
 def comment_pre(st):
@@ -2953,7 +3073,8 @@ def comment_pre(st):
     tool("gh")
     inp = {"name": values["name"], "mode": "gate", **parse_policy(values), "check_result": values["check-result"],
            "lock": safe_path(values["lock"], "lock") if values["lock"] else None,
-           "dataset": safe_path(values["dataset"], "dataset") if values["dataset"] else None, "raw": values}
+           "dataset": safe_path(values["dataset"], "dataset") if values["dataset"] else None,
+           "check_files": file_patterns(values), "raw": values}
     if bool(inp["lock"]) == bool(inp["score_direction"]):
         raise Stop(2, None, "Give comment the same lock or the same score-direction as the check, so that it can tell "
                             "whether the pull request changes the check itself.")
@@ -2986,8 +3107,9 @@ def comment_resolve(st):
     trees = st.path("trees")
     git_init(trees)
     fetch_commits(trees, [f"{candidate}:{TESTED_REF}", f"{base}:{BASE_REF}"], token, "--depth=1", "--filter=blob:none")
-    st.update(base=base, changed=changed_here(inp, git_changes(base, candidate, trees)),
-              earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token))
+    command = plan_command(artifact_receipt(st, inp["name"]) or "")
+    st.update(base=base, earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token),
+              **what_changed(inp, base, candidate, {}, command, trees))
     try:
         baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, None, data["tallylock"],
                                             Commits(True, token, commits), base, pull["base_ref"])
@@ -2996,7 +3118,9 @@ def comment_resolve(st):
             raise
         st.update(stopped=stop.reason)
         return
-    st.update(baseline=baseline, anchor=anchor)
+    if baseline.get("commit") not in (None, base):
+        fetch_commits(trees, [f"{baseline['commit']}:{OLD_REF}"], token, "--depth=1", "--filter=blob:none")
+    st.update(baseline=baseline, anchor=anchor, **what_changed(inp, base, candidate, baseline, command, trees))
 
 
 def answered_before(name, pull, token):
@@ -3094,24 +3218,40 @@ def outside_code(line):
     return "".join(out)
 
 
+def named(name):
+    """The start of every first line. Only a name that somebody chose is worth the room."""
+    return "### TallyLock" + (f" ({name})" if name != CHECK_INPUTS["name"] else "")
+
+
 def gate_answer(text, name):
-    """The match of the first line of tallylock gate's comment, with the answer as group 1."""
-    return re.match(rf"### TallyLock \({re.escape(name)}\): ([a-z][a-z0-9 ,]*), check (?:passed|blocked)\n", text)
+    """(the answer, "so" or "but" or "and", " for another reason" or None) from the first line of tallylock gate's
+    comment, or None. Up to 0.3.4 that line always has the name, and does not say whether the answer is the reason."""
+    word = "([a-z][a-z0-9 ,]*?)"
+    new = rf"{re.escape(named(name))}: {word}, (so|but|and) the check (?:passes|fails)( for another reason)?\n"
+    old = rf"{re.escape(f'### TallyLock ({name})')}: {word}, check (?:passed|blocked)()()\n"
+    found = re.match(new, text) or re.match(old, text)
+    return found and found.groups()
 
 
-# The only HTML in tallylock gate's comment: its closed list of the cases that moved. Between the tags stand fixed
-# words and numbers. The empty lines end each piece of HTML, so that GitHub reads what is around them as Markdown.
+# The only HTML in tallylock gate's comment: one fold, with fixed words between its tags. The empty lines end each
+# piece of HTML, so that GitHub reads what is around them as Markdown. The fold is the end of the text. Up to 0.3.4 it
+# was a closed list of the cases that moved, in the middle, and numbers stood between its tags.
+FOLD = re.compile(r"^<details><summary>(More: [a-z ,]{1,300})</summary>\n\n(.+?\n)\n</details>\n\Z", re.M | re.S)
 MOVED = "[0-9]{1,6} (?:passed|needed a human) (?:less|more) often(?:, [0-9]{1,6} (?:less|more) often)?"
-FOLD = re.compile(rf"^<details><summary>(?:Cases|Other cases) that moved \({MOVED}(?:; {MOVED})?\)\. One case alone "
-                  r"can move by chance\.</summary>\n\n(.+?\n)\n</details>\n\n", re.M | re.S)
+OLD_FOLD = re.compile(rf"^<details><summary>(?:Cases|Other cases) that moved \({MOVED}(?:; {MOVED})?\)\. One case "
+                      r"alone can move by chance\.</summary>\n\n(.+?\n)\n</details>\n\n", re.M | re.S)
+# The two pages that a comment links to, beside the run.
+CHECK_PAGE = "https://triplepasslabs.com/tallylock/verify/"
+HELP_PAGE = "https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md"
 
 
 def shown_safely(text, name):
     """A second check of the finished text, in case an escape was missed: outside code spans there is nothing that
-    can mention, link or be HTML, except links to this run and the tags of one fold."""
+    can mention, link or be HTML, except links to this run and to the check page, and the tags of one fold."""
     page = run_url()
-    for line in FOLD.sub(r"\1", text, count=1).splitlines():
-        rest = outside_code(line)
+    inside = FOLD.sub(r"\2", text, count=1)
+    for line in (inside if inside != text else OLD_FOLD.sub(r"\1", text, count=1)).splitlines():
+        rest = outside_code(line).replace(f"]({CHECK_PAGE})", "]")
         if page:
             for anchor in ("", "#artifacts"):
                 rest = rest.replace(f"]({page}{anchor})", "]")
@@ -3129,79 +3269,112 @@ def safe_code(value, limit=100):
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
+# The values of a policy option that let more through than its default does. Of the numbers, every higher one does.
+LOOSER = {"baseline": "none", "on-no-baseline": "pass", "on-lock-change": "accept", "on-tolerance-widen": "accept",
+          "on-command-change": "accept", "allow-dirty": "true"}
+LOOSER_NUMBERS = ("max-failed-runs", "min-detectable", "score-tolerance")
+
+
+def looser(raw, name):
+    """Whether an option that is not the default makes a pull request's check weaker. A timestamp is not needed there
+    anyway. With baseline: branch, a baseline that can be changed is the anchor, and using it adds a comparison."""
+    if name in LOOSER_NUMBERS:
+        return Decimal(raw[name]) > Decimal(POLICY_INPUTS[name])
+    if name == "require-immutable-baseline":
+        return raw[name] == "false" and raw["baseline"] != "branch"
+    return name == "allow-unknown" or LOOSER.get(name) == raw[name]
+
+
 def chosen_options(raw):
-    """Every policy option that is not the default, as code spans. baseline: branch has its own sentence."""
-    return [safe_code(f"{name}: {raw[name]}") for name, default in POLICY_INPUTS.items()
-            if raw[name] != default and (name, raw[name]) != ("baseline", "branch")]
+    """(those that make the check looser, the others): every policy option that is not the default, as code spans.
+    baseline: branch has its own sentence."""
+    names = [name for name, default in POLICY_INPUTS.items()
+             if raw[name] != default and (name, raw[name]) != ("baseline", "branch")]
+    return tuple([safe_code(f"{name}: {raw[name]}") for name in names if looser(raw, name) is wanted]
+                 for wanted in (True, False))
 
 
-def ending(verdict, passed):
-    """What the first line says about the check: only GitHub knows whether its job passed, so this job's own answer is
-    not enough to say so."""
-    if verdict == "pass":
-        return "check passed" if passed else "but the check job did not pass"
-    if passed:
-        return "blocked here, but the check job passed" if verdict == "blocked" else "but the check job passed"
-    return "check blocked" if verdict == "blocked" else "check did not complete"
+def ending(word, verdict, result, link="", other=""):
+    """What the first line says about the check. Only GitHub knows how its job ended, so this job's own answer is not
+    enough to say it. "so": the answer is the reason. "but": it is not, or the two do not agree. "and" is always true.
+    link and other: what tallylock gate wrote there itself. It counts when the check ended as this job says."""
+    agree = (verdict, result) in (("pass", "success"), ("blocked", "failure"))
+    if not (agree and link):
+        good = "better|no clear change|a real (?:drop|rise)," if verdict == "pass" else "worse|the cost is not known"
+        link = "so" if agree and re.match(good, word) else "but" if verdict == "pass" or result == "success" else "and"
+        other = " for another reason" if (verdict, result) == ("pass", "failure") else ""
+    if word.startswith("this pull request "):
+        link, other = "and", ""
+    elif ", but " in word:
+        link = "and"
+    return f"{link} this check " + {"success": "is green", "failure": "is red", "cancelled": "was cancelled",
+                                    "skipped": "was skipped"}[result] + (other or "")
 
 
 def answer_text(st, data):
-    """(verdict, word, text, by_gate): this job's answer, and whether its text is the gate's own. Only the first line
-    of that is replaced: tallylock gate cannot know what limits the answer."""
+    """(verdict, word, text, by_gate): this job's answer, and whether its text is the gate's own. The action writes the
+    first line, the warnings right under it and the end, because tallylock gate cannot know what limits the answer."""
     inp, pull, baseline, changed = data["inputs"], data["pull"], data.get("baseline") or {}, data.get("changed") or []
     name, verdict, path = inp["name"], data.get("verdict"), st.path("comment.md")
-    notes = [NOTES[key] for key in COMMENT_NOTES if key in data.get("notes", [])]
-    by_gate = False
+    noted, ran, by_gate, said = data.get("notes", []), False, False, ()
     if data.get("stopped"):
         verdict, word = "blocked", "not compared"
-        body = SENTENCES[data["stopped"]]
+        body = f"- Fails the check: {SENTENCES[data['stopped']]}"
     elif verdict is None or data.get("code"):
         verdict, word = "error", "no answer"
         body = "The comment job could not decide. See its log." if data.get("code") else (
             "The check left no receipt file for this commit, so there is nothing to compare. See the check's log.")
     else:
-        text = path.read_text(encoding="utf-8")
+        ran, text = True, path.read_text(encoding="utf-8")
         body, first = text.partition("\n")[2], gate_answer(text, name)
-        word = "not compared" if data["blocks"] or not first else first.group(1)
+        word, *said = first if first and not data["blocks"] else ("not compared",)
         by_gate = shown_safely(text, name) and len(text.encode("utf-8")) <= GATE_TEXT_LIMIT
         if not by_gate:
             body = ("The details were left out, because they are too long or not safe to show in a comment. The job "
                     "summary of the check has them.")
-        body = "\n\n".join([*(f"- Blocked: {SENTENCES[code]}" for code in data["blocks"]),
+        body = "\n\n".join([*(f"- Fails the check: {SENTENCES[code]}" for code in data["blocks"]),
                             said_once(without_advice(body, data["blocks"]), changed).strip("\n")])
-    passed = inp["check_result"] == "success"
-    heading = f"### TallyLock ({name}): {headline(word, baseline, changed)}, {ending(verdict, passed)}"
+    if data.get("stopped") or data.get("blocks"):
+        said = ("so",)  # Each reason that the action adds means that nothing was compared.
+    result, passed = inp["check_result"], inp["check_result"] == "success"
+    main, more = headline(word, baseline, changed, data.get("counting") or [])
+    if passed and more.startswith((", against ", ", with ")):
+        more = f", but{more[1:]}"
+    top = [f"{named(name)}: {main}, {ending(main, verdict, result, *said)}{more}", *first_looks(data)]
     if verdict == "pass" and not passed:
         verdict = "blocked"
-        body = (f"GitHub says that the check job ended as {inp['check_result']}, and this comparison does not show "
-                f"why. See the job's log and summary.\n\n{body}")
+        top.append(f"GitHub says that the check job ended as {result}, and this comparison does not show why. See the "
+                   "job's log and summary.")
     elif verdict == "blocked" and passed:
-        body = ("The check job passed, but the same comparison, made again outside the job that ran this pull "
-                f"request's code, does not. Find out why before you merge.\n\n{body}")
-    where = f"merged into {safe_code(pull['base_ref'].removeprefix('refs/heads/'))}"
-    if data.get("base"):
-        where += f" at {data['base'][:8]}"
-    facts = [f"This answers only for commit {pull['head'][:8]}, {where}."]
+        top.append("The check job passed, but the same comparison, made again outside the job that ran this pull "
+                   "request's code, does not. Find out why before you merge.")
+    base = safe_code(pull["base_ref"].removeprefix("refs/heads/"))
+    facts = [f"Tested on top of {base} at {data['base'][:8]}."] if data.get("base") else []
     if baseline.get("kind") == "branch":
         started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
         facts.append(f"The baseline is from {run_words(baseline)}, started by {started}.")
-    if verdict == "blocked":
-        body = "\n\n".join([*passed_over(baseline), body])
-    else:
-        notes += passed_over(baseline)
     made_in = data.get("made_in")
     if made_in and made_in != int(env("GITHUB_RUN_ATTEMPT")):
         facts.append(f"The receipt is from attempt {made_in} of this run.")
-    if verdict != "error":
-        facts.append("The receipt was made by a job that ran this pull request's code, so it is only as honest as "
-                     "that code.")
-    if changed:
-        notes.insert(0, f"This pull request changes {', '.join(changed)}. Review that change first: it decides what "
-                        "this check can say.")
-    options = chosen_options(inp["raw"])
-    if options:
-        notes.append(f"Options that are not the default: {', '.join(options)}.")
-    return verdict, word, "\n\n".join([heading, body, *notes, " ".join(facts)]) + "\n", by_gate
+    loose, others = chosen_options(inp["raw"])
+    if others:
+        facts.append(f"Options that are not the default: {', '.join(others)}.")
+    details = [" ".join(facts), *(NOTES[key] for key in FOLD_NOTES if key in noted)]
+    (top if verdict == "blocked" else details).extend(passed_over(baseline))
+    fold, title = FOLD.search(f"{body}\n"), "More: the commits, the baseline and the options"
+    if fold:
+        body, title = body[:fold.start()].rstrip("\n"), fold.group(1)
+        details.insert(0, fold.group(2).strip("\n"))
+    details = [f"<details><summary>{title}</summary>", *filter(None, details), "</details>"]
+    end = [f"This is for commit {pull['head'][:8]}, as it would be after the merge into {base}."]
+    if ran:
+        end += ["The check ran this pull request's own code, so it cannot tell whether the eval itself got easier.",
+                eval_changes(data.get("eval_files") or [])]
+    end.append(f"[What does this comment mean?]({HELP_PAGE})")
+    parts = [*top, body, *(NOTES[key] for key in COMMENT_NOTES if key in noted),
+             *(details if ran and len(details) > 2 else []),
+             f"Looser than the default: {', '.join(loose)}." if loose else "", " ".join(filter(None, end))]
+    return verdict, word, "\n\n".join(filter(None, parts)) + "\n", by_gate
 
 
 def marker(name):
@@ -3270,14 +3443,14 @@ def other_answers(same, before, dropped, edited):
     parts = []
     if same:
         verdicts = [item[2] for item in same]
-        parts.append(f"Earlier checks of this commit: {len(same)}, {verdicts.count('blocked')} blocked, "
+        parts.append(f"Earlier checks of this commit: {len(same)}, {verdicts.count('blocked')} failed, "
                      f"{verdicts.count('no_answer')} without an answer.")
     if before:
         parts.append(f"Earlier commits of this pull request: {counted(len(before), 'answer')} for "
-                     f"{counted(len({item[2] for item in before}), 'commit')}, {blocked(before)} blocked.")
+                     f"{counted(len({item[2] for item in before}), 'commit')}, {blocked(before)} failed.")
     if dropped[0]:
         parts.append(f"Older answers on this pull request that are no longer kept: {dropped[0]}, {dropped[1]} "
-                     "blocked.")
+                     "failed.")
     if edited:
         parts.append("Somebody else edited this comment, so earlier answers may be missing or changed.")
     return "".join(f"\n{part}\n" for part in parts)

@@ -151,6 +151,11 @@ if readme.exists():
     check({kind for _, kind, _ in fences} == {"sh", "yaml"}, "every block in the documents says that it is sh or yaml")
     bad = [(name, line) for name, kind, block in fences if kind == "sh" for line in pasted_badly(block)]
     check(not bad, f"every sh block can be pasted into zsh ({bad})")
+    # Its reader holds a phone and did not install this. Everything after the first screens stands in a fold.
+    page = pages["COMMENT.md"]
+    words = len(page.partition("<details>")[0].split())
+    check(words < 500 and page.count("<details><summary>") == page.count("\n</details>\n") == page.count("<details>"),
+          f"COMMENT.md: under 500 words before the first fold ({words})")
     others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)(.*)", shown)
     check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) and re.fullmatch(r" # v\d+\.\d+\.\d+", rest)
                                for ref, rest in others), "every other action in them is pinned by commit")

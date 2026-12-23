@@ -19,6 +19,10 @@ inputs:
     description: 'Same value as the check, so that a pull request that changes the test set is named.'
     required: false
     default: ''
+  check-files:
+    description: 'Same value as the check, so that a pull request that changes one of these files is named.'
+    required: false
+    default: ''
   baseline:
     description: 'release, branch, release:<tag>, file:<path> or none. Same value as the check: comment decides again with it.'
     required: false
@@ -122,6 +126,7 @@ runs:
         TL_CHECK_RESULT: ${{ inputs.check-result }}
         TL_LOCK: ${{ inputs.lock }}
         TL_DATASET: ${{ inputs.dataset }}
+        TL_CHECK_FILES: ${{ inputs.check-files }}
         TL_BASELINE: ${{ inputs.baseline }}
         TL_BASELINE_PRERELEASES: ${{ inputs.baseline-prereleases }}
         TL_ON_NO_BASELINE: ${{ inputs.on-no-baseline }}
