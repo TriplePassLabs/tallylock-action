@@ -329,8 +329,9 @@ def review(report, venv):
     result, line, body = shown(topic, 511, asked, asked)
     summary = Path(project.base/"job-511-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
     said = (f"This pull request changes {diff_link('evals/run_eval.py')} and {diff_link('judges/judge.py')}, which can "
-            "be parts of the test. If the test got easier there, the numbers cannot show it. Look at those changes "
-            "before you merge.", "No file matches `gone/**` of the input check-files, so a change there would not "
+            "be parts of the test. If the test got easier there, the numbers below cannot show it. Look at those "
+            "changes before you merge.",
+            "No file matches `gone/**` of the input check-files, so a change there would not "
             "show.")
     may = "but this pull request may change the test itself"
     report.check("a file of check-files and the one that the command runs: the first line says that the test may have "
@@ -1366,7 +1367,8 @@ def first_lines(report, action):
              "started by hand", "commits older than the base",
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
-             "of the input check-files", "which the check's command names: look at that change"]
+             "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
+             "github's label \"bot\""]
     missing = [row for row in rows if f"\n| {row} " not in page] + [part for part in parts if part not in page.lower()]
     report.check("COMMENT.md has a row for every first line, and says what each of its other parts means", not missing,
                  str(missing))
@@ -1433,7 +1435,7 @@ GREEN = """### TallyLock: no clear change, so this check is green, but this pull
 itself, {limits}
 
 This pull request changes `evals/run_eval.py`, which can be a part of the test. If the test got easier there, the \
-numbers cannot show it. Look at that change before you merge.
+numbers below cannot show it. Look at that change before you merge.
 
 `evals/b.py` changed after the baseline, outside this pull request. So the two sides may not have had the same test.
 
@@ -1504,6 +1506,10 @@ def whole_comment(report, action, state, data):
     after = ["`evals/b.py` changed after the baseline, outside this pull request. So the two sides may not have had "
              "the same test.", "No file matches `x/**` of the input check-files, so a change there would not show."]
     lines, files["lost"] = [easier.format("`evals/run_eval.py`"), *after], ["x/**"]
+    found = shown("no clear change, so the check passes", {}, "success", GATE_TEXT.replace("- `a`", "- @a"),
+                  verdict="pass", **files)[2]
+    report.check("a green one without the gate's details speaks of no numbers below", found.split("\n\n")[1:5]
+                 == [*lines, found.split("\n\n")[4]] and "\n\nThe details were left out, because " in found, found)
     usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")}
     os.environ.update({"GITHUB_SERVER_URL": "file:///tmp", "GITHUB_REPOSITORY": "owner/demo"})
     found = shown(**files)[2]
@@ -1648,7 +1654,8 @@ def test_words(report, action):
              "evals/run.py", "evals/run/__main__.py", "evals/go.sh", "evals/task.py", "evals/test_a.py",
              "evals/a@b.py", "evals/helper.py", "evals/cases.csv", "other/x.yaml", "main.go", "a/promptfooconfig.ts",
              "promptfooconfig.yaml", "evals/promptfooconfig.yml"}
-    run, config = ["evals/run.py"], ["promptfooconfig.yaml"]
+    run, config, unit = ["evals/run.py"], ["promptfooconfig.yaml"], ["evals/test_a.py"]
+    tasks = [path for path in there if path.startswith("evals/") and path.endswith(".py")]
     for command, files, folders in (
             (["python", "evals/run.py", "--data", "src/app.py"], run, []), ([], [], []), (None, [], []),
             (["/usr/bin/python3.12", "-u", "-X", "utf8", "./evals/run.py", "run.py"], run, []),
@@ -1673,14 +1680,15 @@ def test_words(report, action):
             (["sh", "-c", "cd js && ls; cd /w/repo; python evals/run.py; cd evals; cd ..; node js/eval.mjs"],
              [*run, "js/eval.mjs"], []),
             (["tar", "-c", "cd evals && python run.py"], [], []), (["pytest"], [], []), (["pytest", "."], [], []),
-            (["python", "-m", "pytest", "-q", "evals/"], [], ["evals/"]),
-            (["pytest", "evals/test_a.py::test_one", "-k", "src", "js"], ["evals/test_a.py"], ["js/"]),
-            (["sh", "-c", "cd evals && py.test"], [], ["evals/"]),
-            (["deepeval", "test", "run", "evals/test_a.py", "-n", "4"], ["evals/test_a.py"], []),
-            (["uv", "run", "deepeval", "test", "run", "evals"], [], ["evals/"]),
+            (["python", "-m", "pytest", "-q", "evals/"], unit, ["evals/"]), (["pytest", "$TESTS", "gone"], [], []),
+            (["pytest", "evals/test_a.py::test_one", "-k", "src", "js"], unit, ["js/"]),
+            (["sh", "-c", "cd evals && py.test"], unit, ["evals/"]),
+            (["deepeval", "test", "run", "evals/test_a.py", "-n", "4"], unit, []),
+            (["uv", "run", "deepeval", "test", "run", "evals"], unit, ["evals/"]),
             (["inspect", "eval", "evals/task.py@mine"], ["evals/task.py"], []),
-            (["python", "-m", "inspect_ai", "eval", "evals"], [], ["evals/"]),
-            (["inspect", "eval", "evals/a@b.py"], ["evals/a@b.py"], []), (["inspect", "eval", "evals"], [], ["evals/"]),
+            (["python", "-m", "inspect_ai", "eval", "evals"], tasks, ["evals/"]),
+            (["inspect", "eval", "evals/a@b.py"], ["evals/a@b.py"], []),
+            (["inspect", "eval", "evals"], tasks, ["evals/"]),
             (["promptfoo", "eval"], config, []), (["npx", "promptfoo@0.120.0", "eval", "--no-cache"], config, []),
             (["sh", "-c", "cd evals && promptfoo eval"], ["evals/promptfooconfig.yml"], []),
             (["promptfoo", "eval", "-c", "evals/promptfooconfig.yml"], ["evals/promptfooconfig.yml"], []),
@@ -1693,12 +1701,16 @@ def test_words(report, action):
     paths = [*beside, *deep, *texts, "run.py", "helper.py", "evals.py", "js/eval.mjs", "js/lib.js", "src/agent.py"]
     for folder in ("src", "src/Evaluation", "e2etests", "bench/a", "src/retrieval", "latest", "retrieval/evals"):
         paths += [f"{folder}/x.py", f"{folder}/y.py", f"{folder}/z/x.py"]
+    # Code with its tests beside it, and with the data of the tests in a folder of its own.
+    units = ["src/z/test_b.py", "src/z/k/b_test.py", "src/z/conftest.py", "src/z/tests/data/c.json"]
+    paths += [*units, "src/z/test_b.json", "src/z/my_test_b.py", "src/z/n.ipynb", "src/z/tests/c.md"]
     for command, wanted in (
             (["python", "evals/run.py"], beside), (["python", "run.py"], ["run.py"]), (["npm", "run", "eval"], []),
             (["pytest", "evals"], [*beside, *deep]), (["node", "js/eval.mjs"], ["js/eval.mjs"]), (None, []),
             *((["python", f"{folder}/x.py"], [f"{folder}/{name}.py" for name in names]) for folder, names in (
                 ("src", "x"), ("src/Evaluation", "xy"), ("e2etests", "xy"), ("bench/a", "xy"), ("src/retrieval", "x"),
-                ("latest", "x"), ("retrieval/evals", "xy"))), (["pytest", "src/z"], ["src/z/x.py"]),
+                ("latest", "x"), ("retrieval/evals", "xy"))), (["pytest", "src/z"], units),
+            (["inspect", "eval", "src/z"], [*units, "src/z/x.py", "src/z/my_test_b.py", "src/z/n.ipynb"]),
             (["python", "evals/prompt.txt"], [*beside, "evals/prompt.txt"]),
             (["bash", "evals/deep/b.md"], [*deep, "evals/deep/b.md"])):
         found = action.test_parts(command, paths, {*there, *paths})
@@ -1804,7 +1816,7 @@ def changed_files(report, action):
     # A command that shows no file, and one that shows something: a file, a folder, or a file of its own words only.
     for words, patterns, unseen in (
             (["npm", "run", "eval"], [], True), (["pytest"], [], True), ([], [], True),
-            (["python", "gone.py"], [], True),
+            (["python", "gone.py"], [], True), (["pytest", "$TESTS"], [], True), (None, [], True),
             (["npm", "run", "eval"], ["judges"], False), (["python", "evals/run.py"], [], False),
             (["pytest", "judges"], [], False), (["tool", "--prompt", "prompts/a.json"], [], False)):
         found = action.what_changed({**inp, "check_files": patterns}, base, tested, {}, words, repo)["unseen"]

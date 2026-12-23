@@ -239,8 +239,8 @@ NOTES = {
     "branch_not_found": "GitHub holds no baseline of the base branch that can be used, and on-no-baseline is pass, so "
                         "nothing was compared.",
     "branch_first": "The next run of this workflow on the base branch records its first baseline.",
-    "test_unseen": "`command` shows no file of this repository, and `check-files` is empty. So a changed test can go "
-                   "unnoticed. Name the files of your test in `check-files`, for the check and for the comment.",
+    "test_unseen": "Neither `command` nor `check-files` shows a file of your test in this repository. So a changed "
+                   "test can go unnoticed. Name its files in `check-files`, for the check and for the comment.",
     "check_files_once": "`check-files` stands only once in this workflow file. If its `comment` step belongs to this "
                         "check, give it the same value. Without it, the comment can miss a change of these files.",
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
@@ -1097,9 +1097,6 @@ def check_baseline(st):
     if pull and git("rev-parse", "--is-shallow-repository") == "false":
         base = base_commit(candidate, pull, None)
         st.update(base=base, **what_changed(inp, base, candidate, {}, inp["command"]))
-        if st.load()["unseen"]:
-            print(NOTES["test_unseen"].replace("`", ""), flush=True)
-            st.note("test_unseen")
     elif pull and inp["baseline"].startswith("file:"):
         raise Stop(2, "shallow_clone", "Check out with fetch-depth: 0. A pull request's baseline file is read at the "
                                        "commit it starts from.")
@@ -1114,6 +1111,9 @@ def check_baseline(st):
     st.update(baseline=baseline, anchor=anchor)
     if base:
         st.update(**what_changed(inp, base, candidate, baseline, inp["command"]))
+        if st.load()["unseen"]:
+            print(NOTES["test_unseen"].replace("`", ""), flush=True)
+            st.note("test_unseen")
 
 
 def baselines_before(st, inp, candidate, tallylock, token):
@@ -1288,18 +1288,21 @@ RUNNER = re.compile(rf"{INTERPRETER.pattern}|(?:.*/)?(?:uvx?|npx|bunx?|deno|tsx|
 SCRIPT = re.compile(r".*\.(?:py|ipynb|[cm]?[jt]sx?|(?:ba|z)?sh|rb|pl|php|r|jl|go)", re.I)
 LOADS = ("-r", "--require", "--import", "--loader")
 # The config that promptfoo finds by itself. The tools that get files or folders with tests, and after how many words,
-# as in "deepeval test run FILE". Options of theirs whose value is no file.
+# as in "deepeval test run FILE". Options of theirs whose value is no file. What they run in a folder: Inspect AI every
+# file of Python, the others what pytest takes for a test.
 PROMPTFOO = tuple(f"promptfooconfig.{end}" for end in ("yaml", "yml", "json", "js", "cjs", "mjs", "ts", "cts", "mts"))
 SUITES = {"pytest": 1, "py.test": 1, "inspect": 2, "inspect_ai": 2, "deepeval": 3}
 VALUES = ("-k", "-m", "-n", "-o", "-p", "-W")
+INSPECT = re.compile(r"\.(?:py|ipynb)$")
+PYTEST = re.compile(r"/(?:test_[^/]*|[^/]*_test|conftest)\.py$")
 # The name of a folder that holds a test. "retrieval" and "latest" have two of these words in them by chance.
 TEST_FOLDER = re.compile(r"(?<!ri)eval|(?<!la)test|bench", re.I)
 
 
 def test_files(command, there):
-    """(files, folders) that the test is made of, as far as the words of its command tell: what pytest and the like get,
-    and for any other line the program that it runs, or else its config. there: every file of the tested commit. What a
-    program or a shell script loads is not seen."""
+    """(files, folders) that the test is made of, as far as the words of its command tell: what pytest and the like get
+    and run, and for any other line the program that it runs, or else its config. there: every file of the tested
+    commit. What a program or a shell script loads is not seen."""
     command = command or []
     lines, shell, inside, files, folders = [command], False, "", [], []
     for word, text in zip(command, command[1:]):
@@ -1325,9 +1328,10 @@ def test_files(command, there):
             files += configs or [place(name) for name in PROMPTFOO]
         elif suite:
             given = [place(word) for before, word in pairs[suite:] if before not in VALUES and word[:1] != "-"]
-            given = given or [place(".")]
-            files += given
-            folders += [f"{path}/" for path in given if path != "." and path not in there]
+            for path in given or [place(".")]:
+                inner = [name for name in there if name.startswith(f"{path}/")]  # none for "." itself
+                files += [path, *filter((INSPECT if {"inspect", "inspect_ai"} & {*tools} else PYTEST).search, inner)]
+                folders += [f"{path}/"] * bool(inner)
         else:
             scripts = []
             for number, (before, word) in enumerate(pairs):
@@ -1341,13 +1345,14 @@ def test_files(command, there):
 
 
 def test_parts(command, paths, there):
-    """Those of the changed paths that can be a part of the test: its files, what lies in a folder that pytest gets, and
-    what lies beside one of its files when a name in the path says that this folder holds a test. Elsewhere the program
-    can lie among the code that is tested. A text (.txt, .md) and a hidden file count only by their own name. More
-    likely the first is what is tested, or a page for people."""
+    """Those of the changed paths that can be a part of the test: its files, and what lies beside one of them or in a
+    folder that pytest gets, when a folder on the path has a name for tests. Elsewhere it can be the code that is
+    tested. A text (.txt, .md) and a hidden file count only by their own name. More likely the first is what is tested,
+    or a page for people."""
     files, folders = test_files(command, there)
-    beside = {folder for folder in map(posixpath.dirname, files) if TEST_FOLDER.search(folder)}
-    return [path for path in paths if path in files or (posixpath.dirname(path) in beside or path.startswith(folders))
+    beside = {posixpath.dirname(path) for path in files}
+    return [path for path in paths if path in files or TEST_FOLDER.search(posixpath.dirname(path))
+            and (posixpath.dirname(path) in beside or path.startswith(folders))
             and not re.search(r"(?:^|/)\.[^/]*$|\.(?:txt|md)$", path, re.I)]
 
 
@@ -2399,9 +2404,9 @@ def listed(names, pull=None, most=3):
     return series([change_link(name, pull) for name in names[:most]] + [f"{more} more"] * (more > 0))
 
 
-def first_looks(data):
+def first_looks(data, where=""):
     """(what a pull request changes of the check itself, what can make the test easier): lines for a place under the
-    answer. A red answer says the second part later."""
+    answer. A red answer says the second part later. where: "below " when the numbers come after these lines."""
     pull, first, second = data.get("pull"), [], []
     if data.get("changed"):
         paths = {words: path for path, words in own_parts(data["inputs"]).items()}
@@ -2412,7 +2417,7 @@ def first_looks(data):
     if here:
         kind, look = ("a part", "that change") if len(here) == 1 else ("parts", "those changes")
         second.append(f"This pull request changes {listed(here, pull)}, which can be {kind} of the test. If the test "
-                      f"got easier there, the numbers cannot show it. Look at {look} before you merge.")
+                      f"got easier there, the numbers {where}cannot show it. Look at {look} before you merge.")
     if other:
         second.append(f"{listed(other)} changed after the baseline, outside this pull request. So the two sides may "
                       "not have had the same test.")
@@ -3478,7 +3483,8 @@ def answer_text(st, data):
         said = ("so",)  # Each reason that the action adds means that nothing was compared.
     if not compared(word):
         data = {**data, "test": [], "named": []}
-    result, passed, (first, second) = inp["check_result"], inp["check_result"] == "success", first_looks(data)
+    result, passed = inp["check_result"], inp["check_result"] == "success"
+    first, second = first_looks(data, "below " if passed and by_gate else "")
     top = [headline(f"{named(name)}: {word}, {ending(word, verdict, result, *said)}", word, data, passed, True), *first]
     if passed:
         top += second

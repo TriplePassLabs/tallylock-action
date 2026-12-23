@@ -943,7 +943,7 @@ def own(report, venv):
                  f"{result!r} {result.summary}")
     # A command that shows no file of the repository, as npm run eval does not.
     hidden = {"command": json.dumps(["sh", "-c", 'exec python3 "$(ls evals/run_*.py)" --seed "$0"', "{seed}"])}
-    unseen, told = "`command` shows no file of this repository, and `check-files` is empty.", told_by(project)
+    unseen, told = "Neither `command` nor `check-files` shows a file of your test in this repository.", told_by(project)
 
     def changed(run_id, more):
         pull = project.pull(edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n"))

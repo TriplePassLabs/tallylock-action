@@ -175,9 +175,9 @@ The first line is the answer: worse, no clear change, better, not enough runs, n
 
 #### Files that are a part of the test
 
-A pull request can make its own test easier, and the numbers do not show that. The first line says "this pull request changes the check itself" for the lock, the file of `dataset`, the baseline file and anything under `.github/`. When the check is green, it says "may change the test itself" for a file of `check-files`, the one that `command` runs, and any in a folder that pytest gets. Code and data files beside the one that runs count too when a folder in the path has "eval", "test" or "bench" in its name. What your eval loads from elsewhere is not seen, and `npm run eval` shows no file at all.
+A pull request can make its own test easier, and the numbers do not show that. The first line says "this pull request changes the check itself" for the lock, the file of `dataset`, the baseline file and anything under `.github/`. When the check is green, it says "may change the test itself" for a file of `check-files` and for what `command` runs: a program, a config, or tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name (not "retrieval" or "latest"). What your eval loads from elsewhere is not seen, and `npm run eval` shows no file at all.
 
-Keep what you test, such as a prompt, out of `evals/`, or every new one counts. If it has to stay there, put it into a folder below or a `.txt` or `.md` file, and let `check-files` name the files of the test one by one. `*` stays within one folder, `**` does not, and a folder stands for every file in it. For a submodule give its folder, and for a link to a folder the real path of the file.
+Keep what you test, such as a prompt, out of `evals/`, or every new one counts. If it has to stay there, put it into a folder below or a `.txt` or `.md` file, and let `check-files` name the files of the test one by one. `*` stays within one folder, `**` does not, and a folder stands for every file in it. Name a submodule by its folder, and a linked file by its real path.
 
 ### How many cases and runs
 

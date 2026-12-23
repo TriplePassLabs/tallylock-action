@@ -63,7 +63,7 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 <details><summary>What else the first line can say</summary>
 
 - "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first.
-- "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, the one that the check's command runs, or any in a folder that pytest gets. In a folder with "eval", "test" or "bench" in its path, the code and data files beside the one that runs count too. Texts (`.txt`, `.md`), hidden files and folders below do not count there. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
+- "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, or one that the check's command runs: a program, a config, or the tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name ("retrieval" and "latest" do not count). Texts (`.txt`, `.md`), hidden files, and what lies in a folder below the program do not count there. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
 - "the test itself may have changed since the baseline": somebody else changed such a file, the lock or the test set after the run that this pull request is compared with. So the two sides may not have had the same test.
 - "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
 - "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
@@ -75,7 +75,7 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 
 <details><summary>Two more lines of the comment</summary>
 
-- "No file matches `evals/judge.py` of the input check-files": this project listed a file that is not there, perhaps because it has another name now. A change of the right one would not show, so somebody has to correct that list.
+- "No file matches `evals/judge.py` of the input check-files": this project's list of test files names something that is not there, perhaps because it has a new name. A change of the right file may not show then, so somebody should correct that list.
 - "This pull request changes `prompts/new.json`, which the check's command names: look at that change": the file stands in the command that starts the eval. It can be what is tested, such as a prompt, or something that decides the numbers, such as a list of cases.
 
 </details>
@@ -85,5 +85,11 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 There is one comment for each check, and every new answer replaces the last one. It answers only for the commit that it names. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One more line counts the answers for earlier commits. So neither a new run nor a new commit hides a red answer. If somebody else edits the comment, it says so from then on.
 
 A line "Looser than the default" lists options that let more through than usual. [The README](README.md#inputs-of-the-check) explains each of them.
+
+</details>
+
+<details><summary>Is this the real comment?</summary>
+
+The check's comment comes from `github-actions`, with GitHub's label "bot" beside the name, and it usually links its run. Nobody can type that label: only a workflow of this repository can write under that name. If this project gave the action a token of its own, the name is another one.
 
 </details>
