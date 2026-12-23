@@ -2151,14 +2151,14 @@ def without_advice(text, blocks):
 
 
 # tallylock gate's warning that the two sides recorded different test set files. It cannot know who changed the file.
-DATASET_LINE = "- Warning: The dataset file that the runs recorded is not the same on both sides. "
+DATASET_LINE = re.compile(r"(?:- )?Warning: The dataset file that the runs recorded is not the same on both sides\. ")
 
 
 def said_once(text, changed):
     """The gate's comment without that warning, when this pull request changes the file: the first line says so."""
     if "the test set" not in changed:
         return text
-    kept = "".join(line for line in text.splitlines(True) if not line.startswith(DATASET_LINE))
+    kept = "".join(line for line in text.splitlines(True) if not DATASET_LINE.match(line))
     return kept.replace("\n\n\n", "\n\n")
 
 

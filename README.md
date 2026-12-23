@@ -492,7 +492,7 @@ All inputs are strings.
 | `repeat` | `5` | Runs per check, 1 to 50, and at least 3 in `mode: gate`. [More runs](#how-many-cases-and-runs) see a smaller drop |
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
-| `dataset` | (empty) | The test set file, passed as `--dataset`, so a changed test set shows. For plain scores, and for a file that holds your cases and their checks |
+| `dataset` | (empty) | The file with your cases or their checks, passed as `--dataset`, so a change of it shows: a warning with a lock, a block with a plain score |
 | `max-attempts` | `100` | Passed as `--max-attempts`: the most runs that one plan may record, also when you run a release again (part of the plan identity) |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |

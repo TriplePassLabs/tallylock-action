@@ -1202,8 +1202,9 @@ def tools(report, venv):
     result, body = answer(654, lambda: (repo/"notes.txt").write_text("on top of it\n"))
     report.check("promptfoo: and one that did not change it is told that the baseline had other checks", result.code
                  == 0 and body.startswith("### TallyLock (release): no clear change, baseline 1 commit older than the "
-                                          "base, check passed\n") and "\n- Warning: The dataset file that the runs "
-                 "recorded is not the same on both sides. " in body, f"{result!r} {body}")
+                                          "base, check passed\n") and body.split("\n\n")[1].startswith(
+                                              "Warning: The dataset file that the runs recorded is not the same on "
+                                              "both sides. "), f"{result!r} {body}")
     project.commit("the old check on main", edit=lambda: config.write_text(now))
 
     # The service was down. No answer is no wrong answer, and the comment says so before anything else.
@@ -1375,7 +1376,10 @@ def pieces(report, venv):
     # The gate's warning about another test set file goes when the first line says that this pull request changes it.
     line, other = ("- Warning: The dataset file that the runs recorded is not the same on both sides. More.\n",
                    "- Warning: The setup differs.\n")
-    for case, text, left in (("alone", f"\nA.\n\n{line}\n[Run](x)\n", "\nA.\n\n[Run](x)\n"),
+    many = "\nWarning: 5 of 5 candidate results are errors.\n\n"
+    for case, text, left in (("right under it, not", f"\n{line[2:]}\nA.\n", "\n\nA.\n"),
+                             ("under the errors, not", f"{many}{line[2:]}\nA.\n", f"{many}A.\n"),
+                             ("alone", f"\nA.\n\n{line}\n[Run](x)\n", "\nA.\n\n[Run](x)\n"),
                              ("the first", f"\nA.\n\n{line}{other}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n"),
                              ("the last", f"\nA.\n\n{other}{line}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n"),
                              ("not there", f"\nA.\n\n{other}\n[Run](x)\n", f"\nA.\n\n{other}\n[Run](x)\n")):

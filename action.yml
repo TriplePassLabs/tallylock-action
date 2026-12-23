@@ -39,7 +39,7 @@ inputs:
     required: false
     default: ''
   dataset:
-    description: 'The test set file, passed as --dataset, so a changed test set shows. For plain scores.'
+    description: 'The file with your cases or their checks, passed as --dataset, so a change of it shows: a warning with a lock, a block with a plain score.'
     required: false
     default: ''
   max-attempts:
