@@ -14,7 +14,7 @@ What it costs, and what leaves the runner:
 
 ## Check every pull request
 
-1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with any exit code when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md). [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for promptfoo, and what is different for Inspect AI.
+1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with any exit code when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. When a case got no answer, write `{"case": "arith-2", "error": "timed out"}`. It counts as failed, and the comment says so. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md). [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for promptfoo, and what is different for Inspect AI.
 2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and the files of step 3 out of your commits, and `.tallylock/` too, because in CI the record lives in the runs' receipt files and, for releases, in [the store](#what-the-ledger-store-keeps):
 
    ```sh
@@ -151,7 +151,7 @@ If the command names what you compare, for example `--model B`, set `on-command-
 | worse than the anchor | No worse than `main`, but worse than the last release: small steps have added up | blocks |
 | no clear change | No drop beyond noise. If the numbers went down a little, the comment says so | passes |
 | better | A rise that noise does not explain, and nothing got worse | passes |
-| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now. "Have no result": no run now holds them | passes |
+| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run on `main` and fail in every run now. "Have no result" or "gave only errors": no run now has an answer for them | passes |
 | a real drop, inside your tolerance | Noise does not explain it, and your lock's tolerance allows it | passes |
 | the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | passes, unless `on-unclear: block` |
 | the baseline runs disagree with each other | A few very bad runs of `main` pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record `main` again](#record-main-again). The last release can have such runs too: "the anchor runs" | passes, unless `on-unclear: block` |
@@ -171,8 +171,6 @@ The first line also says what limits the answer:
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
 There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started it. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One line counts the answers for earlier commits. So neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
-
-The comment is there to read. The required check decides.
 
 ### How many cases and runs
 
@@ -660,7 +658,7 @@ The eval is code in the check job. It runs with the job's read-only token and th
 
 What remains:
 
-- The receipt file is made by a job that ran the pull request's code. It is only as honest as that code. Every comment says so.
+- The receipt file is made by a job that ran the pull request's code. It is only as honest as that code.
 - A pull request that changes the lock, the test set, the baseline file or anything under `.github/` is named in the first line. A change of the eval's own code, or of a script that the workflow calls, is not. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
@@ -684,7 +682,7 @@ With nothing changed, independent runs and equally many on both sides, one compa
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- The store grows with every release, and later releases take a little longer to check. In a test a check took 4 seconds with 3 stored plans, and 12 with 123.
+- The store grows with every release, and later releases take a little longer to check.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 - With a matrix, `needs.check.result` covers every check of it. When one fails, each comment says that the check job did not pass. Give each gate its own job when that matters.

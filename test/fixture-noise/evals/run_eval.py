@@ -1,8 +1,9 @@
 """An eval whose results are written down in evals/model.json, for the tests of the noise rule and the comment.
 
 model.json holds "fail" (cases that fail in every run), "flaky" (cases that fail when the seed is odd), "score",
-"failed_cost" (what a failed case costs, 0.001 when it is not there) and "weak" ([10, 6]: the first ten cases, and each
-of them fails in one of six runs). evals/names.json holds the case names. No network.
+"failed_cost" (what a failed case costs, 0.001 when it is not there), "weak" ([10, 6]: the first ten cases, and each of
+them fails in one of six runs) and "no_answer" (cases that --cases writes down as an error). evals/names.json holds the
+case names. No network.
 FIXTURE_FAIL, a JSON list of case names, makes more cases fail: a re-run of one commit can then give another result, as
 a flaky model does. FIXTURE_BAD_SEED names the seed of one very bad run, in which only the first nine cases can pass.
 --plain prints a score line instead of writing a DeepEval test run, and --cases writes results.jsonl, one line a case.
@@ -43,7 +44,9 @@ def main():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     run = f"{commit[:12]} seed {args.seed} run {os.environ.get('GITHUB_RUN_ID')}.{os.environ.get('GITHUB_RUN_ATTEMPT')}"
     if args.cases:
-        lines = [json.dumps({"case": name, "pass": name not in failing, "run": run}) for name in names]
+        lost = model.get("no_answer", [])
+        lines = [json.dumps({"case": name, "run": run, **(
+            {"error": "timed out"} if name in lost else {"pass": name not in failing})}) for name in names]
         Path("results.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return 0
     rows = []

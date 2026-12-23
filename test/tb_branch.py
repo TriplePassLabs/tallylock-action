@@ -1371,7 +1371,9 @@ def many(report, venv):
         print(f"{repeat} runs a side: {time.time() - began:.0f} s, files of {[*map(len, kept.values())]} bytes")
         report.check(f"with {repeat} runs a side the check says: {line}", first.outputs["verdict"] == "recorded"
                      and result.code == code and result.summary.startswith(f"## TallyLock release check: {line}\n")
-                     and f"{size} candidate runs of 30 cases." in body, f"{first!r} {result!r} {body}")
+                     and f"{size} candidate runs of 30 cases." in body
+                     and "can look like noise when it is spread over many cases" in body,
+                     f"{first!r} {result!r} {body}")
 
 
 def plain(report, venv):

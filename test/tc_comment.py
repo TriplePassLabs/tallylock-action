@@ -949,6 +949,21 @@ def readme(report, venv):
                      == f"### TallyLock (release): {line}" and "5 baseline runs and 5 candidate runs" in body,
                      f"{result!r} {body}")
 
+    # A case without an answer, written down as step 1 says: the comment names it, and says so first when many are.
+    line = json.loads(re.search(r"When a case got no answer, write `(\{.*?\})`", text).group(1))
+    for run_id, lost, place, said in (
+            (612, SIX[:2], slice(2, None), "10 of 150 candidate results are errors and count as failed."),
+            (613, SIX, slice(1, 2), "Warning: 30 of 150 candidate results are errors: the eval got no answer")):
+        event = project.pull_event(project.pull(no_answer=lost), run_id)
+        result = project.check(event, inputs)
+        project.comment(event, given["/comment"])
+        body = visible(project.comments()[-1]["body"])
+        report.check(f"{len(lost)} of 30 cases without an answer: the comment says that they are errors", result.code
+                     == 3 and sorted(line) == ["case", "error"] and body.startswith("### TallyLock (release): worse, ")
+                     and any(part.startswith(said) for part in body.split("\n\n")[place])
+                     and all(f"- `{name}`: an error in every candidate run" in body for name in lost),
+                     f"{result!r} {body}")
+
     # "When your cases change": its commands as they are written, and what it quotes.
     part = text.split("### When your cases change\n")[1].split("\n### ")[0]
     commands = [shlex.split(line) for line in re.search(r"```sh\n(.*?)```", part, re.S).group(1).splitlines()]
@@ -1177,13 +1192,33 @@ def tools(report, venv):
                      f"### TallyLock (release): {said}, check passed\n") and "the test set" in body,
                  f"{result!r} {body}")
 
+    # The service was down. No answer is no wrong answer, and the comment says so before anything else.
+    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 654)
+    result = project.check(event, check, env={"MODEL_DOWN": "1"})
+    project.comment(event, comment)
+    body = visible(project.comments()[-1]["body"]).split("\n\n")
+    report.check("promptfoo: a model that gives no answer: errors are the first thing that the comment says",
+                 result.code == 3 and body[0] == "### TallyLock (release): worse, check blocked" and body[
+                     1].startswith("Warning: 50 of 50 candidate results are errors: the eval got no answer"),
+                 f"{result!r} {body}")
+    # The same on main: its own run says so, and every pull request that is compared with it.
+    project.commit("while the service is down", edit=lambda: (repo/"notes.txt").write_text("down\n"))
+    first = project.record(655, inputs=check, env={"MODEL_DOWN": "1"})
+    result, body = answer(656, lambda: (repo/"notes.txt").write_text("up again\n"))
+    report.check("promptfoo: and on main: its summary says so, and so does the next pull request", first.outputs[
+        "verdict"] == "recorded" and "Warning: `errors`. 50 of 50 candidate results are errors" in first.summary
+                 and body.startswith("### TallyLock (release): better") and body.split("\n\n")[1].startswith(
+                     "Warning: 50 of 50 baseline results are errors and count as failed"),
+                 f"{first!r} {first.summary[:900]} {result!r} {body}")
+    project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
+    project.record(657, inputs=check)
     made = []
 
     def renew():
         config.write_text(config.read_text().replace('"return-parcel"', '"pays-for-return"'))
         (repo/"lock.json").unlink()
         made.append(shell(project, "\n".join(lock[2:4])).returncode)
-    result, body = answer(654, renew)
+    result, body = answer(658, renew)
     report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
                  and "the third and fourth command of step 2" in page and result.code == 3
                  and body.startswith(f"### TallyLock (release): not compared, and {said}, check blocked\n")
@@ -1199,8 +1234,8 @@ def tools(report, venv):
         for path in ("promptfooconfig.yaml", "prompts", "provider.js", "answers.json"):
             h.sh(["git", "mv", path, f"evals/{path}"], cwd=repo)
     project.commit("the eval in a folder", edit=move)
-    first = project.record(655, inputs={**check, **moved})
-    result, body = answer(656, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
+    first = project.record(659, inputs={**check, **moved})
+    result, body = answer(660, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
     report.check("promptfoo: the config may lie in a folder, and the answers may stay out of the log", result.code == 3
                  and first.outputs["verdict"] == "recorded" and "spam" not in first.log
                  and body.startswith("### TallyLock (release): worse, check blocked\n"),
