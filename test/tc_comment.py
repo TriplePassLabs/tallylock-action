@@ -1133,7 +1133,7 @@ def tools(report, venv):
     if "PROMPTFOO" in os.environ:
         project.env["PATH"] = f"{os.environ['PROMPTFOO']}{os.pathsep}{project.env['PATH']}"
     shutil.copytree(h.ROOT/"test"/"fixture-promptfoo", repo, dirs_exist_ok=True)
-    project.commit("a promptfoo eval", edit=project.workflow)
+    project.commit("a promptfoo eval")
     names, whole = re.findall(r'"description": "([a-z0-9-]+)"', config.read_text()), prompt.read_text()
     weak = "".join(line for line in whole.splitlines(True) if not line.startswith("Logins:"))
     lost = ["forgot-password", "login-code"]
@@ -1164,7 +1164,11 @@ def tools(report, venv):
 
     # In the pull request workflow. "spam" stands in one of the model's answers and nowhere else.
     check, comment = {**given["/check"], "repeat": "5"}, given["/comment"]
-    project.commit("the whole prompt", edit=lambda: prompt.write_text(whole))
+
+    def start():
+        prompt.write_text(whole)
+        project.workflow()
+    project.commit("the whole prompt again, and the workflow", edit=start)
     first = project.record(650, inputs=check)
     report.check("promptfoo: the page's workflow records a baseline, and the answers stand in the log",
                  first.outputs["verdict"] == "recorded" and "spam" in first.log, f"{first!r} {first.log[-1500:]}")
