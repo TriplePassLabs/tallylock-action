@@ -67,12 +67,17 @@ def main():
     h.commit(repo, "break multiplication", h.break_multiply)
     h.sh(["git", "tag", "v0.3.0-worse"], cwd=repo)
     result = job("worse", tag="v0.3.0-worse", inputs=file_baseline)
+    # The page of the run shows these lines beside GitHub's "Process completed with exit code 3."
+    acted = [line for line in h.commands(result.log) if not line.startswith(MASK)]
+    title = "title=TallyLock release check::"
     ok = (result.code == 3 and result.outputs.get("verdict") == "blocked"
           and "claim_worse" in result.outputs.get("reasons", "").split()
           and result.outputs.get("pass-rate") == "worse"
-          and any(line.startswith("::error title=TallyLock release check::A gated claim is worse")
-                  for line in h.commands(result.log)))
-    report.check("worse", ok, repr(result))
+          and f"::error {title}This commit did worse than the baseline, by more than this check lets pass. The job "
+              "summary has the numbers." in acted
+          and acted[-1] == f"::notice {title}Exit code 3 does not mean that the check crashed. It means that the check "
+                           "found a reason to fail. The job summary names that reason.")
+    report.check("worse", ok, f"{result!r} {acted}")
 
     h.sh(["git", "checkout", "-q", "-B", "lock-change", second], cwd=repo)
     tallylock = venv/"bin"/"tallylock"
@@ -95,7 +100,7 @@ def main():
     result = job("dirty", tag="v0.2.0", inputs=file_baseline)
     cases.write_text(original)
     ok = (result.code == 3 and result.outputs.get("reasons") == "candidate_dirty"
-          and result.outputs.get("receipt") == "")
+          and result.outputs.get("receipt") == "" and "::Exit code 3 does not mean" in result.log)
     report.check("dirty tree", ok, repr(result))
 
     h.sh(["git", "checkout", "-q", "--detach", second], cwd=repo)
@@ -125,7 +130,7 @@ def main():
                  extra=mock)
     ok = (result.code == 2 and result.outputs.get("reasons") == "shallow_clone"
           and "This check did not complete, so it does not say whether anything got worse." in result.summary
-          and "two receipt files" not in result.summary)
+          and "two receipt files" not in result.summary and "Exit code 3" not in result.log)
     report.check("shallow clone (exit 2), and the summary does not say that two files were compared", ok,
                  f"{result!r} {result.summary[:600]}")
 

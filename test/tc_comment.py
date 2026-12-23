@@ -1407,7 +1407,13 @@ def pieces(report, venv):
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
     report.check("a reason that this script does not know passes through under its own name", said == [
-        f"The release check blocked with reason {code}." for code in ("a_new_code", "anchor_a_new_code")], str(said))
+        f"This check stopped for the reason {code}." for code in ("a_new_code", "anchor_a_new_code")], str(said))
+    said = {code: action.sentence(f"anchor_{code}") for code in action.SENTENCES if code != "anchor_wrong_commit"}
+    report.check("a reason about the anchor says so, and never speaks of the baseline", all(
+        text.startswith("The anchor is a second baseline. ") and "the baseline" not in text for text in said.values())
+        and said["claim_worse"].startswith("The anchor is a second baseline. This commit did worse than the anchor, ")
+        and "anchor" not in action.sentence("claim_worse") and action.sentence("anchor_wrong_commit")
+        == action.SENTENCES["anchor_wrong_commit"], str(said))
     source = Path(h.sh([venv/"bin"/"python", "-c", "import tallylock.gate as gate; print(gate.__file__)"])).read_text()
     codes = set(re.findall(r'^        "([a-z_]+)": ', source.split("sentences = {")[1].split("\n    }\n")[0], re.M))
     left = codes - set(action.SENTENCES)

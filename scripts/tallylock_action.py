@@ -97,41 +97,58 @@ OPEN_PLAN = 100
 
 # One fixed sentence per reason code, for annotations and the fallback summary. Never text from a file.
 SENTENCES = {
-    "candidate_not_valid": "The candidate receipt file did not pass verification.",
-    "candidate_unsupported": "The candidate receipt file uses a format this TallyLock version cannot check.",
-    "candidate_wrong_commit": "The candidate plan was not recorded at the commit under test.",
-    "candidate_dirty": "Tracked files were changed before the check ran, so the plan is not the commit under test.",
-    "no_timestamp": "The candidate's newest ledger head has no checked RFC 3161 timestamp.",
-    "candidate_damaged_timestamp": "A timestamp in the candidate receipt file is damaged or not genuine.",
-    "too_many_failed_runs": "The candidate plan holds more failed attempts than max-failed-runs allows.",
-    "candidate_no_lock": "The candidate plan has no lock, so it cannot be compared. Use a lock, or set "
-                         "score-direction to compare its plain score.",
-    "no_baseline": "No baseline receipt was found for this gate, and this is not a first adoption.",
-    "baseline_not_valid": "The baseline receipt file did not pass verification.",
-    "baseline_unsupported": "The baseline receipt file uses a format this TallyLock version cannot check. "
+    "candidate_not_valid": "The receipt file with this commit's runs did not pass its own check, so nothing was "
+                           "compared.",
+    "candidate_unsupported": "The receipt file with this commit's runs has a form that this TallyLock version cannot "
+                             "read.",
+    "candidate_wrong_commit": "The runs were recorded at another commit than the one that this check is for.",
+    "candidate_dirty": "Files that git tracks were changed before the eval ran, so its runs would not be those of "
+                       "this commit.",
+    "no_timestamp": "The receipt file has no checked timestamp for its newest run, and this check needs one. If no "
+                    "timestamp service answered, run the check again later.",
+    "candidate_damaged_timestamp": "A timestamp in the receipt file with this commit's runs is damaged or not "
+                                   "genuine.",
+    "too_many_failed_runs": "More runs failed than max-failed-runs allows. The step log says for each run what went "
+                            "wrong.",
+    "candidate_no_lock": "This commit's runs were recorded without a lock, so there is no rule for worse. Use a "
+                         "lock, or set score-direction to compare the plain score.",
+    "no_baseline": "There is no receipt file to compare with, and on-no-baseline does not let that pass.",
+    "baseline_not_valid": "The receipt file of the baseline did not pass its own check, so nothing was compared with "
+                          "it.",
+    "baseline_unsupported": "The receipt file of the baseline has a form that this TallyLock version cannot read. "
                             "Raise tallylock-version.",
-    "baseline_no_lock": "The baseline receipt file has no lock, so it cannot be compared.",
-    "baseline_wrong_commit": "The baseline plan was not recorded at the baseline release commit.",
-    "baseline_mutable": "The baseline release is not immutable, and this repository requires an immutable baseline.",
-    "compare_disagrees": "The comparison and the receipt verifier disagreed about a file.",
-    "lock_changed": "The candidate and the baseline do not have the same lock.",
-    "tolerance_widened": "The candidate's lock widens a tolerance of the baseline's lock.",
-    "replayed_baseline_export": "A candidate attempt imported the same export file as a baseline attempt.",
-    "identical_to_baseline": "Candidate attempts have the same results as baseline attempts.",
-    "identical_case_results": "Candidate attempts have identical case results.",
-    "claim_worse": "A gated claim is worse than the baseline's, beyond the baseline's tolerance.",
-    "claim_unknown": "A gated claim could not be compared and is not in allow-unknown.",
-    "claim_unclear": "A gated claim has no clear answer: it looks worse, but noise could explain that, or some runs "
-                     "disagree with the others.",
+    "baseline_no_lock": "The receipt file of the baseline has no lock that fits its results, so its cases cannot be "
+                        "compared.",
+    "baseline_wrong_commit": "The runs of the baseline were not recorded at the baseline's commit.",
+    "baseline_mutable": "The release with the baseline was not shown to be immutable, so somebody could have "
+                        "replaced its receipt file.",
+    "compare_disagrees": "Two parts of TallyLock do not agree about a receipt file, so nothing was compared. Please "
+                         "report this.",
+    "lock_changed": "The lock is not the same as the baseline's, so nothing was compared. A person has to decide "
+                    "whether that change is right.",
+    "tolerance_widened": "The lock now allows a larger loss than the baseline's lock did.",
+    "replayed_baseline_export": "A run brought the same results file as a run of the baseline, byte for byte. So the "
+                                "eval may not have written a new one.",
+    "identical_to_baseline": "Runs have exactly the same results as runs of the baseline. Answers from a cache can "
+                             "do that.",
+    "identical_case_results": "Runs of this commit have exactly the same results as each other. Answers from a cache "
+                              "can do that.",
+    "claim_worse": "This commit did worse than the baseline, by more than this check lets pass. The job summary has "
+                   "the numbers.",
+    "claim_unknown": "A number could not be compared, for example because a cost is missing. The job summary says "
+                     "which. Input allow-unknown can let that pass.",
+    "claim_unclear": "A result looks worse, but noise could explain that, or some runs disagree with the others. "
+                     "This check is set to stop for that (on-unclear: block).",
     "too_few_runs": "There are too few runs or cases to tell a real loss from noise. This does not say that "
                     "something got worse. Raise repeat, or add cases.",
-    "unscored_runs": "A completed run carries no score.",
-    "scores_too_long": "The scores are fractions whose exact average is too long to write down, so they were not "
-                       "compared. Print scores with a few decimals.",
-    "command_changed": "The candidate ran a different command than the baseline, so the scores may not measure the "
-                       "same thing. If the command names what you compare, such as the model, set on-command-change: "
-                       "accept.",
-    "setup_changed": "The recorded setups differ, so the scores cannot be compared.",
+    "unscored_runs": "A finished run has no score, so an average would leave it out.",
+    "scores_too_long": "The exact average of these scores is too long to write down, so they were not compared. "
+                       "Print scores with a few decimals.",
+    "command_changed": "The eval was started with another command than the baseline's, so the scores may not measure "
+                       "the same thing. If the command names what you compare, such as the model, set "
+                       "on-command-change: accept.",
+    "setup_changed": "The recorded setup is not the same as the baseline's, for example another test set, so the "
+                     "scores cannot be compared.",
     "dataset_unknown": "TallyLock was not told which test set was used, so it cannot see if it changed. Set the "
                        "input dataset.",
     "branch_baseline_not_found": "GitHub holds no baseline of the base branch for this gate, at the commit this change "
@@ -151,35 +168,40 @@ SENTENCES = {
                          "the lock file nor the workflow file, so the option on-lock-change does not count here. "
                          "Usually the base branch has changed its lock, and its run after that is not done yet, or it "
                          "failed. Run this check again when that run has succeeded.",
-    "anchor_wrong_commit": "The anchor release could not be bound to an ancestor of the candidate commit.",
-    "earlier_plans_blocked": "Earlier plans since the baseline were blocked.",
-    "baseline_ambiguous": "The baseline release carries more than one receipt file for this gate.",
-    "ledger_store_rewritten": "The ledger store branch was rewritten: an earlier store commit is not kept.",
-    "ledger_conflict": "The ledger store and this run's ledger disagree: a stored line or file would change.",
-    "baseline_not_in_store": "The baseline's plan is not in the ledger store, or its ledger is not a prefix of the "
-                             "stored one.",
-    "ledger_store_missing": "A baseline exists but the ledger store branch does not.",
-    "replay_prior_unavailable": "An earlier attempt in the redacted store has no stored digest for the replay "
-                                "check, so nothing was recorded.",
-    "checkout_mismatch": "The checked-out commit is not the commit of this event.",
-    "shallow_clone": "The checkout is shallow. Check out with fetch-depth: 0.",
-    "claim_too_long": "The candidate claim set is too long to export.",
+    "anchor_wrong_commit": "The runs of the anchor, the second baseline, were not shown to be from an earlier "
+                           "version of this commit, so they were not compared.",
+    "earlier_plans_blocked": "An earlier check since the baseline failed. This check is set to stop for that "
+                             "(on-earlier-blocked: block).",
+    "baseline_ambiguous": "The release with the baseline has more than one receipt file for this check, so it is not "
+                          "clear which one counts.",
+    "ledger_store_rewritten": "The ledger store branch was rewritten: what an earlier run stored there was changed "
+                              "or is gone.",
+    "ledger_conflict": "What this run recorded does not fit the ledger store: a stored line or file would change.",
+    "baseline_not_in_store": "The ledger store does not hold the runs of the baseline as its receipt file shows "
+                             "them.",
+    "ledger_store_missing": "There is a baseline, but the ledger store branch is gone.",
+    "replay_prior_unavailable": "The ledger store has no hash of an earlier run's results file, so a copied file "
+                                "would not be noticed. Nothing was recorded.",
+    "checkout_mismatch": "The checkout is not the commit that this check is for.",
+    "shallow_clone": "The checkout does not have the whole history. Check out with fetch-depth: 0.",
+    "claim_too_long": "The line that sums up these runs is too long for a receipt file.",
     "release_already_published": "A release for this tag is already published, so nothing was attached.",
-    "earlier_plan_unknown_head": "An earlier plan's head commit cannot be resolved in this repository, so it is "
-                                 "counted as an earlier plan of unknown ancestry.",
-    "sign_needs_tag_push": "sign: true needs a tag push: the event must be push and the ref a tag, the tag being "
-                           "released.",
+    "earlier_plan_unknown_head": "An earlier check ran at a commit that this repository does not have, so nobody can "
+                                 "tell whether it counts here. This check is set to stop for that "
+                                 "(on-earlier-blocked: block).",
+    "sign_needs_tag_push": "sign: true works only when a tag is pushed, and only for that tag.",
     "sign_private_repository": "Signing writes this repository's name, the workflow path, the tag and the commit to "
                                "Sigstore's public log, where they stay forever. Set sign-private-repository: true to "
                                "allow it.",
     "sign_not_shipped": "This action ships no signing requirements file for that TallyLock version, so sign: true "
                         "cannot install it.",
-    "sign_tag_not_plan_head": "The tag does not peel to the candidate plan's commit through the GitHub API, so "
-                              "nothing was signed.",
+    "sign_tag_not_plan_head": "GitHub says that the tag points to another commit than the one whose runs were "
+                              "checked, so nothing was signed.",
     "no_identity_token": "No identity token for signing: the release job needs permissions: id-token: write.",
     "sign_failed": "Signing the receipt file failed, so no release was created. A re-run of the release job "
                    "retries.",
-    "label_check_failed": "The new signed label did not pass the reader's check, so no release was created.",
+    "label_check_failed": "The new signed label did not pass the check that its readers make, so no release was "
+                          "created.",
 }
 
 NOTES = {
@@ -219,6 +241,9 @@ NOTES = {
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
                         "was read.",
 }
+# GitHub's own line on the page of a red run says no more than "Process completed with exit code 3."
+EXIT_THREE = ("Exit code 3 does not mean that the check crashed. It means that the check found a reason to fail. The "
+              "job summary names that reason.")
 # The notes on runs that no comparison can use: also a warning on the page of the run, and in the comment.
 UNCOUNTED = ("no_score", "no_results", "bad_exit")
 
@@ -2326,9 +2351,10 @@ def load_report(data):
 
 
 def sentence(code):
-    if code.startswith("anchor_") and code[len("anchor_"):] in SENTENCES and code != "anchor_wrong_commit":
-        return "Anchor comparison: " + SENTENCES[code[len("anchor_"):]]
-    return SENTENCES.get(code, f"The release check blocked with reason {code}.")
+    said = SENTENCES.get(code.removeprefix("anchor_"))
+    if said and code.startswith("anchor_") and code != "anchor_wrong_commit":
+        return "The anchor is a second baseline. " + said.replace("the baseline", "the anchor")
+    return SENTENCES.get(code, f"This check stopped for the reason {code}.")
 
 
 def block_codes(data, report):
@@ -2469,11 +2495,12 @@ def check_outputs(st):
         "earlier-plans": f"{int(earlier.get('count', 0))} {int(earlier.get('blocked', 0))}",
     }
     set_outputs(values)
-    if data.get("code") == 3:
-        return 3
-    if report is not None and data.get("gate_code") in (0, 3):
-        return data["gate_code"]
-    return int(data.get("code", 5))
+    code = int(data.get("code", 5))
+    if code != 3 and report is not None and data.get("gate_code") in (0, 3):
+        code = data["gate_code"]
+    if code == 3:
+        annotate("notice", EXIT_THREE)
+    return code
 
 
 # Store (6.2).
