@@ -1,0 +1,38 @@
+# Changes
+
+What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
+
+## v2.1.2
+
+- TallyLock 0.3.4. `tallylock-version` still takes 0.3.0, 0.3.2 and 0.3.3.
+- `repeat` takes up to 50 runs, not 20. A small drop that is spread over many cases needs that many.
+- [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for a promptfoo eval, and what is different for Inspect AI.
+- `min-detectable` is described as what it is: the share of your cases that may break outright without this check usually noticing. What it does has not changed.
+
+## v2.1.1
+
+- TallyLock 0.3.3. The comment says when a case was not run, and what to do about a first or a dropped lock.
+- The README says what a pull request without a key shows, and has a step that says so before the check.
+
+## v2.1.0
+
+- TallyLock 0.3.2. When a lock lost cases, the comment names them.
+- When the baseline limits the answer, the first line names its commit.
+- An earlier check against another base branch names that branch.
+- Where no timestamp is required, a silent service costs 10 seconds, not 30.
+
+## v2.0.0: what changed from v1
+
+- The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. `rule: exact` brings back v1's rule and its report format.
+- `repeat` is 5 by default, not 1, and at least 3 in `mode: gate`. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`. Set `rule: exact` for that one release.
+- Results identical to an earlier run's are a note, not a warning, unless you set `on-identical`.
+- TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
+- New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
+- `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when no service answers.
+- Fixed: v1 ignored `tsa-urls` without `anchor: true`.
+- A check of a pull request no longer reads the ledger store. The store is for releases.
+- `baseline` is `release` by default, the same as v1's `release:previous`, which still works.
+- On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
+- `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
+- Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
+- The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.

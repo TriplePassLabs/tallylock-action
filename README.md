@@ -343,24 +343,11 @@ jobs:
 - Push one tag at a time. GitHub creates no event when more than three tags are pushed at once.
 - With both workflows in one repository, give the two checks the same `name` only when they run the same eval and the same lock.
 
-## What changed since v2.0.0
-
-- v2.1.1: TallyLock 0.3.3. The comment says when a case was not run, and what to do about a first or a dropped lock. `tallylock-version` still takes 0.3.0 and 0.3.2.
-- v2.1.0: when a lock lost cases, the comment names them. When the baseline limits the answer, the first line names its commit. An earlier check against another base branch names that branch. Where no timestamp is required, a silent service costs 10 seconds, not 30.
-
 ## What changed from v1
 
-The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
+The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. So `repeat` is 5 by default, not 1. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`: set `rule: exact`, which is v1's rule, for that one release. v2 needs TallyLock 0.3.0 or later.
 
-- The noise rule decides. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. `rule: exact` brings back v1's rule and its report format.
-- `repeat` is 5 by default, not 1, and at least 3 in `mode: gate`. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`. Set `rule: exact` for that one release.
-- TallyLock 0.3.0 or later only. If you need an older one, stay on v1.
-- New: the `comment` action, `baseline: branch`, plain scores, merge queues, and their options.
-- `require-timestamp` is `auto`. A release still needs a timestamp, and a pull request does not.
-- On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
-- `store` refuses a plan that another run, event or commit made, and the history check refuses merge commits on the store branch.
-- Every command but the eval has a time limit, so set `timeout-minutes` on the check job.
-- The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
+[CHANGES.md](CHANGES.md) has the whole list, and what is new in each version since then.
 
 ## Signed labels (`sign: true`)
 
