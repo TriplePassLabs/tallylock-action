@@ -2061,7 +2061,8 @@ def push_state(st, data, context):
         state = theirs
     else:
         state = found[0] or ("unknown" if older and older.get("reason") else "first")
-    # No commit stands for an "unknown" that no comparison gave: there was no older baseline to compare this run with.
+    # No commit stands for an "unknown" that no comparison gave: there was no older baseline to compare this run with,
+    # or it could not be read.
     source = None if state == "unknown" and "unknown" not in found else older if found[0] == state else same
     commit = (source or {}).get("commit")
     if commit:

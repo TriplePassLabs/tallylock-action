@@ -164,13 +164,13 @@ The first line also says what limits the answer:
 
 - "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. This stands in place of "better" and "no clear change", and next to every other answer. The comment also lists every option of the comparison that is not the default.
 - "against the baseline at 57a8b38c, which had itself got worse": that run of `main` was worse than the one before it, so "no clear change" means as bad as that.
-- "with no older one to compare it with": none was left, or the base branch is new. So nobody knows whether that run had got worse. "Whose own comparison gave no clear answer" means that too.
+- "with no older one to compare it with": none was left, none could be read, or the base branch is new. So that run may have got worse. "Whose own comparison gave no clear answer" means that too.
 - "started by hand": a manual run of `main`, or one that somebody ran again. A person can repeat those until the numbers suit them.
-- "baseline 3 commits older than the base": the newer commits on `main` have no recorded baseline.
+- "baseline 3 commits older than the base": the newer commits on `main` have no baseline.
 - "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
-There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One line counts the answers for earlier commits. So neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started it. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One line counts the answers for earlier commits. So neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides.
 
@@ -330,7 +330,7 @@ jobs:
 ## What changed in v2.1.0
 
 - TallyLock 0.3.2. When a lock has lost cases, the comment names them. `tallylock-version: 0.3.0` still works.
-- The first line names the baseline's commit and what limits it, in plain words.
+- The first line names the baseline's commit and what limits it.
 - An earlier check against another base branch names that branch.
 - Where no timestamp is required, a silent service costs 10 seconds, not 30.
 
@@ -519,7 +519,7 @@ All inputs are strings.
 | `on-dataset-unknown` | `warn` | `warn` or `block`: a plain score whose plan does not record the test set |
 | `on-earlier-blocked` | `warn` | `warn` or `block`: what earlier blocked plans since the baseline do |
 | `ledger-store-content` | `auto` | `auto`, `redacted` or `full`. `auto` is `redacted` in a public repository and `full` otherwise |
-| `tsa` | `true` | Request RFC 3161 timestamps; `false` asks nobody |
+| `tsa` | `true` | Request RFC 3161 timestamps; `false` asks no RFC 3161 service |
 | `tsa-urls` | (empty) | Newline-separated `--tsa` URLs; empty uses TallyLock's defaults |
 | `anchor` | `false` | `true` requests OpenTimestamps anchoring |
 | `ledger-store` | `branch` | `branch` or `none`. Only checks of releases use the store: never a pull request, and never `baseline: branch` |
