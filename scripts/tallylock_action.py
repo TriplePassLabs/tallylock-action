@@ -45,6 +45,8 @@ RUN_FORMAT = "tallylock.run.v1"
 GATE_FORMATS = ("tallylock.release-gate.v1", "tallylock.release-gate.v2")
 # v2 of this action passes options that TallyLock 0.2 does not know.
 OLDEST = (0, 3)
+# The first TallyLock whose refresh takes --wait. One before it waits up to 30 seconds for a silent service.
+WAIT_KNOWN = (0, 3, 2)
 # tallylock gate's verdict heading, which the noise rule ends with a word such as ", better", and what follows its
 # first trust sentence when the action blocks after a pass.
 PASS_HEADING = re.compile(r"^## TallyLock release check: passed[^\n]*$", re.M)
@@ -1790,10 +1792,8 @@ def check_record(st):
     inp = data["inputs"]
     tallylock = data["tallylock"]
     flags = ["--max-attempts", str(inp["max_attempts"])]
-    if not inp["tsa"]:
-        flags.append("--no-tsa")
-    for url in inp["tsa_urls"]:
-        flags += ["--tsa", url]
+    # With anchor: true every run of the eval gets its own timestamps here. Otherwise the next step asks, once.
+    flags += named_services(inp) if inp["tsa"] and inp["anchor"] else ["--no-tsa"]
     if not inp["anchor"]:
         flags.append("--no-anchor")
     if inp["command"]:
@@ -1888,19 +1888,27 @@ def one_stamp(stamps):
     return any(state in STAMPED for state in stamps)
 
 
+def named_services(inp):
+    """tsa-urls for TallyLock. Without them it asks its own services, and the user may have chosen others for a
+    reason."""
+    return [item for url in inp["tsa_urls"] for item in ("--tsa", url)]
+
+
 def check_timestamp(st):
     data = st.load()
     inp, stamps = data["inputs"], data["stamps"]
     if not inp["tsa"] or one_stamp(stamps):
         return
-    # With --no-anchor `run` asks no timestamp service, not even one given with --tsa. refresh does, and it sends
-    # nothing to OpenTimestamps for such a plan. A timestamp that is not required gets one try in all.
-    waits = (0, 10, 30, 90) if inp["require_timestamp"] else () if stamps else (0,)
-    # Without --tsa, refresh asks TallyLock's own services, and the user may have chosen others for a reason.
-    services = [item for url in inp["tsa_urls"] for item in ("--tsa", url)]
+    # refresh sends nothing to OpenTimestamps for a plan that was recorded with --no-anchor. A timestamp that is not
+    # required gets one try in all, and a silent service may hold the check up for 10 seconds only. That is one request.
+    # A required one gets 30 seconds a try, in which TallyLock asks such a service three times.
+    waits, limit = ((0, 10, 30, 90), 30) if inp["require_timestamp"] else (() if stamps else (0,), 10)
+    args = ["refresh", "--plan", data["plan_id"], *named_services(inp)]
+    if version_key(inp["version"])[0] >= WAIT_KNOWN:
+        args += ["--wait", str(limit)]
     for wait in waits:
         time.sleep(wait)
-        _, report = tallylock_json(data["tallylock"], ["refresh", "--plan", data["plan_id"], *services])
+        _, report = tallylock_json(data["tallylock"], args)
         plans = report.get("plans") if isinstance(report, dict) else None
         stamps = stamps_of(plans[0]) if isinstance(plans, list) and plans else []
         st.update(stamps=stamps)

@@ -127,7 +127,7 @@ inputs:
     required: false
     default: 'auto'
   tsa:
-    description: 'Request RFC 3161 timestamps. false passes --no-tsa.'
+    description: 'Request RFC 3161 timestamps. false asks nobody.'
     required: false
     default: 'true'
   tsa-urls:

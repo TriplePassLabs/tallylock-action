@@ -1225,6 +1225,12 @@ def stamps(report, _):
     result, asked, row, _ = check(project.pull_event(pull, 873))
     report.check("one service of the two is enough", result.code == 0 and asked == once and row == "checked"
                  and silent not in result.summary, f"{result!r} {asked} {row} {result.summary[-900:]}")
+    here.silent = {once[1]}
+    result, asked, row, _ = check(project.pull_event(pull, 882))
+    report.check("a silent service holds a check up for 10 seconds, and the other one's answer counts", result.code == 0
+                 and asked == once and row == "checked" and len(here.waited) == 1 and 9 < here.waited[0] < 20,
+                 f"{result!r} {asked} {row} {here.waited}")
+    here.silent = set()
     here.refuse = 2
     result, asked, row, seconds = check(main(874), STORED)
     report.check("a release asks again after 10 seconds, and has its timestamp", result.code == 0
@@ -1232,17 +1238,17 @@ def stamps(report, _):
                  f"{result!r} {asked} {row} {seconds:.0f} s {result.summary[-900:]}")
     # Who is asked.
     result, asked, row, _ = check(project.pull_event(pull, 875), {"tsa-urls": here.urls[1]})
-    report.check("tsa-urls names who is asked", result.code == 0 and asked == once[1:] and row == "checked",
-                 f"{result!r} {asked} {row} {result.summary[-900:]}")
+    report.check("tsa-urls names who is asked, once and not for every run", result.code == 0 and asked == once[1:]
+                 and row == "checked", f"{result!r} {asked} {row} {result.summary[-900:]}")
     result, asked, row, _ = check(project.pull_event(pull, 876), {"tsa-urls": "\n".join([here.urls[1]]*2)})
     report.check("TallyLock refuses a list that names a service twice: nobody is asked, and the summary does not blame "
                  "the services", result.code == 0 and asked == [] and row == "no_proof" and nobody in result.summary
                  and silent not in result.summary, f"{result!r} {asked} {row} {result.summary[-900:]}")
     report.check("without anchor: true nothing goes to OpenTimestamps", here.calendars() == [], str(here.calendars()))
-    result, asked, row, _ = check(project.pull_event(pull, 877), {"anchor": "true"})
-    report.check("with it the run itself asks the services and the calendars", result.code == 0
-                 and set(asked) == set(once) and row == "checked" and here.calendars(),
-                 f"{result!r} {asked} {row} {here.calendars()}")
+    result, asked, row, _ = check(project.pull_event(pull, 877), {"anchor": "true", "tsa-urls": here.urls[1]})
+    report.check("with it the run itself asks the services in tsa-urls and the calendars, for each of the 3 runs",
+                 result.code == 0 and set(asked) == set(once[1:]) and len(asked) >= 3 and row == "checked"
+                 and here.calendars(), f"{result!r} {asked} {row} {here.calendars()}")
     here.refuse = 1000
     result, asked, row, _ = check(project.pull_event(pull, 881), {"anchor": "true"})
     report.check("then a pull request does not ask again: one request at most for each of the 3 runs and services",

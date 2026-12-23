@@ -2,10 +2,12 @@
 services, so these tests get a TallyLock of their own, whose default services and trusted root are made here. It asks
 nobody outside: its requests to the OpenTimestamps calendars are written to a file, and fail.
 """
+import contextlib
 import http.server
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,10 +45,12 @@ def change(path, old, new):
 
 class Services:
     """asked holds the host of every request. The next `refuse` requests get HTTP 404. TallyLock does not repeat a
-    request after that answer, so one request for each service is one try."""
+    request after that answer, so one request for each service is one try. A host in `silent` gets no answer, and waited
+    holds the seconds until TallyLock hung up."""
 
     def __init__(self, folder, version=None):
         self.folder, self.asked, self.refuse, self.lock = Path(folder), [], 0, threading.Lock()
+        self.silent, self.waited = set(), []
         self.folder.mkdir(parents=True)
         self.config = self.folder/"services.cnf"
         self.config.write_text(CONFIG.replace("FOLDER", str(self.folder)))
@@ -57,7 +61,16 @@ class Services:
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 query = self.rfile.read(int(self.headers["Content-Length"]))
-                answer = services.answer(self.headers["Host"].partition(":")[0], query)
+                host = self.headers["Host"].partition(":")[0]
+                if host in services.silent:
+                    services.asked.append(host)
+                    started = time.monotonic()
+                    with contextlib.suppress(OSError):
+                        self.connection.recv(1)
+                    services.waited.append(time.monotonic() - started)
+                    self.close_connection = True
+                    return
+                answer = services.answer(host, query)
                 self.send_response(200 if answer else 404)
                 self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()

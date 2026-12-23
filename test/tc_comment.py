@@ -380,8 +380,9 @@ def review(report, venv):
 
 
 def asks_services(report, action):
-    """Who is asked for a timestamp, and when. Without anchor: true the run itself has asked nobody. One answer is
-    enough. Only a timestamp that is required is asked for again, and the state remembers what the services did."""
+    """Who is asked for a timestamp, when, and for how long. Without anchor: true the run itself has asked nobody. One
+    answer is enough. Only a timestamp that is required is asked for again, and the state remembers what the services
+    did."""
     calls, waits, answers, real = [], [], [], (action.tallylock_json, action.time)
 
     def asked(tool, args):
@@ -412,15 +413,23 @@ def asks_services(report, action):
                 ("nothing more when TallyLock refuses the list", two, False, [], [None], [0], [])):
             calls.clear(), waits.clear()
             state = Kept(tallylock="tallylock", plan_id="a" * 64, stamps=run, inputs={
-                "require_timestamp": needed, "tsa": True, "tsa_urls": urls})
+                "require_timestamp": needed, "tsa": True, "tsa_urls": urls, "version": "0.3.2"})
             action.check_timestamp(state)
-            wanted = ["refresh", "--plan", "a" * 64, *(item for url in urls for item in ("--tsa", url))]
+            wanted = ["refresh", "--plan", "a" * 64, *(item for url in urls for item in ("--tsa", url)), "--wait",
+                      "30" if needed else "10"]
             report.check(f"a timestamp: the action asks {case}", waits == waited and calls == [wanted] * len(waited)
                          and state["stamps"] == kept, f"{waits} {calls} {state['stamps']}")
         calls.clear()
         action.check_timestamp(Kept(tallylock="tallylock", plan_id="a" * 64, stamps=[], inputs={
-            "require_timestamp": True, "tsa": False, "tsa_urls": []}))
+            "require_timestamp": True, "tsa": False, "tsa_urls": [], "version": "0.3.2"}))
         report.check("a timestamp: tsa: false asks nobody", calls == [], str(calls))
+        for version, limit in (("0.3.0", []), ("0.3.1", []), ("0.3.2", ["--wait", "10"]), ("0.4.0b1", ["--wait", "10"]),
+                               ("0.3.10", ["--wait", "10"])):
+            calls.clear()
+            action.check_timestamp(Kept(tallylock="tallylock", plan_id="a" * 64, stamps=[], inputs={
+                "require_timestamp": False, "tsa": True, "tsa_urls": [], "version": version}))
+            report.check(f"a timestamp: TallyLock {version} is {'' if limit else 'not '}told how long to wait",
+                         calls == [["refresh", "--plan", "a" * 64, *limit]], str(calls))
     finally:
         action.tallylock_json, action.time = real
     found = [action.stamps_of(value) for value in (
