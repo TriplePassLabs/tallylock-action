@@ -139,6 +139,18 @@ if readme.exists():
             or link.partition("#")[2] and "://" not in link
             and link.partition("#")[2] not in heads.get(link.split("#")[0] or name, ())]
     check(not lost, f"every link inside this repository's documents has a target ({lost})")
+    # People paste the sh blocks into a terminal. zsh, the shell of a Mac, takes no comment there: the words behind the
+    # "#" go to the command. Outside quotes it reads [ ] and ? as a pattern for file names and a leading = as a path,
+    # and outside single quotes ! as an earlier command and $name[ as a part of name.
+    def pasted_badly(block):
+        plain = re.sub(r"'[^']*'", "''", block)
+        quoted = [part for part in re.findall(r'"[^"]*"', plain) if re.search(r"!|\$\w+\[", part)]
+        return quoted + re.findall(r"^.*(?:(?:^|\s)[#=]|[][?!]).*$", re.sub(r'"[^"]*"', '""', plain), re.M)
+    fences = [(name, kind, block) for name, page in pages.items() for kind, block in re.findall(
+        r"^ *```(\S*)\n(.*?)^ *```$", page, re.S | re.M)]
+    check({kind for _, kind, _ in fences} == {"sh", "yaml"}, "every block in the documents says that it is sh or yaml")
+    bad = [(name, line) for name, kind, block in fences if kind == "sh" for line in pasted_badly(block)]
+    check(not bad, f"every sh block can be pasted into zsh ({bad})")
     others = re.findall(r"uses: (?!TriplePassLabs/tallylock-action)\S+@(\S+)(.*)", shown)
     check(bool(others) and all(re.fullmatch(r"[0-9a-f]{40}", ref) and re.fullmatch(r" # v\d+\.\d+\.\d+", rest)
                                for ref, rest in others), "every other action in them is pinned by commit")
