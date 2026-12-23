@@ -428,11 +428,10 @@ def review(report, venv):
     swapped = project.pull(fail=[f"case-{number:02d}" for number in range(20, 26)])
     result, line, body = shown(swapped, 523)
     summary = Path(project.base/"job-523-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
-    words = "no clear change overall, but 6 cases broke"
+    words, limits = "no clear change overall, but 6 cases broke", f"{old}, {since}"
     report.check("cases that broke while the average stayed are said in the first line",
-                 line == f"### TallyLock: {words}, and this check is green, but {old}, {since}"
-                 and "- `case-20`" in body
-                 and summary.startswith(f"## TallyLock release check: passed, {words}, {old}, {since}.\n")
+                 line == f"### TallyLock: {words}, and this check is green, {limits}" and "- `case-20`" in body
+                 and summary.startswith(f"## TallyLock release check: passed, {words}, {limits}.\n")
                  and f"; 523.1 {swapped.head} pass no-clear-change-overall -->" in body
                  and result.outputs["verdict"] == "pass", f"{result!r} {summary[:200]} {body}")
     # GitHub no longer has any run of main: the check and the comment block, and both say what to do.
@@ -1366,7 +1365,8 @@ def first_lines(report, action):
              "the test itself may have changed since the baseline", *(doubt[2:] for doubt in action.DOUBTS.values()),
              "started by hand", "commits older than the base",
              "but this check is red for another reason", "but this check is green", "looser than the default",
-             "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke"]
+             "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
+             "of the input check-files", "which the check's command names: look at that change"]
     missing = [row for row in rows if f"\n| {row} " not in page] + [part for part in parts if part not in page.lower()]
     report.check("COMMENT.md has a row for every first line, and says what each of its other parts means", not missing,
                  str(missing))
@@ -1563,10 +1563,15 @@ def whole_comment(report, action, state, data):
     report.check("a baseline that was passed over: under the answer of a red check, in the fold of a green one",
                  red.split("\n\n")[1].startswith(said) and green.index("<details>") < green.index(said)
                  < green.index("</details>"), f"{red}\n{green}")
-    found = shown("not compared, but the check passes", result="success", verdict="pass", **files)[2]
-    report.check("a green one that compared nothing: no numbers can hide an easier test, so it speaks of none",
-                 found.startswith("### TallyLock: not compared, but this check is green\n\nNo file matches ")
-                 and found.endswith(f"\n\n{END.format(CODE)}") and not re.search(r"evals/|p\.txt|c\.py", found), found)
+    for word in ("not compared, but", "recorded, not compared, so"):
+        found = shown(f"{word} the check passes", result="success", verdict="pass", **files)[2]
+        report.check("a green one that compared nothing: no numbers can hide an easier test, so it speaks of none",
+                     found.startswith(f"### TallyLock: {word} this check is green\n\nNo file matches ")
+                     and found.endswith(f"\n\n{END.format(CODE)}") and not re.search(r"evals/|p\.txt|c\.py", found),
+                     found)
+    found = shown(notes=["test_unseen"])[2]
+    report.check("that a changed test can go unnoticed is said to who set the check up, and not in the comment",
+                 found == RED + END.format(CODE), found)
     for case, more, first, said in (
             ("nothing to compare", {"verdict": None, **files, "lost": []}, "no answer, and this check is red",
              "The check left no receipt file for this commit, so there is nothing to compare. See the check's log."),
@@ -1685,10 +1690,15 @@ def test_words(report, action):
                      str(found))
     beside = ["evals/run.py", "evals/helper.py", "evals/cases.csv", "evals/new.png"]
     deep, texts = ["evals/deep/a.py"], ["evals/prompt.txt", "evals/README.MD", "evals/.gitignore", "evals/deep/b.md"]
-    paths = [*beside, *deep, *texts, "run.py", "helper.py", "evals.py", "js/eval.mjs"]
+    paths = [*beside, *deep, *texts, "run.py", "helper.py", "evals.py", "js/eval.mjs", "js/lib.js", "src/agent.py"]
+    for folder in ("src", "src/Evaluation", "e2etests", "bench/a", "src/retrieval", "latest", "retrieval/evals"):
+        paths += [f"{folder}/x.py", f"{folder}/y.py", f"{folder}/z/x.py"]
     for command, wanted in (
             (["python", "evals/run.py"], beside), (["python", "run.py"], ["run.py"]), (["npm", "run", "eval"], []),
             (["pytest", "evals"], [*beside, *deep]), (["node", "js/eval.mjs"], ["js/eval.mjs"]), (None, []),
+            *((["python", f"{folder}/x.py"], [f"{folder}/{name}.py" for name in names]) for folder, names in (
+                ("src", "x"), ("src/Evaluation", "xy"), ("e2etests", "xy"), ("bench/a", "xy"), ("src/retrieval", "x"),
+                ("latest", "x"), ("retrieval/evals", "xy"))), (["pytest", "src/z"], ["src/z/x.py"]),
             (["python", "evals/prompt.txt"], [*beside, "evals/prompt.txt"]),
             (["bash", "evals/deep/b.md"], [*deep, "evals/deep/b.md"])):
         found = action.test_parts(command, paths, {*there, *paths})
@@ -1707,7 +1717,8 @@ def changed_files(report, action):
             ("evals/**", folder), ("*.py", top), ("**/grader.py", [*folder[:2], "grader.py"]),
             ("evals/*/judge-?.txt", folder[2:3]), ("evals/*.txt", []), ("a[1].py", ["a[1].py"]),
             ("evals/**/run.py", ["evals/run.py"]), ("ev*s/*/grader.py", ["evals/deep/grader.py"]),
-            ("Evals/grader.py", []), ("grader", [])):
+            ("evals/**.py", [name for name in folder if name.endswith(".py")]), ("Evals/grader.py", []),
+            ("grader", [])):
         found = action.matching([pattern], paths)
         report.check(f"check-files: {pattern} names {len(wanted)} of the files", sorted(found) == sorted(wanted),
                      str(found))
@@ -1781,18 +1792,28 @@ def changed_files(report, action):
             ("files of the test that it takes away", deleted, base, [], ["run", "judge"], [])):
         found = action.what_changed(inp, base, candidate, {"commit": baseline}, command, repo)
         report.check(f"what a pull request changes of its check, with {case}", found == {
-            "changed": changed, "test": files(*test), "named": files(*named), "lost": lost}, str(found))
+            "changed": changed, "test": files(*test), "named": files(*named), "lost": lost, "unseen": False},
+            str(found))
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
     newer = commit("on main: a new baseline file, lock and test set", lock="3", cases="3", flow="3", other="3")
     found = action.what_changed({**inp, "baseline": "file:other.py"}, newer, commit("on top of it", note="5"),
                                 {"commit": base}, command, repo)
     report.check("a lock and a test set that somebody else changed after the baseline can have changed the test, and a "
                  "baseline file cannot", found == {"changed": [], "test": files("-cases", "-lock"), "named": [],
-                                                   "lost": lost}, str(found))
+                                                   "lost": lost, "unseen": False}, str(found))
+    # A command that shows no file, and one that shows something: a file, a folder, or a file of its own words only.
+    for words, patterns, unseen in (
+            (["npm", "run", "eval"], [], True), (["pytest"], [], True), ([], [], True),
+            (["python", "gone.py"], [], True),
+            (["npm", "run", "eval"], ["judges"], False), (["python", "evals/run.py"], [], False),
+            (["pytest", "judges"], [], False), (["tool", "--prompt", "prompts/a.json"], [], False)):
+        found = action.what_changed({**inp, "check_files": patterns}, base, tested, {}, words, repo)["unseen"]
+        report.check(f"{words} and check-files {patterns}: a changed test {'can go unnoticed' if unseen else 'shows'}",
+                     found is unseen, str(found))
     found = action.what_changed({**inp, "check_files": ["prompts", "evals", "**/x.yml", "evals/*.json"]}, base, tested,
                                 {"commit": first}, command, repo)
     report.check("a file of check-files is named once, and one that has words of its own keeps them", found == {
-        "changed": names, "test": files("run", "-prompt"), "named": [], "lost": []}, str(found))
+        "changed": names, "test": files("run", "-prompt"), "named": [], "lost": [], "unseen": False}, str(found))
     # The comment job has to fetch the baseline's commit. Only a line that warns needs it, so nothing stops without it.
     real, asked, found = action.fetch_commits, [], []
 
@@ -1912,17 +1933,18 @@ def first_line_ends(report, action):
                              found)
     disagree = "the runs disagree with each other"
     for line, word, passed, colour, baseline, changed, test, wanted in (
-            # A line that says "but" about the check goes on with "and". After "but 2 cases broke, and this check is
-            # green" the word is free again.
+            # A line says "but" once: about the check, or before the cases that broke. Then it goes on with "and".
             ("T: {}, but this check is green", "not compared", True, True, {}, lock, [], f", and {itself}"),
             ("T: {}, but this check is green", disagree, True, True, {}, [], mine, f", and {may}"),
             ("T: {}, but this check is green", disagree, True, True, {}, [], theirs, f", and {since} the baseline"),
             ("T: {}, but this check is green", disagree, True, True, worse, [], [], f", {to}, {had}"),
             ("T: {}, but this check is green", disagree, True, True, late, [], [], f", with a baseline {old}"),
             ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, {}, [], mine,
-             f", but {may}"),
+             f", and {may}"),
             ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, worse, [], [],
-             f", but {to}, {had}"),
+             f", {to}, {had}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, late, lock, [],
+             f", and {itself}, and the baseline is {old}"),
             ("T: passed, {}", "better overall, but 2 cases broke", True, False, {}, lock, [], f", and {itself}"),
             ("T: passed, {}", "not compared", True, False, {}, lock, [], f", but {itself}"),
             # Nothing was compared, so no numbers can hide an easier test, and what the baseline is worth does not
@@ -1930,6 +1952,7 @@ def first_line_ends(report, action):
             ("T: {}, but this check is green", "not compared", True, True, {}, [], mine + theirs, ""),
             ("T: {}, but this check is green", "no answer", True, True, {}, [], mine + theirs, ""),
             ("T: passed, {}", "not compared", True, False, {}, [], theirs, ""),
+            ("T: {}, so this check is green", "recorded, not compared", True, True, worse, [], mine + theirs, ""),
             ("T: {}, so this check is red", "not compared", False, True, {**worse, "attempt": 2}, [], [], ""),
             ("T: {}, but this check is green", "not compared", True, True, {**first, **late}, [], [],
              f", with a baseline {old}"),

@@ -941,6 +941,24 @@ def own(report, venv):
           and "may_change_test" not in gate_report(result)["action"])
     report.check("another file that the command names is named in the summary, and the first line stays", ok,
                  f"{result!r} {result.summary}")
+    # A command that shows no file of the repository, as npm run eval does not.
+    hidden = {"command": json.dumps(["sh", "-c", 'exec python3 "$(ls evals/run_*.py)" --seed "$0"', "{seed}"])}
+    unseen, told = "`command` shows no file of this repository, and `check-files` is empty.", told_by(project)
+
+    def changed(run_id, more):
+        pull = project.pull(edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n"))
+        result, line, body = told(pull, run_id, {**hidden, **more}, more)
+        said = [result.summary.count(f"\n- {unseen}"), result.log.count(unseen.replace("`", "")), body.count(unseen)]
+        return result, line, body, said
+    result, line, body, said = changed(412, {})
+    report.check("a command that shows no file: one line in the log and one in the summary say that a changed test can "
+                 "go unnoticed, and the comment does not", result.code == 0 and line == f"{same}." and said == [1, 1, 0]
+                 and not any(line.startswith("::warning ") for line in h.commands(result.log)),
+                 f"{result!r} {line} {said} {result.log[-1500:]} {result.summary} {body}")
+    result, line, body, said = changed(413, {"check-files": "evals/run_eval.py"})
+    report.check("check-files closes that gap", result.code == 0 and line == may and said == [0, 0, 0]
+                 and f"changes {diff_link('evals/run_eval.py')}, which can" in body,
+                 f"{result!r} {line} {said} {result.log[-1500:]} {result.summary} {body}")
     moved = project.repo/"evals"/"lock.json"
     result = project.check(project.pull_event(project.pull(edit=lambda: moved.rename(moved.with_name("old.json"))),
                                               407))

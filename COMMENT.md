@@ -63,13 +63,20 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 <details><summary>What else the first line can say</summary>
 
 - "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first.
-- "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, the one that the check's command runs, a code or data file beside that one, or any in a folder that pytest gets. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
+- "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, the one that the check's command runs, or any in a folder that pytest gets. In a folder with "eval", "test" or "bench" in its path, the code and data files beside the one that runs count too. Texts (`.txt`, `.md`), hidden files and folders below do not count there. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
 - "the test itself may have changed since the baseline": somebody else changed such a file, the lock or the test set after the run that this pull request is compared with. So the two sides may not have had the same test.
 - "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
 - "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
 - "started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
 - "3 commits older than the base": the newer commits of the base branch have no recorded runs yet.
 - A word in brackets, as in "TallyLock (safety)", is the name of the check. A project can have more than one.
+
+</details>
+
+<details><summary>Two more lines of the comment</summary>
+
+- "No file matches `evals/judge.py` of the input check-files": this project listed a file that is not there, perhaps because it has another name now. A change of the right one would not show, so somebody has to correct that list.
+- "This pull request changes `prompts/new.json`, which the check's command names: look at that change": the file stands in the command that starts the eval. It can be what is tested, such as a prompt, or something that decides the numbers, such as a list of cases.
 
 </details>
 
