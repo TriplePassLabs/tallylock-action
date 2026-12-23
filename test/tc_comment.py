@@ -1206,9 +1206,10 @@ def tools(report, venv):
                                               "Warning: The dataset file that the runs recorded is not the same on "
                                               "both sides. "), f"{result!r} {body}")
     project.commit("the old check on main", edit=lambda: config.write_text(now))
+    project.record(655, inputs=check)
 
     # The service was down. No answer is no wrong answer, and the comment says so before anything else.
-    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 655)
+    event = project.pull_event(project.pull(edit=lambda: (repo/"notes.txt").write_text("a change\n")), 656)
     result = project.check(event, check, env={"MODEL_DOWN": "1"})
     project.comment(event, comment)
     body = visible(project.comments()[-1]["body"]).split("\n\n")
@@ -1218,22 +1219,22 @@ def tools(report, venv):
                  f"{result!r} {body}")
     # The same on main: its own run says so, and every pull request that is compared with it.
     project.commit("while the service is down", edit=lambda: (repo/"notes.txt").write_text("down\n"))
-    first = project.record(656, inputs=check, env={"MODEL_DOWN": "1"})
-    result, body = answer(657, lambda: (repo/"notes.txt").write_text("up again\n"))
+    first = project.record(657, inputs=check, env={"MODEL_DOWN": "1"})
+    result, body = answer(658, lambda: (repo/"notes.txt").write_text("up again\n"))
     report.check("promptfoo: and on main: its summary says so, and so does the next pull request", first.outputs[
         "verdict"] == "recorded" and "Warning: `errors`. 50 of 50 candidate results are errors" in first.summary
                  and body.startswith("### TallyLock (release): better") and body.split("\n\n")[1].startswith(
                      "Warning: 50 of 50 baseline results are errors and count as failed"),
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
-    project.record(658, inputs=check)
+    project.record(659, inputs=check)
     made = []
 
     def renew():
         config.write_text(config.read_text().replace('"return-parcel"', '"pays-for-return"'))
         (repo/"lock.json").unlink()
         made.append(shell(project, "\n".join(lock[2:4])).returncode)
-    result, body = answer(659, renew)
+    result, body = answer(660, renew)
     report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
                  and "the third and fourth command of step 2" in page and result.code == 3
                  and body.startswith(f"### TallyLock (release): not compared, and {said}, check blocked\n")
@@ -1249,8 +1250,8 @@ def tools(report, venv):
         for path in ("promptfooconfig.yaml", "prompts", "provider.js", "answers.json"):
             h.sh(["git", "mv", path, f"evals/{path}"], cwd=repo)
     project.commit("the eval in a folder", edit=move)
-    first = project.record(660, inputs={**check, **moved})
-    result, body = answer(661, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
+    first = project.record(661, inputs={**check, **moved})
+    result, body = answer(662, lambda: (repo/"evals"/"prompts"/"support.txt").write_text(weak), **moved)
     report.check("promptfoo: the config may lie in a folder, and the answers may stay out of the log", result.code == 3
                  and first.outputs["verdict"] == "recorded" and "spam" not in first.log
                  and body.startswith("### TallyLock (release): worse, check blocked\n"),
