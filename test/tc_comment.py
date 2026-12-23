@@ -336,15 +336,15 @@ def review(report, venv):
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 521)
     report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
-                 line == "### TallyLock (release): better, against a baseline that had itself got worse at "
-                 f"{worse[:8]}, baseline 1 commit older than the base, check passed" and "| better |" in body,
+                 line == f"### TallyLock (release): better, against the baseline at {worse[:8]}, which had itself got "
+                 "worse, baseline 1 commit older than the base, check passed" and "| better |" in body,
                  f"{result!r} {body}")
     # As many cases break as are mended: the gate's longer first line stays whole, in the comment and the summary.
     swapped = project.pull(fail=[f"case-{number:02d}" for number in range(20, 26)])
     result, line, body = shown(swapped, 523)
     summary = Path(project.base/"job-523-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
-    words = ("no clear change overall, but 6 cases broke, against a baseline that had itself got worse at "
-             f"{worse[:8]}, baseline 1 commit older than the base")
+    words = (f"no clear change overall, but 6 cases broke, against the baseline at {worse[:8]}, which had itself got "
+             "worse, baseline 1 commit older than the base")
     report.check("cases that broke while the average stayed are said in the first line",
                  line == f"### TallyLock (release): {words}, check passed" and "- `case-20`" in body
                  and summary.startswith(f"## TallyLock release check: passed, {words}.\n")
@@ -466,7 +466,8 @@ def own_states(report, action):
             ("open", "not_worse", "worse", "worse", two), ("worse", "open", "fine", "worse", one),
             (first, None, None, "first", None), (gone, None, None, "unknown", None),
             (first, "not_worse", "first", "first", two), (gone, "not_worse", "fine", "fine", two),
-            (gone, "not_worse", "unknown", "unknown", two), (gone, "open", "worse", "worse", two),
+            (gone, "not_worse", "unknown", "unknown", None), (gone, "open", "worse", "worse", two),
+            (gone, "open", "fine", "unknown", two),
             ("lock", None, None, "first", None), ("lock", "not_worse", "first", "first", two),
             ("lock", "worse", "fine", "worse", two), ("lock", "open", "fine", "unknown", two),
             ("not_compared", None, None, "unknown", one),
@@ -492,7 +493,7 @@ def disagree(report, venv):
     """One very bad run of the baseline hides three broken cases (N-8c of the gate's rule, its vector
     baseline-run-far-below)."""
     project = pulls.Project(WORK, "disagree", venv)
-    project.commit("the workflow, and a failed case costs nothing", edit=project.workflow, failed_cost=0)
+    tip = project.commit("the workflow, and a failed case costs nothing", edit=project.workflow, failed_cost=0)
     five = {"repeat": "5"}
     project.record(540, inputs=five, env={"FIXTURE_BAD_SEED": "3"})
     lower = project.pull(fail=SIX[:3])
@@ -527,7 +528,7 @@ def disagree(report, venv):
     check, done, line, body = told(543)
     report.check("when main is recorded again, the drop shows", check.code == 3 and check.outputs["reasons"]
                  == "claim_worse" and line
-                 == "### TallyLock (release): worse, against a baseline started by hand, check blocked"
+                 == f"### TallyLock (release): worse, against the baseline at {tip[:8]}, started by hand, check blocked"
                  and "The baseline is from run 540, attempt 2, started by hand." in body, f"{check!r} {done!r} {body}")
 
 
@@ -1053,25 +1054,29 @@ def pieces(report, venv):
         stopped = stop.code
     report.check("a job that never gets a quiet moment stops with exit 5", stopped == 5, str(stopped))
     at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "run": 7, "attempt": 1, "event": "push",
-          "state": "fine"}
+          "state": "fine", "against": other}
+    against, alone = "against the baseline at aaaaaaaa", {"state": "unknown", "against": None}
     for word, more, changed, expected in (
-            ("better", {}, [], "better"), ("better", {"state": "first"}, [], "better"),
-            ("better", {"state": "worse"}, [], "better, against a baseline that had itself got worse at aaaaaaaa"),
-            *((word, {"state": "worse"}, [], f"{word}, against a baseline that had itself got worse at aaaaaaaa")
-              for word in ("no clear change", "not enough runs", "worse than the anchor",
+            ("better", {}, [], "better"), ("better", {"state": "first", "against": None}, [], "better"),
+            *((word, {"state": "worse"}, [], f"{word}, {against}, which had itself got worse")
+              for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
                            "no clear change overall, but 2 cases broke")),
             ("no clear change", {"state": "worse", "behind": 1}, ["the lock"], "this pull request changes the check "
-             "itself, against a baseline that had itself got worse at aaaaaaaa, baseline 1 commit older than the base"),
+             f"itself, {against}, which had itself got worse, baseline 1 commit older than the base"),
             ("not compared", {"state": "worse"}, [], "not compared"),
-            *((word, {"state": "unknown"}, [], f"{word}, against a baseline that could not be compared itself at "
-               "aaaaaaaa") for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
-                                        "the baseline runs disagree with each other")),
+            *((word, {"state": "unknown"}, [], f"{word}, {against}, whose own comparison gave no clear answer")
+              for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
+                           "the baseline runs disagree with each other")),
+            ("better", alone, [], f"better, {against}, with no older one to compare it with"),
+            ("no clear change", {**alone, "attempt": 2}, [], f"no clear change, {against}, started by hand, with no "
+             "older one to compare it with"),
             ("worse", {"state": "worse"}, [], "worse"), ("worse", {"state": "unknown"}, [], "worse"),
-            ("worse", {"attempt": 2}, [], "worse, against a baseline started by hand"),
-            ("better", {"event": "workflow_dispatch"}, [], "better, against a baseline started by hand"),
-            ("no clear change", {"attempt": 2, "state": "worse"}, [], "no clear change, against a baseline started by "
-             "hand that had itself got worse at aaaaaaaa"),
-            ("not compared", {"attempt": 2, "state": "unknown"}, [], "not compared"),
+            ("worse", alone, [], "worse"),
+            ("worse", {"attempt": 2, "state": "worse"}, [], f"worse, {against}, started by hand"),
+            ("better", {"event": "workflow_dispatch"}, [], f"better, {against}, started by hand"),
+            ("no clear change", {"attempt": 2, "state": "worse"}, [], f"no clear change, {against}, started by hand, "
+             "which had itself got worse"),
+            ("not compared", {**alone, "attempt": 2}, [], "not compared"),
             *((word, {}, ["the lock"], f"{word}, and this pull request changes the check itself")
               for word in ("a real drop, inside your tolerance", "the runs disagree with each other", "not compared",
                            "the baseline runs disagree with each other", "not enough runs", "the cost is not known")),

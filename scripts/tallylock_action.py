@@ -1453,10 +1453,10 @@ def read_baseline(st, policy, name, tallylock, data, run, number):
             and all(report["context"].get(key) == wanted for key, wanted in own.items())
             and re.fullmatch(r"[1-9][0-9]{0,8}", attempt)):
         raise refused_baseline()
-    state = ((report.get("action") or {}).get("branch_state") or {}).get("state")
+    said = (report.get("action") or {}).get("branch_state") or {}
     return {"kind": "branch", "branch": run["head_branch"], "commit": run["head_sha"], "run": run["id"],
             "event": run["event"], "attempt": int(attempt), "file": str(path), "sha256": sha256_file(path),
-            "state": state if state in OWN_STATES else "unknown"}
+            "state": said["state"] if said.get("state") in OWN_STATES else "unknown", "against": said.get("commit")}
 
 
 def artifact_files(data, name):
@@ -2061,7 +2061,9 @@ def push_state(st, data, context):
         state = theirs
     else:
         state = found[0] or ("unknown" if older and older.get("reason") else "first")
-    commit = ((older if found[0] == state else same) or {}).get("commit")
+    # No commit stands for an "unknown" that no comparison gave: there was no older baseline to compare this run with.
+    source = None if state == "unknown" and "unknown" not in found else older if found[0] == state else same
+    commit = (source or {}).get("commit")
     if commit:
         st.update(own=[state, commit])
     if found == [None, None] and older and older["kind"] == "branch":
@@ -2135,7 +2137,8 @@ def old_lock_blocks(raw, baseline, changed):
 
 
 # What a branch baseline said of itself when it was recorded, when that was not good.
-DOUBTS = {"worse": "had itself got worse", "unknown": "could not be compared itself"}
+DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
+          "unknown": ", whose own comparison gave no clear answer"}
 
 
 def headline(word, baseline, changed):
@@ -2147,10 +2150,10 @@ def headline(word, baseline, changed):
         text = f"{'' if good else word + ', and '}this pull request changes the check itself"
         text += f", and {good.group(1)}" if good and good.group(1) else ""
     if word not in ("not compared", "no answer"):
-        doubt = None if word == "worse" else DOUBTS.get(baseline.get("state"))
-        limits = " started by hand" * by_hand(baseline) + (
-            f" that {doubt} at {baseline['commit'][:8]}" if doubt else "")
-        text += f", against a baseline{limits}" if limits else ""
+        state = baseline.get("state")
+        state = "alone" if state == "unknown" and not baseline.get("against") else state
+        limits = ", started by hand" * by_hand(baseline) + (DOUBTS.get(state, "") if word != "worse" else "")
+        text += f", against the baseline at {baseline['commit'][:8]}{limits}" if limits else ""
     behind = baseline.get("behind")
     return text + (f", baseline {counted(behind, 'commit')} older than the base" if behind else "")
 
@@ -2164,11 +2167,11 @@ def passed_over(baseline):
     """Why a newer run by hand is not the baseline, as a list of at most one sentence for a summary or a comment."""
     item = baseline.get("passed_over")
     return [f"A newer baseline was passed over: {run_words(item)}, at {item['commit'][:8]}. It was started by hand and "
-            f"{DOUBTS[item['state']]}. So this check used the nearest older one that a push or the schedule recorded. "
-            "The next push or scheduled run on the base branch gives a new baseline. A manual run or another re-run "
-            "does not help while the base branch is worse than that older one. If this check stops every merge until "
-            "then, wait for the scheduled run, push to the base branch directly, or take this check off the required "
-            "ones for one merge."] if item else []
+            f"{'had itself' if item['state'] == 'worse' else 'may itself have'} got worse. So this check used the "
+            "nearest older one that a push or the schedule recorded. The next push or scheduled run on the base branch "
+            "gives a new baseline. A manual run or another re-run does not help while the base branch is worse than "
+            "that older one. If this check stops every merge until then, wait for the scheduled run, push to the base "
+            "branch directly, or take this check off the required ones for one merge."] if item else []
 
 
 def action_verdict(raw, blocks, summary, baseline, changed=(), own=None):

@@ -367,7 +367,8 @@ def runs(report, venv):
     result = project.check(project.pull_event(topic, 183))
     line = result.summary.splitlines()[0]
     report.check("better than such a baseline is said with that limit", line == "## TallyLock release check: passed, "
-                 f"better, against a baseline that could not be compared itself at {better[:8]}.", f"{result!r} {line}")
+                 f"better, against the baseline at {better[:8]}, with no older one to compare it with.",
+                 f"{result!r} {line}")
 
     # 120 newer runs without an artifact on the way, most of them of commits that are not on main.
     project.record(190)
@@ -438,11 +439,12 @@ def order(report, venv):
     result, at, line = used(165)
     report.check("without one of those, a manual run that did not get worse is used, and the first line says so",
                  at[0] == 151 and result.code == 3 and line
-                 == "## TallyLock release check: blocked, worse, against a baseline started by hand.", f"{at} {line}")
+                 == f"## TallyLock release check: blocked, worse, against the baseline at {tip[:8]}, started by hand.",
+                 f"{at} {line}")
 
     # Only a run that got worse is left. Every answer but worse says so.
     project.forget(151)
-    limit = f"against a baseline started by hand that had itself got worse at {tip[:8]}"
+    limit = f"against the baseline at {tip[:8]}, started by hand, which had itself got worse"
     result, at, line = used(166)
     ok = (result.code == 0 and at == (150, 1, "workflow_dispatch", "worse")
           and line == f"## TallyLock release check: passed, no clear change, {limit}.")
@@ -468,7 +470,8 @@ def order(report, venv):
     project.forget(170)
     result, at, line = used(172)
     ok = (gate_report(monthly)["action"]["branch_state"] == {"state": "worse", "commit": worse}
-          and at == (171, 1, "schedule", "worse") and f"got worse at {worse[:8]}." in line)
+          and at == (171, 1, "schedule", "worse")
+          and line.endswith(f", against the baseline at {worse[:8]}, which had itself got worse."))
     report.check("a repeated run of a commit that got worse keeps that state", ok, f"{at} {line}")
 
     # A push that got worse on a bad day, and a good manual run after it.
@@ -563,13 +566,14 @@ def hand(report, venv):
     result, at, line, body = told(232)
     report.check("a manual run without a clear answer of its own gives way too", result.code == 3 and at["run"] == 210
                  and at["passed_over"] == passed_over(221, 1, "unknown")
-                 and "started by hand and could not be compared itself." in body, f"{result!r} {at} {line}")
+                 and f"passed over: run 221, at {tip[:8]}. It was started by hand and may itself have got worse. So"
+                 in body, f"{result!r} {at} {line} {body}")
     for number, state in ((233, "fine"), (234, "first")):
         said(state)
         result, at, line, body = told(number)
         report.check(f"one that is {state} is used, and the first line says that it was started by hand", at["run"]
                      == 221 and "passed_over" not in at and line == "## TallyLock release check: passed, no clear "
-                     "change, against a baseline started by hand.", f"{result!r} {at} {line}")
+                     f"change, against the baseline at {tip[:8]}, started by hand.", f"{result!r} {at} {line}")
 
     # No automatic run is left before it. An older one by hand does not count.
     said("worse")
@@ -577,8 +581,8 @@ def hand(report, venv):
     project.record(211, event="workflow_dispatch", sha=older)
     result, at, line, body = told(235)
     report.check("without an older automatic run it is used, with both limits in the first line", at["run"] == 221
-                 and result.code == 0 and line == "## TallyLock release check: passed, no clear change, against a "
-                 f"baseline started by hand that had itself got worse at {tip[:8]}.", f"{result!r} {at} {line}")
+                 and result.code == 0 and line == "## TallyLock release check: passed, no clear change, against the "
+                 f"baseline at {tip[:8]}, started by hand, which had itself got worse.", f"{result!r} {at} {line}")
 
 
 def far(report, venv):
@@ -776,8 +780,8 @@ def weak(report, venv):
     result = project.check(project.pull_event(topic, 302))
     line = result.summary.splitlines()[0]
     report.check("a pull request that repairs it is better, against a baseline that had itself got worse", result.code
-                 == 0 and line == "## TallyLock release check: passed, better, against a baseline that had itself got "
-                                  f"worse at {worse[:8]}.", f"{result!r} {line}")
+                 == 0 and line == f"## TallyLock release check: passed, better, against the baseline at {worse[:8]}, "
+                                  "which had itself got worse.", f"{result!r} {line}")
 
     # One very bad run of the baseline hides three broken cases, so nobody knows whether this push got worse.
     project = pulls.Project(WORK, "disagree", venv)
@@ -793,8 +797,8 @@ def weak(report, venv):
     result = project.check(project.pull_event(project.pull(fail=[]), 312), five)
     line = result.summary.splitlines()[0]
     report.check("and a pull request that is better than it says so", result.code == 0 and line
-                 == "## TallyLock release check: passed, better, against a baseline that could not be compared itself "
-                    f"at {lower[:8]}.", f"{result!r} {line}")
+                 == f"## TallyLock release check: passed, better, against the baseline at {lower[:8]}, whose own "
+                    "comparison gave no clear answer.", f"{result!r} {line}")
 
 
 def own(report, venv):
@@ -1165,8 +1169,8 @@ def removed(report, venv):
     result, line, body = told(other, 830)
     report.check("a second attempt of that run is a first baseline too, and the first line says by hand",
                  gate_report(again)["action"]["branch_state"]["state"] == "first" and result.code == 0 and line
-                 == "## TallyLock release check: passed, no clear change, against a baseline started by hand.",
-                 f"{again!r} {result!r} {line}")
+                 == f"## TallyLock release check: passed, no clear change, against the baseline at {merged[:8]}, "
+                    "started by hand.", f"{again!r} {result!r} {line}")
     project.commit("the next change", edit=lambda: note.write_text("the next change\n"))
     state = gate_report(project.record(831))["action"]["branch_state"]
     report.check("and the next run of main is compared with it", state == {"state": "fine", "commit": merged},
