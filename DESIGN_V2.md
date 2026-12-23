@@ -46,7 +46,9 @@ Releases keep the store, and v1's rules for it. New: the history check reads git
 
 `require-timestamp` is `auto` by default: a timestamp is required for a release, and not with `baseline: branch`, on a pull request or in a merge queue. There GitHub's own record says which run made a receipt and when, and nothing that the check decides depends on the timestamp. With `true`, an outage of both services would block every pull request. When the timestamp is missing, the job summary says so. The comment does not, because it changes nothing there. The receipt file of a release leaves GitHub and has to show when its runs were made, so it keeps v1's rule. `attach` takes a tag by hand, so it refuses pull requests and merge queues, and `auto` always asks it for a timestamp.
 
-One service is enough. When none answered, `tallylock refresh` asks again after 10, 30 and 90 seconds, always the same services. v1 left out `--tsa` there, so it asked TallyLock's own two services whatever `tsa-urls` said, and it waited until every service had answered.
+The check asks the services after the runs, with `tallylock refresh`, for one hash: that of the newest ledger head, which covers every run before it. `tallylock run` does not ask here. `--no-anchor`, this action's default, also keeps it from asking timestamp services, even those given with `--tsa`. For such a plan `refresh` sends nothing to OpenTimestamps. With `anchor: true` the run itself asks the calendars and the services, for every run.
+
+One answer is enough. When a timestamp is required and none came, `refresh` asks the same services again after 10, 30 and 90 seconds. Otherwise there is one try in all, and the check goes on. A try takes about 2 seconds when both services answer. TallyLock gives up on a silent one after 30 seconds, also when the other has answered. When nobody could be asked, because TallyLock refuses the list in `tsa-urls`, the summary says that and does not blame the services. v1 waited 10 seconds before it asked, and left out `--tsa`, so without `anchor: true` it asked TallyLock's own two services whatever `tsa-urls` said.
 
 ## Runs that do not count
 
@@ -90,7 +92,7 @@ Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is l
 | Someone publishes a weak release as anchor | The same people. Immutable releases keep an old receipt from being replaced; the anchor only ever adds a second comparison |
 | Forks | Read-only token: the same text goes to the job summary and the job succeeds. `pull_request_target` is refused |
 | Private repositories | Read with the job's token; the comment goes only where the pull request is readable |
-| A timestamp service is down | One of two is enough. Without both, a pull request goes on and its summary says so, and a release blocks |
+| A timestamp service is down | One of two is enough. Without both, a pull request goes on after one try and its summary says so, and a release blocks |
 | API errors, stalls | Reads three times, 5 and 15 seconds apart; a time limit on every command |
 
 ## Not defended
@@ -111,7 +113,7 @@ What the first live run of v2 showed on GitHub (2026-12-22), where the design de
 - After two attempts of a run, GitHub lists one artifact of a name: that of the newest attempt (T-P12, T-P16, T-P17). It is in the list as soon as the run is done.
 - Attempt 2 of a push run cannot see what attempt 1 recorded. In T-P16 it found nothing to compare with and called itself `unknown`. So it cannot count like attempt 1 when it is as good. Decided: a run that was started again counts as started by hand, and the comment and the README say what to do (F2 of review r5).
 - GitHub starts a manual run of a workflow that is only on the base branch, through its API, although its documentation asks for the file on the default branch (T-P14). So a missing baseline can be made again there too.
-- GitHub started no scheduled run of the demo repository within 90 minutes, two times (T-P15). A third try waits longer. Until it passes, a baseline from a scheduled run is tested offline only.
+- GitHub started no scheduled run of the demo repository in three tries of 90 minutes and more (T-P15). Until that case passes, a baseline from a scheduled run is tested offline only.
 
 ## Review r1
 

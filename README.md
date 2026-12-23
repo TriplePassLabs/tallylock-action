@@ -8,7 +8,7 @@ What it costs, and what leaves the runner:
 
 - **Your model bill.** The eval runs 5 times for each push to a pull request and each push to `main`, each time somebody edits a pull request's title or text, and once a month. [Fewer runs](#how-many-cases-and-runs) are possible.
 - **No fee, no account.** The action is free. In a private repository, GitHub counts the minutes that the runs take.
-- **A hash, never your data.** Two public timestamp services get a hash of each run. The names and results of your cases are in your repository's artifacts, for everybody who can read the repository.
+- **A hash, never your data.** Two public timestamp services get one hash per check. The names and results of your cases are in your repository's artifacts, for everybody who can read the repository.
 
 ## Check every pull request
 
@@ -334,8 +334,8 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - Results identical to an earlier run's are a note, not a warning, unless you set `on-identical`.
 - TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
 - New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
-- `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when the timestamp services do not answer.
-- Fixed: when a timestamp was missing, v1 asked TallyLock's own two services again, even if `tsa-urls` named others. It also waited for every service, although one timestamp is enough.
+- `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when no service answers.
+- Fixed: v1 used `tsa-urls` only with `anchor: true`, and otherwise asked TallyLock's own two services. It also waited 10 seconds before it asked.
 - A check of a pull request no longer reads the ledger store. The store is for releases.
 - `baseline` is `release` by default. It means the same as v1's `release:previous`, which still works.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
@@ -361,7 +361,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 5. The baseline is found (see [Baselines](#baselines)).
 6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` a commit may only add files and append lines to a ledger, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan in the store. TallyLock checks and merges the stored plans of this commit, and copies the others as they are. Pull requests, merge queues and `baseline: branch` skip this step.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
-8. Where a timestamp is required and no service gave one, the same services are asked again up to three times. One timestamp is enough.
+8. The timestamp services get the hash of the newest ledger head. One timestamp is enough. Where one is required and none came, they are asked again after 10, 30 and 90 seconds.
 9. The receipt file is exported, never with outputs, and verified.
 10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
