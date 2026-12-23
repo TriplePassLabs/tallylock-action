@@ -1106,7 +1106,8 @@ def pieces(report, venv):
     for answer in ("worse than the anchor", "not enough runs", "the cost is not known", "the runs disagree with each "
                    "other", "the baseline runs disagree with each other", "the anchor runs disagree with each other",
                    "a real drop, inside your tolerance", "better overall, but 1 case broke",
-                   "no clear change overall, but 12 cases now always need a human"):
+                   "no clear change overall, but 12 cases now always need a human",
+                   "better overall, but 1 case has no result", "no clear change overall, but 2 cases have no result"):
         for ending, heading in (("passed", "passed"), ("blocked", "blocked")):
             text = f"### TallyLock (release): {answer}, check {ending}\n\nThe text.\n"
             shown = action.HEADING.match(f"## TallyLock release check: {heading}, {answer}.")
@@ -1241,6 +1242,8 @@ def pieces(report, venv):
             ("no clear change", {"behind": 3}, [], "no clear change, baseline 3 commits older than the base"),
             ("no clear change overall, but 1 case broke", {}, ["the lock"],
              "this pull request changes the check itself, and 1 case broke"),
+            ("better overall, but 2 cases have no result", {}, ["the lock"],
+             "this pull request changes the check itself, and 2 cases have no result"),
             ("better", {"state": "fine"}, ["the lock"], "this pull request changes the check itself"),
             ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself"),
             ("worse than the anchor", {}, ["the lock"],

@@ -1117,8 +1117,12 @@ def removed(report, venv):
         project.make_lock()
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(before[:-6]))), 821)
-    report.check("cases that the lock names and the results do not hold count as not passed", result.code == 3
-                 and result.outputs["pass-rate"] == "worse" and "`case-30`" in body, f"{result!r} {body}")
+    absent = ("6 cases have no result in any candidate run. Were they taken out of the eval? Then write a new lock.",
+              "- `case-30`: no result in any candidate run\n")
+    report.check("cases that the lock names and the results do not hold count as not passed, and are told from cases "
+                 "that failed", result.code == 3 and result.outputs["pass-rate"] == "worse" and all(
+                     text.count(words) == 1 for words in absent for text in (result.summary.replace("\\", ""), body)),
+                 f"{result!r} {result.summary[:900]} {body}")
     changed = "not compared, and this pull request changes the check itself"
     gone = "The lock changed since the baseline (1 case is gone), so nothing was compared."
     named = "Case that is gone since the baseline (1):\n"
