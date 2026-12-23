@@ -180,7 +180,7 @@ A pull request can make its own eval easier, and the numbers do not show that. T
             evals/prompts/judge*.txt
 ```
 
-The first line then says "this pull request may change how answers are counted". `*` stands for any characters within one folder, `**` goes through folders, and a folder stands for every file in it.
+The first line then says "this pull request may change how answers are counted". `*` stays within one folder, `**` does not, and a folder stands for every file in it. Git sees a submodule, and a link to a folder, as one path. So name the submodule itself, and for a link the real path of the file.
 
 ### How many cases and runs
 
@@ -505,7 +505,7 @@ All inputs are strings.
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
 | `dataset` | (empty) | The file with your cases or their checks, passed as `--dataset`, so a change of it shows: a warning with a lock, a block with a plain score |
-| `check-files` | (empty) | [Files that decide how answers are counted](#files-that-decide-how-answers-are-counted), such as a grader, one on each line: a path, a folder, or a pattern with `*` and `**`. When a pull request changes one, the first line says so |
+| `check-files` | (empty) | [Files that decide how answers are counted](#files-that-decide-how-answers-are-counted), such as a grader, one on each line: a path, a folder, or a pattern with `*` and `**` |
 | `max-attempts` | (empty) | Passed as `--max-attempts`: the most runs that one plan may record (part of the plan identity). Empty means the value of `repeat`, so that the receipt file shows that no run is missing. It means 100 where a later check can add runs, as for [a release with the ledger store](#releases), and for `import` without `command` |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
@@ -570,7 +570,7 @@ Reason codes the action adds itself (the rest come from `tallylock gate`): `base
 | `check-result` | (empty) | Required: `${{ needs.check.result }}`, where `check` is the job that ran the check. Without it the comment could say that a failed check passed |
 | `lock` | (empty) | Same value as the check, so that a pull request that changes the lock is named. Give this or `score-direction` |
 | `dataset` | (empty) | Same value as the check, so that a pull request that changes the test set is named |
-| `check-files` | (empty) | Same value as the check, so that a pull request that changes one of these files is named |
+| `check-files` | (empty) | Same value as the check. Without it, the comment does not name a changed file |
 | `tallylock-version` | (empty) | As for the check |
 | `baseline` | `release` | Same value as the check |
 | `baseline-prereleases` | `false` | Same value as the check |

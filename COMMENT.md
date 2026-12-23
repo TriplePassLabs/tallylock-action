@@ -17,7 +17,7 @@ Red stops the merge only if this repository requires the check. If it does not, 
 - **better**: something improved by more than chance explains, and no average got worse by more than this project allows. Single cases can still break. The first line then says so, and the comment names them.
 - **not enough runs**: the check was too weak to tell. That does not mean that something got worse. Whoever looks after the check can raise the number of runs, or add cases.
 - **not compared**: there was nothing to compare with, or the set of cases itself changed. The comment says which, and what to do.
-- **no answer**: the check stopped before it had a result. Open its log, then run it again.
+- **no answer**: a job stopped before it had a result. Open the log that the comment names, then run it again.
 
 With the usual setup, every new commit runs the check again, and the comment changes in place. It keeps count of earlier red answers.
 
@@ -34,7 +34,7 @@ An AI does not answer the same way each time. The same version can pass 97 of 10
 
 ## Look at the runs yourself
 
-Every run is in a receipt file. Open the line that starts with "More" in the comment, and download the file while you are signed in to GitHub. Then open it on [the check page](https://triplepasslabs.com/tallylock/verify/). It shows each run and says whether the file still fits together. The page uploads nothing.
+Every run is in a receipt file. The comment links to it, mostly under the line that starts with "More". Download the file while you are signed in to GitHub. Then open it on [the check page](https://triplepasslabs.com/tallylock/verify/). It shows each run and says whether the file still fits together. The page uploads nothing.
 
 <details><summary>Every first line, and whether it is red or green</summary>
 
@@ -52,9 +52,9 @@ Every run is in a receipt file. Open the line that starts with "More" in the com
 | not enough runs | This check might not have noticed if cases had broken outright | red, unless an option allows it |
 | the cost is not known | Some tasks have no recorded cost, or no run finished a task | red, unless `allow-unknown: cost` |
 | not compared | There was nothing to compare with, and the comment says why | red, except where the check is new, and with `on-lock-change: accept` |
-| no answer | The check left no receipt file | red |
+| no answer | The check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open | red, or green when only the comment has no answer |
 
-"But this check is red for another reason" means that this answer is not why the check failed. The comment names the reason, or says that only the check's log has it. "Worse, but this check is green" means that the comment and the check do not agree: the comment makes the comparison again, in a clean job. Find out why before you merge.
+"But this check is red for another reason" means that this answer is not why the check failed, and the comment names the reason. When it says only "but this check is red", the comment could not find the reason: open the check's log. "Worse, but this check is green" means that the comment and the check do not agree: the comment makes the comparison again, in a clean job. Find out why before you merge.
 
 In the log, "exit code 3" does not mean that the check crashed. It means that the check found a reason to fail.
 

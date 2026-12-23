@@ -359,7 +359,7 @@ def review(report, venv):
         return done, visible(body).splitlines()[0] if body else "", body
     project.check(project.pull_event(topic, 507))
     result, line, body = ended("failure", 507)
-    ok = (line == "### TallyLock: no clear change, but this check is red for another reason"
+    ok = (line == "### TallyLock: no clear change, but this check is red"
           and "GitHub says that the check job ended as failure, and this comparison does not show why." in body
           and result.outputs["verdict"] == "blocked"
           and f" edited=0; 507.1 {topic.head} blocked no-clear-change -->\n<!-- tallylock-action bases: 507.1 main -->"
@@ -1340,11 +1340,14 @@ def first_lines(report, action):
     missing = [row for row in rows if f"\n| {row} " not in page] + [part for part in parts if part not in page.lower()]
     report.check("COMMENT.md has a row for every first line, and says what each of its other parts means", not missing,
                  str(missing))
+    row = re.search(r"^\| no answer \|.*\|(.*)\|$", page, re.M).group(1)
+    report.check("COMMENT.md says that a check can be green although its comment has no answer", "red" in row
+                 and "green" in row, row)
     case, own = broke[0], "this pull request changes the check itself"
     for word, verdict, result, end in (
-            ("better", "pass", "failure", "but this check is red for another reason"),
-            ("not compared", "pass", "failure", "but this check is red for another reason"),
-            (case, "pass", "failure", "and this check is red for another reason"),
+            ("better", "pass", "failure", "but this check is red"),
+            ("not compared", "pass", "failure", "but this check is red"),
+            (case, "pass", "failure", "and this check is red"),
             ("better", "pass", "cancelled", "but this check was cancelled"),
             ("better", "pass", "skipped", "but this check was skipped"),
             ("worse", "blocked", "success", "but this check is green"),
@@ -1358,10 +1361,9 @@ def first_lines(report, action):
             (own, "pass", "success", "and this check is green"), (own, "blocked", "failure", "and this check is red"),
             (own, "pass", "failure", "and this check is red"), (own, "blocked", "success", "and this check is green"),
             (own, "pass", "cancelled", "and this check was cancelled")):
-        # The gate said "so" of its own verdict. That counts only when the check ended the same way.
-        found = {action.ending(word, verdict, result, *said) for said in ((), ("so", None))}
-        if (verdict, result) == ("blocked", "failure"):
-            found.add(action.ending(word, verdict, result, "but", other))
+        # What the gate said of its own verdict counts only when the check ended the same way. An option that only the
+        # check job has can be the reason, so another one is never claimed here.
+        found = {action.ending(word, verdict, result, *said) for said in ((), ("so", None), ("but", other))}
         report.check(f"{word!r}, {verdict} here, and the check job's result is {result}: {end}", found == {end},
                      str(found))
     new, old = "### TallyLock{}: worse, so the check fails\n", "### TallyLock ({}): worse, check blocked\n"
@@ -1583,6 +1585,7 @@ def changed_files(report, action):
     for case, candidate, baseline, changed, counting, files in (
             ("an older baseline", tested, first, names, [], [grader, run]),
             ("no baseline", tested, None, names, [], [run]),
+            ("a baseline whose commit is not here", tested, "f" * 40, names, [], [run]),
             ("the baseline that it starts from", tested, base, names, [], [run]),
             ("an older baseline, whose file it brings back", reverted, first, [], [], [grader]),
             ("an older baseline, which it brings back whole", restored, first, [], [grader[0]], []),
@@ -1594,6 +1597,42 @@ def changed_files(report, action):
                                 {"commit": first}, command, repo)
     report.check("a file of check-files is named once, and one that has words of its own keeps them", found == {
         "changed": names, "counting": ["evals/run.py"], "eval_files": [], "lost": []}, str(found))
+    # The comment job has to fetch the baseline's commit. Only a line that warns needs it, so nothing stops without it.
+    real, asked, found = action.fetch_commits, [], []
+
+    def refused(*args):
+        asked.append(args)
+        raise action.Stop(5, None, "Could not fetch.")
+    try:
+        for action.fetch_commits in (refused, lambda *args: asked.append(args)):
+            found.append(action.what_changed(inp, base, tested, {"commit": first}, command, repo, "a token")[
+                "eval_files"])
+        action.what_changed(inp, base, tested, {"commit": base}, command, repo, "a token")
+        action.what_changed(inp, base, tested, {"commit": first}, command, repo)
+    finally:
+        action.fetch_commits = real
+    report.check("a comment job that cannot fetch the baseline's commit leaves out what changed after it", found == [
+        [run], [grader, run]] and asked == [(repo, [f"{first}:refs/tallylock/baseline"], "a token", "--depth=1",
+                                             "--filter=blob:none")] * 2, f"{found} {asked}")
+    # check-files in the check's step alone. Only the text of the workflow file can show that.
+    here, folder = Path.cwd(), WORK/"flow"
+    (folder/".github"/"workflows").mkdir(parents=True, exist_ok=True)
+    flow = folder/".github"/"workflows"/"a.yml"
+    files, comment = "      check-files: evals/grader.py\n", "  - uses: TriplePassLabs/tallylock-action/comment@v2\n"
+    os.environ["GITHUB_WORKFLOW_REF"], found = "owner/demo/.github/workflows/a.yml@refs/heads/main", []
+    try:
+        os.chdir(folder)
+        for text in (files + comment, files + comment + files, files, comment, f"#{files}{files}#{comment}",
+                     f"{files}{comment}    with: *same\n", None):
+            flow.write_text(text) if text else flow.unlink()
+            found.append(action.comment_lacks_files({"check_files": ["evals/grader.py"]}))
+        flow.write_text(files + comment)
+        found.append(action.comment_lacks_files({"check_files": []}))
+    finally:
+        os.chdir(here)
+        del os.environ["GITHUB_WORKFLOW_REF"]
+    report.check("a workflow file that gives check-files to the check alone is noticed", found == [
+        True, False, False, False, False, False, False, False], str(found))
     # How many runs a plan allows when nobody says it: a folder with a plan of this commit, or with one that cannot be
     # read, may have a later check that goes on with it.
     here, plan = Path.cwd(), WORK/"folder"/".tallylock"/"plans"/"one"/"manifest.json"

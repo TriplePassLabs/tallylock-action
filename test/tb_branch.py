@@ -888,13 +888,20 @@ def own(report, venv):
     project = pulls.Project(WORK, "own", venv)
     base = project.commit("the workflow", edit=project.workflow)
     project.record(400)
-    event = project.pull_event(project.pull(edit=lambda: project.workflow("name: Mine\n")), 401)
-    result = project.check(event)
+    mine = ("name: Mine\njobs:\n  check:\n    with:\n      check-files: evals/none.py\n  comment:\n    steps:\n"
+            "      - uses: TriplePassLabs/tallylock-action/comment@v2\n")
+    event = project.pull_event(project.pull(edit=lambda: project.workflow(mine)), 401)
+    result = project.check(event, {"check-files": "evals/none.py"})
     line = result.summary.splitlines()[0]
     ok = (result.code == 0 and line.endswith("passed, this pull request changes the check itself.")
           and "- This pull request changes the workflow file. Look at that change first: it" in result.summary
           and gate_report(result)["action"]["changes_check"] == ["the workflow file"])
     report.check("a changed workflow file is named in place of no clear change", ok, f"{result!r} {line}")
+    alone = "`check-files` stands only once in this workflow file. If its `comment` step belongs to this check, give it"
+    report.check("check-files for the check alone: a warning on the page of the run, and the summary says it",
+                 result.summary.count(f"\n- {alone} the same value.") == 1 and sum(
+                     alone.replace("`", "") in line for line in h.commands(result.log)
+                     if line.startswith("::warning ")) == 1, f"{result.summary} {result.log[-2000:]}")
     result = project.check(project.pull_event(project.pull(edit=lambda: project.make_lock("mine")), 402))
     report.check("a changed lock is named", "the lock" in gate_report(result)["action"]["changes_check"],
                  repr(result))

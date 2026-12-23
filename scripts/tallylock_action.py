@@ -179,7 +179,8 @@ SENTENCES = {
     "ledger_conflict": "What this run recorded does not fit the ledger store: a stored line or file would change.",
     "baseline_not_in_store": "The ledger store does not hold the runs of the baseline as its receipt file shows "
                              "them.",
-    "ledger_store_missing": "There is a baseline, but the ledger store branch is gone.",
+    "ledger_store_missing": "There is a baseline, but this repository has no ledger store branch of that name. It was "
+                            "deleted, or the earlier checks did not store their runs in it.",
     "replay_prior_unavailable": "The ledger store has no hash of an earlier run's results file, so a copied file "
                                 "would not be noticed. Nothing was recorded.",
     "checkout_mismatch": "The checkout is not the commit that this check is for.",
@@ -238,6 +239,9 @@ NOTES = {
     "branch_not_found": "GitHub holds no baseline of the base branch that can be used, and on-no-baseline is pass, so "
                         "nothing was compared.",
     "branch_first": "The next run of this workflow on the base branch records its first baseline.",
+    "check_files_once": "`check-files` stands only once in this workflow file. If its `comment` step belongs to this "
+                        "check, give it the same value. Without it, the comment does not say when one of these files "
+                        "changes.",
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
                         "was read.",
 }
@@ -873,6 +877,8 @@ def check_pre(st):
     st.update(inputs=inp)
     if inp.get("branch_push"):
         st.note("branch_push")
+    if comment_lacks_files(inp):
+        st.note("check_files_once")
     if env("GITHUB_EVENT_NAME") in MERGES:
         st.update(pull=pull_facts())
     if inp["baseline"] == "branch":
@@ -1224,6 +1230,18 @@ def workflow_path():
     return path if re.fullmatch(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml", path) else None
 
 
+def comment_lacks_files(inp):
+    """Whether this workflow file gives check-files to one step only, and has a step that writes a comment. The comment
+    job cannot know what the check got, so the check looks, in the text of the file: without comment lines, and not in
+    one where an alias of YAML can stand for the inputs of a step."""
+    try:
+        text = re.sub(r"^\s*#.*$", "", Path(workflow_path() or "").read_text(encoding="utf-8"), flags=re.M)
+    except (OSError, ValueError):
+        return False
+    return bool(inp["check_files"]) and "tallylock-action/comment@" in text and ": *" not in text and len(
+        re.findall(r"^\s*check-files\s*:", text, re.M)) == 1
+
+
 def own_parts(inp):
     """The files of the check itself that have fixed words: {path: words}."""
     baseline = inp["baseline"][len("file:"):] if inp["baseline"].startswith("file:") else None
@@ -1260,14 +1278,19 @@ def named_by(command, paths):
     return [path for path in paths if path in named]
 
 
-def what_changed(inp, base, candidate, baseline, command, cwd=None):
+def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
     """What a pull request changes of its own check, for the state: changed holds fixed words. counting holds the files
     of check-files. eval_files holds the other files that the command names, and those of check-files that somebody else
     changed after the baseline: [path, whether this pull request changes it]. lost holds the lines of check-files that
-    name no file."""
+    name no file. token: that of the comment job, which has to fetch the baseline's commit first."""
     own = since = git_changes(base, candidate, cwd)
     if baseline.get("commit") not in (None, base):
-        since = git_changes(baseline["commit"], candidate, cwd)
+        try:
+            if token:
+                fetch_commits(cwd, [f"{baseline['commit']}:{OLD_REF}"], token, "--depth=1", "--filter=blob:none")
+            since = git_changes(baseline["commit"], candidate, cwd)
+        except Stop:
+            pass  # Only a line that warns needs that commit, and a clone does not always have it.
     parts, patterns = own_parts(inp), inp["check_files"]
     rest = sorted(path for path in since | own if path not in parts and not path.startswith(".github/"))
     counting = [path for path in matching(patterns, rest) if path in own]
@@ -1887,9 +1910,9 @@ def release_in_store(st, baseline, tip, tree):
 
 def most_runs(inp, candidate):
     """max-attempts when nobody set it: the runs of this one check, so that the receipt file shows that none is missing.
-    A plan stays open where a later check goes on with it: at this commit in the ledger store, or in a folder that has a
-    plan of this commit already. So does one for an export that was made outside TallyLock, because nobody knows how
-    many runs that eval had."""
+    A plan stays open when a later check can go on with it from the ledger store. So does one for an export that was
+    made outside TallyLock, because nobody knows how many runs that eval had. And when the folder has a plan of this
+    commit already, that plan is full, so this check needs another one: another limit makes it."""
     plans = Path(".tallylock")/"plans"
     begun = any((read_plan(plan/"manifest.json") or {}).get("head") in (None, candidate)
                 for plan in (plans.iterdir() if plans.is_dir() else ()))
@@ -2492,7 +2515,7 @@ def check_annotate(st):
     data = st.load()
     for code in block_codes(data, load_report(data)):
         annotate("error", sentence(code))
-    for key in UNCOUNTED:
+    for key in (*UNCOUNTED, "check_files_once"):
         if key in data.get("notes", []):
             annotate("warning", NOTES[key].replace("`", ""))
 
@@ -3117,9 +3140,7 @@ def comment_resolve(st):
             raise
         st.update(stopped=stop.reason)
         return
-    if baseline.get("commit") not in (None, base):
-        fetch_commits(trees, [f"{baseline['commit']}:{OLD_REF}"], token, "--depth=1", "--filter=blob:none")
-    st.update(baseline=baseline, anchor=anchor, **what_changed(inp, base, candidate, baseline, command, trees))
+    st.update(baseline=baseline, anchor=anchor, **what_changed(inp, base, candidate, baseline, command, trees, token))
 
 
 def answered_before(name, pull, token):
@@ -3301,7 +3322,7 @@ def ending(word, verdict, result, link="", other=""):
     if not (agree and link):
         good = "better|no clear change|a real (?:drop|rise)," if verdict == "pass" else "worse|the cost is not known"
         link = "so" if agree and re.match(good, word) else "but" if verdict == "pass" or result == "success" else "and"
-        other = " for another reason" if (verdict, result) == ("pass", "failure") else ""
+        other = ""
     if word.startswith("this pull request "):
         link, other = "and", ""
     elif ", but " in word:
