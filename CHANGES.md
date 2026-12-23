@@ -9,7 +9,7 @@ What is new in each version of the action. The tags `v1` and `v2` move, so pin t
 - [COMMENT.md](COMMENT.md) explains the comment to everybody who gets one, and every comment links to it.
 - New: `check-files` names files that decide how answers are counted, such as a grader. The first line says when a pull request changes one. Changed files that the check's command names are said at the end of the comment. Give `comment` the same value.
 - When you do not set `max-attempts`, a check now allows only its own runs, so its receipt file shows that none is missing. It was 100. [A release](README.md#releases) keeps 100 while the ledger store keeps its plan.
-- A `max-attempts` smaller than `repeat` is refused before the first run, not after the runs that you paid for.
+- A `max-attempts` smaller than `repeat` is refused before the first run, not after the runs that you paid for. When the plan of a release has room for some of the runs, a check makes those and answers. It stopped with exit code 2 after them.
 - Options that let more through than the default stand in a line of their own, "Looser than the default".
 - The reasons on the page of a red run are in plain words, and one line there says what exit code 3 means.
 

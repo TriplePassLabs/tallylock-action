@@ -831,14 +831,19 @@ def limit(report, venv):
             project.store(github)
         report.check(f"a release, {given or 'with the store'}, check {run_id - 909}: {held} of {allowed} runs",
                      result.code == code and receipt(result)[:2] == (held, allowed), f"{result!r} {receipt(result)}")
-    full = {"baseline": "none", "max-attempts": "3"}
-    first = project.check({**tag, "GITHUB_RUN_ID": "920"}, full)
-    project.store({**tag, "GITHUB_RUN_ID": "920"})
-    again = project.check({**tag, "GITHUB_RUN_ID": "921"}, full)
-    report.check("a release with max-attempts at the value of repeat is complete, and a second check of that commit "
-                 "says why it stops (exit 2)", first.code == 0 and receipt(first)[:2] == (3, 3) and again.code == 2
-                 and "This commit already has as many recorded runs as max-attempts allows" in again.log
-                 and again.outputs["verdict"] == "error", f"{first!r} {again!r} {again.log[-900:]}")
+    why = "This commit already has as many recorded runs as max-attempts allows"
+    for run_id, given, wanted in ((920, {"max-attempts": "3"}, [3, why]), (930, {"max-attempts": "5"}, [3, 5, why]),
+                                  (940, {"max-attempts": "1", "repeat": "1", "mode": "record"}, [1, why])):
+        found = []
+        for number in range(len(wanted)):
+            github = {**tag, "GITHUB_RUN_ID": str(run_id + number)}
+            result = project.check(github, {"baseline": "none", **given})
+            if result.code == 0:
+                project.store(github)
+            stopped = (result.code, result.outputs["verdict"]) == (2, "error") and why in result.log
+            found.append(why if stopped else receipt(result)[0] if result.code == 0 else result.log[-900:])
+        report.check(f"a release with {given}: each check makes the runs that fit, and the next one says why it stops "
+                     "(exit 2)", found == wanted, str(found))
 
 
 def weak(report, venv):

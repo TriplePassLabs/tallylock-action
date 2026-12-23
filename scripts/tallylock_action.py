@@ -1949,7 +1949,7 @@ def check_record(st):
         message = str(report.get("errors"))
         if "replay_prior_unavailable" in message:
             raise Stop(5, "replay_prior_unavailable", SENTENCES["replay_prior_unavailable"])
-        if "this plan has used all" in message:
+        if "this plan has used " in message:
             raise Stop(2, None, "This commit already has as many recorded runs as max-attempts allows, so the check "
                                 "stopped. Check a new commit. Or raise max-attempts: that starts a new plan, and the "
                                 "runs so far stay on record.")
