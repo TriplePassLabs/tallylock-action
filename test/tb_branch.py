@@ -769,6 +769,72 @@ def planted(report, venv):
                  f"{result!r}")
 
 
+def receipt(result):
+    """(the runs in the check's receipt file, the runs that its plan allows, the plan's ID)"""
+    doc = json.loads(Path(result.outputs["receipt"]).read_text())
+    return (len(doc["ledger"]), json.loads(doc["plan"])["metadata"]["tallylock_plan"]["max_attempts"],
+            doc["plan_id"])
+
+
+def limit(report, venv):
+    """How many runs a plan allows when nobody sets max-attempts (A5 of v2.1.3): those of the check, unless a later
+    check can go on with the plan."""
+    project = pulls.Project(WORK, "limit", venv)
+    project.commit("the workflow", edit=project.workflow)
+    main = project.record(900)
+    topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("a change\n"))
+    event = project.pull_event(topic, 901)
+    first, second = project.check(event), project.check(project.pull_event(topic, 901, attempt=2))
+    found = [receipt(item) for item in (main, first, second)]
+    report.check("a push and a pull request: the receipt file holds every run that its plan allows", all(
+        item[:2] == (3, 3) for item in found) and first.code == 0 and "holds all 3 attempts" in first.summary,
+        f"{main!r} {first!r} {found}")
+    report.check("a second attempt of the check is a plan of its own, and is complete too", len({
+        item[2] for item in found}) == 3, str(found))
+    given = project.check(project.pull_event(topic, 902), {"max-attempts": "7"})
+    report.check("a max-attempts that somebody set stays", receipt(given)[:2] == (3, 7), str(receipt(given)))
+
+    # Two checks in one job, with the same command and files: the folder has a plan of this commit when the second runs.
+    clone, runs = project.clone(topic.merge), []
+    for name in ("one", "two", "three"):
+        job = project.job(f"check-{name}", 903, 1, project.pull_event(topic, 903), None, venv)
+        runs.append(job.run("action.yml", clone, {
+            "tsa": "false", "repeat": "3", "baseline": "branch", **pulls.OFF, **pulls.LOCKED, "name": name,
+            "on-no-baseline": "pass"}))
+    report.check("a later check in the same job does not find a full plan", [item.code for item in runs] == [0, 0, 0]
+                 and [receipt(item)[:2] for item in runs] == [(3, 3), (3, 100), (6, 100)]
+                 and receipt(runs[1])[2] == receipt(runs[2])[2] != receipt(runs[0])[2],
+                 f"{runs} {[receipt(item) for item in runs]}")
+
+    # An eval that ran without TallyLock: nobody knows how many runs it had, so the plan does not say one.
+    clone, github = project.clone(topic.merge), project.push_event(904, sha=topic.merge)
+    h.sh([*h.COMMAND[:-1], "1"], cwd=clone)
+    result = project.job("check", 904, 1, github, None, venv).run("action.yml", clone, {
+        "tsa": "false", "mode": "record", "baseline": "none", "ledger-store": "none", "repeat": "1", **pulls.OFF,
+        **pulls.LOCKED, "command": ""})
+    report.check("an export that was made outside TallyLock does not count as every run", result.code == 0
+                 and receipt(result)[:2] == (1, 100), f"{result!r} {result.log[-900:]}")
+
+    # A release keeps its plan in the store, and a later check of the same commit goes on with it.
+    tag = project.push_event(910, ref="refs/heads/main")
+    for run_id, given, code, held, allowed in ((910, {}, 0, 3, 100), (911, {}, 0, 6, 100),
+                                               (912, {"ledger-store": "none"}, 0, 3, 3)):
+        github = {**tag, "GITHUB_RUN_ID": str(run_id)}
+        result = project.check(github, {"baseline": "none", **given})
+        if not given:
+            project.store(github)
+        report.check(f"a release, {given or 'with the store'}, check {run_id - 909}: {held} of {allowed} runs",
+                     result.code == code and receipt(result)[:2] == (held, allowed), f"{result!r} {receipt(result)}")
+    full = {"baseline": "none", "max-attempts": "3"}
+    first = project.check({**tag, "GITHUB_RUN_ID": "920"}, full)
+    project.store({**tag, "GITHUB_RUN_ID": "920"})
+    again = project.check({**tag, "GITHUB_RUN_ID": "921"}, full)
+    report.check("a release with max-attempts at the value of repeat is complete, and a second check of that commit "
+                 "says why it stops (exit 2)", first.code == 0 and receipt(first)[:2] == (3, 3) and again.code == 2
+                 and "This commit already has as many recorded runs as max-attempts allows" in again.log
+                 and again.outputs["verdict"] == "error", f"{first!r} {again!r} {again.log[-900:]}")
+
+
 def weak(report, venv):
     """A push that made the branch worse is a weak baseline (finding 6 of review r1)."""
     project = pulls.Project(WORK, "weak", venv)
@@ -1449,7 +1515,7 @@ def main():
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
-             "older": older, "empty": empty, "plain": plain, "many": many}
+             "older": older, "empty": empty, "plain": plain, "many": many, "limit": limit}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

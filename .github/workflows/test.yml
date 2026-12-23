@@ -142,7 +142,7 @@ jobs:
           - runs
           - order asks
           - hand steps
-          - far stamps empty
+          - far stamps empty limit
           - weak own forged many
           - history anchor plain
           - added removed older

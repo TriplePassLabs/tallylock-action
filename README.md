@@ -427,7 +427,9 @@ After a new run, run the check of the pull request again.
 
 Prereleases count for `release` only with `baseline-prereleases: true`. Two matching files on the chosen release is exit 2 `baseline_ambiguous`. With no baseline, the first release of a gate passes with a warning only when no release of any kind carries a receipt for this gate and no stored gate report for it passed. Otherwise it blocks under the default `on-no-baseline: first-only`.
 
-Set the same `max-attempts`, `configs` and `setup` in every workflow that records a gate `name`.
+Set the same `configs`, `setup` and `max-attempts` in every release workflow that records a gate `name`. A later check of the same commit then goes on with the same plan, and its new runs count together with the old ones.
+
+For that, the plan of a release allows 100 runs, so its receipt file says that later runs may have been left out. If you publish the file as proof, set `max-attempts` to the value of `repeat`. The file then shows that every run of its plan is in it. The price: when you check that commit again, for example after an outage of the timestamp services, the check stops with exit code 2. A new commit helps. A pull request needs none of this, because every check of one makes a plan of its own.
 
 With `require-immutable-baseline: auto` a mutable baseline release blocks when the repository has immutable releases on, and warns otherwise.
 
@@ -493,7 +495,7 @@ All inputs are strings.
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
 | `dataset` | (empty) | The file with your cases or their checks, passed as `--dataset`, so a change of it shows: a warning with a lock, a block with a plain score |
-| `max-attempts` | `100` | Passed as `--max-attempts`: the most runs that one plan may record, also when you run a release again (part of the plan identity) |
+| `max-attempts` | (empty) | Passed as `--max-attempts`: the most runs that one plan may record (part of the plan identity). Empty means the value of `repeat`, so that the receipt file shows that no run is missing. It means 100 where a later check can add runs, as for [a release with the ledger store](#releases), and for `import` without `command` |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
 | `on-no-baseline` | `first-only` | `block`, `first-only` or `pass` |

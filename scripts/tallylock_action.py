@@ -59,7 +59,7 @@ STAMPED = ("stamped", "unchanged")
 # Inputs of the check (action.yml) and their defaults. test/static_check.py keeps action.yml equal to this.
 CHECK_INPUTS = {
     "mode": "gate", "name": "release", "lock": "", "command": "", "import": "", "repeat": "5", "configs": "",
-    "setup": "", "dataset": "", "max-attempts": "100", "baseline": "release",
+    "setup": "", "dataset": "", "max-attempts": "", "baseline": "release",
     "baseline-prereleases": "false",
     "on-no-baseline": "first-only", "allow-unknown": "", "on-lock-change": "block", "on-tolerance-widen": "block",
     "max-failed-runs": "0", "on-identical": "", "require-timestamp": "auto",
@@ -92,6 +92,8 @@ ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "no
                  "sign-private-repository": "false"}
 COMMENT_INPUTS = {"name": "release", "check-result": "", "lock": "", "dataset": "", **POLICY_INPUTS,
                   "tallylock-version": ""}
+# The most runs of a plan that a later check may go on with, when nobody sets max-attempts.
+OPEN_PLAN = 100
 
 # One fixed sentence per reason code, for annotations and the fallback summary. Never text from a file.
 SENTENCES = {
@@ -626,9 +628,11 @@ def check_inputs():
     elif out["mode"] == "gate" and out["repeat"] < 3:
         raise Stop(2, None, "Input repeat must be at least 3 in gate mode: fewer runs cannot tell a bad day from a "
                             "bad version.")
-    if not re.fullmatch(r"[1-9][0-9]{0,5}", values["max-attempts"]):
+    if not re.fullmatch(r"(?:[1-9][0-9]{0,5})?", values["max-attempts"]):
         raise bad("max-attempts")
-    out["max_attempts"] = int(values["max-attempts"])
+    out["max_attempts"] = int(values["max-attempts"] or 0)
+    if out["command"] and 0 < out["max_attempts"] < out["repeat"]:
+        raise Stop(2, None, "Input max-attempts must be at least the value of repeat, or empty.")
     out.update(policy)
     out["on_earlier_blocked"] = choice(values, "on-earlier-blocked", ("warn", "block"))
     out["ledger_store_content"] = choice(values, "ledger-store-content", ("auto", "redacted", "full"))
@@ -1788,11 +1792,22 @@ def release_in_store(st, baseline, tip, tree):
             raise Stop(3, "baseline_not_in_store", SENTENCES["baseline_not_in_store"])
 
 
+def most_runs(inp, candidate):
+    """max-attempts when nobody set it: the runs of this one check, so that the receipt file shows that none is missing.
+    A plan stays open where a later check goes on with it: at this commit in the ledger store, or in a folder that has a
+    plan of this commit already. So does one for an export that was made outside TallyLock, because nobody knows how
+    many runs that eval had."""
+    plans = Path(".tallylock")/"plans"
+    begun = any((read_plan(plan/"manifest.json") or {}).get("head") in (None, candidate)
+                for plan in (plans.iterdir() if plans.is_dir() else ()))
+    return OPEN_PLAN if begun or uses_store(inp) or not inp["command"] else inp["repeat"]
+
+
 def check_record(st):
     data = st.load()
     inp = data["inputs"]
     tallylock = data["tallylock"]
-    flags = ["--max-attempts", str(inp["max_attempts"])]
+    flags = ["--max-attempts", str(inp["max_attempts"] or most_runs(inp, data["candidate"]))]
     # With anchor: true every run of the eval gets its own timestamps here. Otherwise the next step asks, once.
     flags += named_services(inp) if inp["tsa"] and inp["anchor"] else ["--no-tsa"]
     if not inp["anchor"]:
@@ -1837,9 +1852,13 @@ def check_record(st):
         raise Stop(5, None, "TallyLock wrote no run report.")
     plan_id = report.get("plan_id")
     if report.get("format") != RUN_FORMAT or not (isinstance(plan_id, str) and HEX64_RE.fullmatch(plan_id)):
-        message = str(report.get("message") or report.get("error") or "")
+        message = str(report.get("errors"))
         if "replay_prior_unavailable" in message:
             raise Stop(5, "replay_prior_unavailable", SENTENCES["replay_prior_unavailable"])
+        if "this plan has used all" in message:
+            raise Stop(2, None, "This commit already has as many recorded runs as max-attempts allows, so the check "
+                                "stopped. Check a new commit. Or raise max-attempts: that starts a new plan, and the "
+                                "runs so far stay on record.")
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
     st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report))
     if tampered:

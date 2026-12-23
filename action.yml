@@ -43,9 +43,9 @@ inputs:
     required: false
     default: ''
   max-attempts:
-    description: 'Passed as --max-attempts (part of the plan identity).'
+    description: 'Passed as --max-attempts: the most runs that one plan may record (part of the plan identity). Empty means the value of repeat, and 100 where a later check can add runs, as for a release with the ledger store.'
     required: false
-    default: '100'
+    default: ''
   baseline:
     description: 'release (the previous release), branch (what this workflow recorded on the pull request''s base branch), release:<tag>, file:<path> or none.'
     required: false
