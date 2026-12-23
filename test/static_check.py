@@ -181,6 +181,10 @@ if readme.exists():
           f"EVAL_TOOLS.md: its workflow is the README's, with other lines for the eval only ({gone} {new})")
     check(flow.count("OPENAI_API_KEY") == 3 and "change the three places" in pages["EVAL_TOOLS.md"]
           and flow.count("secrets.") == 2, "EVAL_TOOLS.md: a reader with another key changes three places")
+    ci = (ROOT/".github"/"workflows"/"test.yml").read_text(encoding="utf-8")
+    check(node.strip("- ") in ci and "run: npm install -g promptfoo@0.128.0\n" in ci
+          and "npm install -g promptfoo@0.128.0\n" in pages["EVAL_TOOLS.md"].split("```yaml\nname:")[0],
+          "test.yml runs its commands with the same Node and the same promptfoo as the page")
 
 
 # A part of a long test that no job names would never run in the CI.
