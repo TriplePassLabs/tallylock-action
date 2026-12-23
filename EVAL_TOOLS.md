@@ -13,7 +13,7 @@ The [README](README.md) shows the check for a Python script that writes `results
        assert: [{ type: icontains, value: '30 days' }]
    ```
 
-2. Run the eval, lock the list of cases, once, and commit the lock:
+2. Run the eval, lock the list of cases, once, and commit the lock. The eval calls your model here, so this shell needs your key, as for every `promptfoo eval`:
 
    ```sh
    pip install tallylock
@@ -30,7 +30,7 @@ The [README](README.md) shows the check for a Python script that writes `results
    tallylock run --repeat 5 --no-tsa --no-anchor --lock lock.json --import promptfoo-results-v1:results.json -- promptfoo eval --no-cache -o results.json
    ```
 
-4. Give the repository your key: Settings, "Secrets and variables", "Actions". If it is not called `OPENAI_API_KEY`, change the three places where the workflow says that name. An eval without a key needs neither the first step nor the `env` of the check.
+4. Give the repository your key: Settings, "Secrets and variables", "Actions". If it is not called `OPENAI_API_KEY`, change the three places where the workflow says that name. An eval without a key needs neither the first step nor the line with the key in the check's `env`.
 
 5. Save this as `.github/workflows/tallylock.yml`, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer. Then go on with step 5 of the README.
 
@@ -75,6 +75,7 @@ jobs:
       - uses: TriplePassLabs/tallylock-action@3a830c1c219ad610a83b7a57fca693a4c7952082 # v2.1.1
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers
         with:
           lock: lock.json
           command: '["promptfoo", "eval", "--no-cache", "-o", "results.json"]'
@@ -124,7 +125,7 @@ inspect eval evals/task.py --model YOUR_MODEL --log-format json --log-dir inspec
 mv inspect-logs/*.json inspect.json
 ```
 
-Lock the cases. The rule says which score is a pass, here a right answer of the scorer `match`:
+Lock the cases. The script calls your model here, so this shell needs your key. The rule says which score is a pass, here a right answer of the scorer `match`:
 
 ```sh
 echo '{"conditions": [{"name": "match", "source": "any", "test": ">=", "value": "1"}]}' > evals/pass-rule.json

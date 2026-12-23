@@ -185,7 +185,8 @@ if readme.exists():
         """command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
         "lock: evals/lock.json"] and new == [
             node, "node-version: '24'", "- run: npm install -g promptfoo@0.128.0", "env:",
-            "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}", "lock: lock.json",
+            "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
+            "PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers", "lock: lock.json",
             """command: '["promptfoo", "eval", "--no-cache", "-o", "results.json"]'""",
             "import: promptfoo-results-v1:results.json", "dataset: promptfooconfig.yaml", "lock: lock.json",
             "dataset: promptfooconfig.yaml"],
