@@ -1569,6 +1569,8 @@ def changed_files(report, action):
     base = commit("on main after it", run="2", grader="2", note="2")
     reverted = commit("a pull request that goes back", run="1", note="3")
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
+    restored = commit("a pull request that brings the whole baseline back", run="1", grader="1", note="1")
+    h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
     (repo/places["grader"]).unlink()
     deleted = commit("a pull request that takes the grader away", note="4")
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
@@ -1583,6 +1585,7 @@ def changed_files(report, action):
             ("no baseline", tested, None, names, [], [run]),
             ("the baseline that it starts from", tested, base, names, [], [run]),
             ("an older baseline, whose file it brings back", reverted, first, [], [], [grader]),
+            ("an older baseline, which it brings back whole", restored, first, [], [grader[0]], []),
             ("a file of check-files that it takes away", deleted, base, [], [grader[0]], [])):
         found = action.what_changed(inp, base, candidate, {"commit": baseline}, command, repo)
         report.check(f"what a pull request changes of its check, with {case}", found == {

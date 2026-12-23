@@ -1265,14 +1265,13 @@ def what_changed(inp, base, candidate, baseline, command, cwd=None):
     of check-files. eval_files holds the other files that the command names, and those of check-files that somebody else
     changed after the baseline: [path, whether this pull request changes it]. lost holds the lines of check-files that
     name no file."""
-    own, since = git_changes(base, candidate, cwd), None
+    own = since = git_changes(base, candidate, cwd)
     if baseline.get("commit") not in (None, base):
         since = git_changes(baseline["commit"], candidate, cwd)
     parts, patterns = own_parts(inp), inp["check_files"]
-    rest = sorted(path for path in (own if since is None else since) | own
-                  if path not in parts and not path.startswith(".github/"))
+    rest = sorted(path for path in since | own if path not in parts and not path.startswith(".github/"))
     counting = [path for path in matching(patterns, rest) if path in own]
-    asked = {*named_by(command, rest), *matching(patterns, rest)} - {*counting, *(own - (since or own))}
+    asked = {*named_by(command, rest), *matching(patterns, rest)} - {*counting, *(own - since)}
     there = own | git_paths(["ls-tree", "-r", "--name-only", "-z", candidate], cwd) if patterns else ()
     return {"changed": changed_here(inp, own), "counting": counting,
             "eval_files": [[path, path in own] for path in sorted(asked)],
