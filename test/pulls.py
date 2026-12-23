@@ -76,7 +76,7 @@ class Project:
         path.write_text(text)
 
     def model(self, **values):
-        path = self.repo/"evals"/"model.json"
+        path = self.repo/"app"/"model.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **values}))
 
     def commit(self, message, edit=None, date=None, **values):
@@ -226,7 +226,7 @@ class Project:
             "name", "release")
         clone = self.clone(github["GITHUB_SHA"])
         if dirty:
-            (clone/"evals"/"model.json").write_text((clone/"evals"/"model.json").read_text() + "\n")
+            (clone/"app"/"model.json").write_text((clone/"app"/"model.json").read_text() + "\n")
         result = self.job("check", run_id, attempt, github, env, self.venv).run(
             "action.yml", clone,
             {"tsa": "false", "repeat": "3", "baseline": "branch", **OFF, **LOCKED, **(inputs or {})})
@@ -295,6 +295,12 @@ class Project:
 
     def put_back(self, tip):
         h.sh(["git", "update-ref", f"refs/heads/{BRANCH}", tip], cwd=self.bare)
+
+
+def diff_link(path, words=None):
+    """The link that a summary and a comment give to one file among the changes of the pull request."""
+    place = hashlib.sha256(path.encode()).hexdigest()
+    return f"[{words or f'`{path}`'}]({SERVER}/owner/demo/pull/7/files#diff-{place})"
 
 
 def gate_report(result):
