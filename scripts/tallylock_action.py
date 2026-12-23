@@ -188,6 +188,8 @@ NOTES = {
     "s8_missing": "Store continuity was not checked: the baseline release carries no gate report for this gate.",
     "no_timestamp": "No timestamp service gave a usable answer in time, so this receipt file has no checked timestamp. "
                     "That does not block here. Only a release needs one.",
+    "nobody_asked": "No timestamp service could be asked, so this receipt file has no checked timestamp. The step log "
+                    "says why. That does not block here. Only a release needs one.",
     "no_score": "Some of these runs printed no score, so nothing can be compared with them. Let your eval print it on "
                 "a line of its own, for example `tallylock: score=0.74`.",
     "no_results": "Some of these runs failed, so they do not count. With a lock, a run counts when your eval wrote the "
@@ -1838,7 +1840,7 @@ def check_record(st):
         if "replay_prior_unavailable" in message:
             raise Stop(5, "replay_prior_unavailable", SENTENCES["replay_prior_unavailable"])
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
-    st.update(plan_id=plan_id, run_code=code, stamped=one_stamp(report))
+    st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report))
     if tampered:
         raise Stop(5, None, "The eval wrote to the runner's workflow command files. The writes were undone and "
                             "the check stopped.")
@@ -1874,25 +1876,35 @@ def file_command_restore(snapshot):
     return changed
 
 
-def one_stamp(report):
-    """Whether a timestamp service stamped the newest run. The gate needs one stamp, whatever the other services do."""
+def stamps_of(report):
+    """What each timestamp service did for the newest run, such as ["stamped", "failed"]. Empty: nobody was asked."""
     instant = report.get("instant") if isinstance(report, dict) else None
     tokens = instant.get("tsas") if isinstance(instant, dict) else None
-    return any(isinstance(item, dict) and item.get("state") in STAMPED for item in tokens or ())
+    return [item.get("state") for item in tokens or () if isinstance(item, dict)]
+
+
+def one_stamp(stamps):
+    """The gate needs one stamp, whatever the other services do."""
+    return any(state in STAMPED for state in stamps)
 
 
 def check_timestamp(st):
     data = st.load()
-    inp = data["inputs"]
-    if not inp["require_timestamp"] or not inp["tsa"] or data.get("stamped"):
+    inp, stamps = data["inputs"], data["stamps"]
+    if not inp["tsa"] or one_stamp(stamps):
         return
+    # With --no-anchor `run` asks no timestamp service, not even one given with --tsa. refresh does, and it sends
+    # nothing to OpenTimestamps for such a plan. A timestamp that is not required gets one try in all.
+    waits = (0, 10, 30, 90) if inp["require_timestamp"] else () if stamps else (0,)
     # Without --tsa, refresh asks TallyLock's own services, and the user may have chosen others for a reason.
     services = [item for url in inp["tsa_urls"] for item in ("--tsa", url)]
-    for wait in (10, 30, 90):
+    for wait in waits:
         time.sleep(wait)
         _, report = tallylock_json(data["tallylock"], ["refresh", "--plan", data["plan_id"], *services])
         plans = report.get("plans") if isinstance(report, dict) else None
-        if isinstance(plans, list) and plans and one_stamp(plans[0]):
+        stamps = stamps_of(plans[0]) if isinstance(plans, list) and plans else []
+        st.update(stamps=stamps)
+        if one_stamp(stamps):
             return
 
 
@@ -1982,7 +1994,7 @@ def check_gate(st):
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not run the gate. See the step log.")
     time_row = ((parsed_report(result.stdout) or {}).get("candidate") or {}).get("time")
     if inp["timestamp_optional"] and inp["tsa"] and time_row != "checked":
-        st.note("no_timestamp")
+        st.note("no_timestamp" if data["stamps"] else "nobody_asked")
     for key in uncounted(Path(data["receipt"]), inp["lock"]):
         st.note(key)
     report_path = out_dir()/f"tallylock-{name}-gate.json"

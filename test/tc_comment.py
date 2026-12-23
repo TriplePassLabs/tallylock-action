@@ -379,38 +379,56 @@ def review(report, venv):
                  and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
 
 
-def asks_again(report, action):
-    """When no service gave a timestamp for a release, the same services are asked again, and one is enough."""
+def asks_services(report, action):
+    """Who is asked for a timestamp, and when. Without anchor: true the run itself has asked nobody. One answer is
+    enough. Only a timestamp that is required is asked for again, and the state remembers what the services did."""
     calls, waits, answers, real = [], [], [], (action.tallylock_json, action.time)
 
     def asked(tool, args):
         calls.append(args)
-        return 0, {"plans": [{"instant": {"state": "pending", "tsas": [{"state": state} for state in answers.pop(0)]}}]}
+        states = answers.pop(0) if answers else ["failed"]
+        return (0, {"plans": [{"instant": {"state": "pending", "tsas": [{"state": state} for state in states]}}]}
+                ) if states is not None else (2, {"code": 2, "error": "the services are not valid"})
     action.tallylock_json, action.time = asked, types.SimpleNamespace(sleep=waits.append)
 
-    class Kept:
+    class Kept(dict):
         def load(self):
-            return {"tallylock": "tallylock", "plan_id": "a" * 64, "stamped": stamped, "inputs": inputs}
+            return self
+    two = ["https://one.example/tsr", "https://two.example"]
     try:
-        for case, urls, needed, stamped, answers, waited in (
-                ("both services of the user, until one answers", ["https://one.example/tsr", "https://two.example"],
-                 True, False, [["failed", "failed"], ["pending", "stamped"]], [10, 30]),
-                ("TallyLock's own services", [], True, False, [["failed", "unchanged"]], [10]),
-                ("three times at most", [], True, False, [["failed"], ["failed"], ["pending"]], [10, 30, 90]),
-                ("nobody, when one has answered", [], True, True, [], []),
-                ("nobody, when no timestamp is required", [], False, False, [], [])):
+        for case, urls, needed, run, answers, waited, kept in (
+                ("at once, and once when one service answers", [], True, [], [["failed", "stamped"]], [0],
+                 ["failed", "stamped"]),
+                ("the user's services, until one answers", two, True, [],
+                 [["failed", "failed"], ["pending", "stamped"]], [0, 10], ["pending", "stamped"]),
+                ("four times at most when a timestamp is required", [], True, [], [["failed"]] * 3 + [["pending"]],
+                 [0, 10, 30, 90], ["pending"]),
+                ("again when the run itself got none and one is required", [], True, ["failed"], [["unchanged"]], [0],
+                 ["unchanged"]),
+                ("once when none is required", [], False, [], [["failed", "failed"]], [0], ["failed", "failed"]),
+                ("nobody after the run itself when none is required", [], False, ["failed", "pending"], [], [],
+                 ["failed", "pending"]),
+                ("nobody when the run has one", [], True, ["stamped", "pending"], [], [], ["stamped", "pending"]),
+                ("nothing more when TallyLock refuses the list", two, False, [], [None], [0], [])):
             calls.clear(), waits.clear()
-            inputs = {"require_timestamp": needed, "tsa": True, "tsa_urls": urls}
-            action.check_timestamp(Kept())
+            state = Kept(tallylock="tallylock", plan_id="a" * 64, stamps=run, inputs={
+                "require_timestamp": needed, "tsa": True, "tsa_urls": urls})
+            action.check_timestamp(state)
             wanted = ["refresh", "--plan", "a" * 64, *(item for url in urls for item in ("--tsa", url))]
-            report.check(f"a missing timestamp: the action asks {case}", waits == waited and calls == [
-                wanted] * len(waited), f"{waits} {calls}")
+            report.check(f"a timestamp: the action asks {case}", waits == waited and calls == [wanted] * len(waited)
+                         and state["stamps"] == kept, f"{waits} {calls} {state['stamps']}")
+        calls.clear()
+        action.check_timestamp(Kept(tallylock="tallylock", plan_id="a" * 64, stamps=[], inputs={
+            "require_timestamp": True, "tsa": False, "tsa_urls": []}))
+        report.check("a timestamp: tsa: false asks nobody", calls == [], str(calls))
     finally:
         action.tallylock_json, action.time = real
-    found = [action.one_stamp({"instant": instant}) for instant in (
-        {"state": "pending", "tsas": [{"state": "stamped"}, {"state": "pending"}]}, {"state": "failed", "tsas": []},
-        {"state": "failed", "tsas": [{"state": "failed"}]}, {"state": "not_requested"}, None)]
-    report.check("a run counts as stamped when one service has answered", found == [True] + [False] * 4, str(found))
+    found = [action.stamps_of(value) for value in (
+        {"instant": {"state": "pending", "tsas": [{"state": "stamped"}, {"state": "pending"}]}},
+        {"instant": {"state": "failed", "tsas": []}}, {"instant": {"state": "not_requested"}}, {"instant": None},
+        {}, None, {"instant": {"tsas": [None, {"state": "failed"}]}})]
+    report.check("what a report says about each service", found == [["stamped", "pending"], [], [], [], [], [],
+                                                                    ["failed"]], str(found))
 
 
 def own_states(report, action):
@@ -980,7 +998,7 @@ def pieces(report, venv):
         ("push", "release"), ("workflow_dispatch", "release:v1.0.0"), ("push", "file:a.json")] and all(
         value == [False, True, False] for key, value in needs.items() if key not in release), str(needs))
     os.environ["GITHUB_EVENT_NAME"] = usual
-    asks_again(report, action)
+    asks_services(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
         "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "drop_within_tolerance",
         "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"}, str(sorted(left)))

@@ -296,7 +296,7 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check record
-    - name: Retry the timestamp
+    - name: Ask for a timestamp
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}

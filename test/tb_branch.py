@@ -6,7 +6,6 @@ import io
 import json
 import os
 import shutil
-import socket
 import sys
 import time
 import warnings
@@ -16,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as h  # noqa: E402
 import pulls  # noqa: E402
+import services  # noqa: E402
 from pulls import BRANCH, PLAIN, gate_report, reasons  # noqa: E402
 
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"tb"
@@ -1173,54 +1173,102 @@ def removed(report, venv):
                  str(state))
 
 
-def stamps(report, venv):
-    """No timestamp service answers here. A pull request goes on without them and does not wait. A release does not."""
-    project = pulls.Project(WORK, "stamps", venv)
+def stamps(report, _):
+    """Timestamps with the action's own defaults. TallyLock's two services are on this machine here (services.py)."""
+    here = services.Services(WORK/"services")
+    project = pulls.Project(WORK, "stamps", here.venv)
     note = project.repo/"notes.txt"
     project.commit("the workflow", edit=project.workflow)
-    with socket.socket() as closed:
-        closed.bind(("127.0.0.1", 0))
-        port = closed.getsockname()[1]
-    auto = {"require-timestamp": "auto"}
-    down = {**auto, "tsa": "true", "tsa-urls": f"http://127.0.0.1:{port}/"}
-    said = "so this receipt file has no checked timestamp. That does not block here. Only a release needs one."
-    # Where a timestamp is required, the action asks again after 10, 30 and 90 seconds.
-    started = time.monotonic()
-    first = project.record(860, inputs=down)
-    report.check("main's run is recorded at once, and its summary says that the timestamp is missing", first.code == 0
-                 and said in first.summary and time.monotonic() - started < 120, f"{first!r} {first.summary[-900:]}")
-    event = project.pull_event(project.pull(edit=lambda: note.write_text("a change\n")), 861)
-    started = time.monotonic()
-    result = project.check(event, down)
-    project.comment(event, auto)
+    defaults, _ = h.parse_action(h.ROOT/"action.yml")
+    usual = {key: defaults[key] for key in ("tsa", "tsa-urls", "anchor", "require-timestamp")}
+    silent = "No timestamp service gave a usable answer in time, so this receipt file has no checked timestamp. " \
+             "That does not block here. Only a release needs one."
+    nobody = "No timestamp service could be asked, so this receipt file has no checked timestamp."
+    once = ["127.0.0.1", "localhost"]
+
+    def check(github, given=None):
+        """One check with these defaults: its result, who was asked, the gate's word for the timestamp, and seconds."""
+        here.asked.clear()
+        started = time.monotonic()
+        result = project.check(github, {**usual, **(given or {})})
+        return result, sorted(here.asked), gate_report(result)["candidate"]["time"], time.monotonic() - started
+
+    main, pull = project.push_event, project.pull(edit=lambda: note.write_text("a change\n"))
+    queued = project.pull(edit=lambda: note.write_text("in the queue\n")).head
+    project.head(pull)
+    events = (("a run of main", main), ("a pull request", lambda run_id: project.pull_event(pull, run_id)),
+              ("a merge queue", lambda run_id: project.group_event(queued, run_id)))
+    # Nobody answers. Only a release has to wait for that. The comment job has a TallyLock of its own, which does not
+    # know the root of these services, so its receipts have no timestamp here.
+    here.refuse = 1000
+    for number, (case, event) in enumerate(events):
+        result, asked, row, seconds = check(event(860 + number))
+        report.check(f"{case} asks once when no service answers, goes on and says so", result.code == 0
+                     and asked == once and row == "no_proof" and silent in result.summary
+                     and nobody not in result.summary and "no_timestamp" not in reasons(result) and seconds < 60,
+                     f"{result!r} {asked} {row} {seconds:.0f} s {reasons(result)} {result.summary[-900:]}")
+    project.comment(project.pull_event(pull, 861), {"require-timestamp": usual["require-timestamp"]})
     body = project.comments()[-1]["body"]
-    report.check("a pull request passes without a timestamp and does not wait for one", result.code == 0
-                 and said in result.summary and "no_timestamp" not in reasons(result)
-                 and time.monotonic() - started < 120 and "no clear change, check passed" in body
-                 and "timestamp" not in body, f"{result!r} {reasons(result)} {result.summary[-900:]} {body}")
-    group = project.group_event(project.pull(edit=lambda: note.write_text("in the queue\n")).head, 862)
-    off = {**auto, "tsa": "false"}
+    report.check("the comment says nothing of it", "no clear change, check passed" in body and "timestamp" not in body,
+                 body)
+    result, asked, _, _ = check(project.pull_event(pull, 863), {"require-timestamp": "false"})
+    report.check("require-timestamp: false passes without a word", result.code == 0 and asked == once
+                 and silent not in result.summary and nobody not in result.summary,
+                 f"{result!r} {asked} {result.summary[-900:]}")
+    here.refuse = 0
+    for number, (case, event) in enumerate(events):
+        result, asked, row, _ = check(event(870 + number))
+        report.check(f"{case} asks both services once and has a checked timestamp", result.code == 0 and asked == once
+                     and row == "checked" and silent not in result.summary and nobody not in result.summary,
+                     f"{result!r} {asked} {row} {result.summary[-900:]}")
+    here.refuse = 1
+    result, asked, row, _ = check(project.pull_event(pull, 873))
+    report.check("one service of the two is enough", result.code == 0 and asked == once and row == "checked"
+                 and silent not in result.summary, f"{result!r} {asked} {row} {result.summary[-900:]}")
+    here.refuse = 2
+    result, asked, row, seconds = check(main(874), STORED)
+    report.check("a release asks again after 10 seconds, and has its timestamp", result.code == 0
+                 and asked == sorted(once*2) and row == "checked" and seconds > 10,
+                 f"{result!r} {asked} {row} {seconds:.0f} s {result.summary[-900:]}")
+    # Who is asked.
+    result, asked, row, _ = check(project.pull_event(pull, 875), {"tsa-urls": here.urls[1]})
+    report.check("tsa-urls names who is asked", result.code == 0 and asked == once[1:] and row == "checked",
+                 f"{result!r} {asked} {row} {result.summary[-900:]}")
+    result, asked, row, _ = check(project.pull_event(pull, 876), {"tsa-urls": "\n".join([here.urls[1]]*2)})
+    report.check("TallyLock refuses a list that names a service twice: nobody is asked, and the summary does not blame "
+                 "the services", result.code == 0 and asked == [] and row == "no_proof" and nobody in result.summary
+                 and silent not in result.summary, f"{result!r} {asked} {row} {result.summary[-900:]}")
+    report.check("without anchor: true nothing goes to OpenTimestamps", here.calendars() == [], str(here.calendars()))
+    result, asked, row, _ = check(project.pull_event(pull, 877), {"anchor": "true"})
+    report.check("with it the run itself asks the services and the calendars", result.code == 0
+                 and set(asked) == set(once) and row == "checked" and here.calendars(),
+                 f"{result!r} {asked} {row} {here.calendars()}")
+    here.refuse = 1000
+    result, asked, row, _ = check(project.pull_event(pull, 881), {"anchor": "true"})
+    report.check("then a pull request does not ask again: one request at most for each of the 3 runs and services",
+                 result.code == 0 and set(asked) == set(once) and len(asked) <= 6 and row == "no_proof"
+                 and silent in result.summary, f"{result!r} {asked} {row} {result.summary[-900:]}")
+    group, event = project.group_event(queued, 878), project.pull_event(pull, 879)
+    off = {"tsa": "false"}
     for case, github, given, code, blocks in (
-            ("a merge queue needs none either", group, off, 0, ""),
+            ("a merge queue needs no timestamp", group, off, 0, ""),
             ("nor does a pull request that is compared with releases", event, {**off, "baseline": "release"}, 0, ""),
             ("require-timestamp: true needs one everywhere", event, {**off, "require-timestamp": "true"}, 3,
              "no_timestamp"),
             ("a check without baseline: branch and outside a pull request needs one, as a release does",
-             project.push_event(863), {**STORED, **off}, 3, "no_timestamp")):
-        result = project.check(github, given)
-        report.check(case, result.code == code and result.outputs["reasons"] == blocks and said not in result.summary
+             main(880), {**STORED, **off}, 3, "no_timestamp")):
+        result, asked, _, _ = check(github, given)
+        report.check(f"{case}, and tsa: false asks nobody", result.code == code and result.outputs["reasons"] == blocks
+                     and asked == [] and silent not in result.summary and nobody not in result.summary
                      and gate_report(result)["policy"]["require_timestamp"] is bool(code),
-                     f"{result!r} {result.summary}")
+                     f"{result!r} {asked} {result.summary}")
     # attach can take a tag by hand. With auto it would make a release without a timestamp from one of these runs.
     for case, github in (("a merge queue", group), ("a pull request", event)):
         refused = project.job("attach", github["GITHUB_RUN_ID"], 1, github).run(
-            "attach/action.yml", project.base, {**auto, "tag": "v1.0.0"})
+            "attach/action.yml", project.base, {"require-timestamp": usual["require-timestamp"], "tag": "v1.0.0"})
         report.check(f"attach refuses {case}, also with a tag (exit 2)", refused.code == 2
                      and "attach never runs on pull request events." in refused.log
                      and not (project.gh/"releases.json").exists(), f"{refused!r} {refused.log[-600:]}")
-    result = project.check(event, {**down, "require-timestamp": "false"})
-    report.check("require-timestamp: false passes without a word", result.code == 0 and said not in result.summary,
-                 f"{result!r} {result.summary[-900:]}")
 
 
 def empty(report, venv):
