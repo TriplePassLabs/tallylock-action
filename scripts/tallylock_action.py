@@ -1239,7 +1239,7 @@ def comment_lacks_files(inp):
     except (OSError, ValueError):
         return False
     return bool(inp["check_files"]) and "tallylock-action/comment@" in text and ": *" not in text and len(
-        re.findall(r"^[ \t]*check-files[ \t]*:", text, re.M)) == 1
+        re.findall(r"""^[ \t]*["']?check-files["']?[ \t]*:""", text, re.M)) == 1
 
 
 def own_parts(inp):

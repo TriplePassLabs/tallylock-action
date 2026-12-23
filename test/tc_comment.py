@@ -1623,7 +1623,7 @@ def changed_files(report, action):
     try:
         os.chdir(folder)
         for text in (files + comment, files + comment + files, files, comment, f"#{files}{files}#{comment}",
-                     f"{files}{comment}    with: *same\n", None):
+                     f"{files}{comment}    with: *same\n", f'{files}{comment}      "check-files": evals/a.py\n', None):
             flow.write_text(text) if text else flow.unlink()
             found.append(action.comment_lacks_files({"check_files": ["evals/grader.py"]}))
         flow.write_text(files + comment)
@@ -1632,7 +1632,7 @@ def changed_files(report, action):
         os.chdir(here)
         del os.environ["GITHUB_WORKFLOW_REF"]
     report.check("a workflow file that gives check-files to the check alone is noticed", found == [
-        True, False, False, False, False, False, False, False], str(found))
+        True, False, False, False, False, False, False, False, False], str(found))
     # How many runs a plan allows when nobody says it: a folder with a plan of this commit, or with one that cannot be
     # read, may have a later check that goes on with it.
     here, plan = Path.cwd(), WORK/"folder"/".tallylock"/"plans"/"one"/"manifest.json"
