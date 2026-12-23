@@ -823,7 +823,8 @@ def hostile(report, venv):
                     project.base/"artifacts-311"/"tallylock-release")
     result = project.comment(project.pull_event(bad, 311))
     body = project.comments()[-1]["body"]
-    report.check("a receipt of another commit blocks", "so this check is red" in visible(body).splitlines()[0]
+    report.check("a receipt of another commit blocks", "### TallyLock: no clear change, but this check is red for "
+                 "another reason\n\n- Fails the check: The candidate plan was recorded at commit " in visible(body)
                  and result.state.get("verdict") == "blocked", f"{result!r} {body}")
 
     # Something else than a baseline in the artifact of main's run: the comment says so, whatever the check says.
