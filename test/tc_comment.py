@@ -1256,7 +1256,7 @@ def tools(report, venv):
     said = "but this pull request changes the check itself"
     report.check("promptfoo: a pull request that makes a check easier says that it changes the check",
                  easy != config.read_text() and result.code == 0 and f'"{said}"' in page and body.startswith(
-                     f"### TallyLock: better, so this check is green, {said}\n")
+                     f"### TallyLock: no clear change, so this check is green, {said}\n")
                  and f"changes {diff_link('promptfooconfig.yaml', 'the test set')}." in body
                  and "`dataset_changed`" in result.summary and "same on both sides" not in body,
                  f"{result!r} {result.summary[:900]} {body}")
@@ -1303,8 +1303,8 @@ def tools(report, venv):
     result, body = answer(660, renew)
     report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
                  and "the third and fourth command of step 2" in page and result.code == 3
-                 and body.startswith(f"### TallyLock: not compared, so this check is red, and {said}\n")
-                 and "- `return-parcel`" in body, f"{made} {result!r} {body}")
+                 and body.startswith("### TallyLock: not compared, so this check is red, and this pull request changes "
+                                     "the check itself\n") and "- `return-parcel`" in body, f"{made} {result!r} {body}")
 
     # The config in a folder of its own, and no table in the log, both as the page says it.
     folder = re.search(r'Add `("-c", "(evals/\S+)")` when the file lies in `evals/`', page)
