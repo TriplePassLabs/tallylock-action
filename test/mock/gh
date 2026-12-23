@@ -342,6 +342,8 @@ def main():
     if args == ["--version"]:
         print("gh version 2.106.0 (mock)")
         sys.exit(0)
+    if os.environ.get("GH_TOKEN") != "test-token" and args[-1:] != ["--help"]:
+        fail("gh: Bad credentials (HTTP 401)")
     if args and args[0] == "api":
         api(args[1:])
     if args and args[0] == "release":

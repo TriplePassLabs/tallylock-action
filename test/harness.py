@@ -216,6 +216,19 @@ class Job:
         return True
 
 
+SERVER = "https://github.invalid"
+
+
+def stand_ins(base, repo, private=False):
+    """The environment in which an action meets the gh and the git of test/mock, and SERVER is the folder server/ of
+    base. Both of them, as GitHub for a private repository, answer only to the job's token."""
+    config = Path(base)/"gitconfig"
+    config.write_text(f'[url "file://{base}/server/"]\n\tinsteadOf = {SERVER}/\n')
+    return {"PATH": f"{ROOT/'test'/'mock'}:{os.environ['PATH']}", "MOCK_GH_DIR": str(Path(base)/"gh"),
+            "MOCK_GH_GITDIR": str(repo), "MOCK_GH_PRIVATE": "true" if private else "false",
+            "GIT_CONFIG_GLOBAL": str(config)}
+
+
 def make_fixture(path, source=None):
     """A git repository holding a fixture eval, committed on main."""
     path = Path(path)
@@ -247,13 +260,11 @@ def fix_multiply(repo):
     path.write_text(path.read_text().replace("return a * b + (1 if a == 7 else 0)", "return a * b"))
 
 
-def github_env(repo, tag=None, sha=None, event="push", run_id="1000", attempt="1", server=None,
-               repository="owner/demo"):
+def github_env(repo, tag=None, sha=None, event="push", run_id="1000", attempt="1", repository="owner/demo"):
     sha = sha or sh(["git", "rev-parse", f"refs/tags/{tag}" if tag else "HEAD"], cwd=repo)
     return {"GITHUB_SHA": sha, "GITHUB_REF": f"refs/tags/{tag}" if tag else "refs/heads/main",
             "GITHUB_REF_NAME": tag or "main", "GITHUB_EVENT_NAME": event, "GITHUB_REPOSITORY": repository,
-            "GITHUB_SERVER_URL": server or "https://github.invalid", "GITHUB_RUN_ID": run_id,
-            "GITHUB_RUN_ATTEMPT": attempt}
+            "GITHUB_SERVER_URL": SERVER, "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": attempt}
 
 
 class Report:

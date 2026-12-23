@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# A stand-in for git, for the offline tests: the real git, before a server that gives nothing to somebody without the
+# token, as GitHub does with a private repository. The action hands its token to git in the environment. A git without
+# it reaches no server here, not even for a commit that a partial clone misses and git fetches by itself.
+header="AUTHORIZATION: basic $(printf 'x-access-token:test-token' | base64)"
+if [[ "${GITHUB_SERVER_URL:-}" == https://* ]] \
+  && [[ "${GIT_CONFIG_COUNT:-} ${GIT_CONFIG_KEY_0:-}" != "1 http.$GITHUB_SERVER_URL/.extraheader" \
+    || "${GIT_CONFIG_VALUE_0:-}" != "$header" ]]; then
+  export GIT_ALLOW_PROTOCOL=none
+fi
+while read -r found; do
+  [[ "$found" -ef "$0" ]] || exec "$found" "$@"
+done < <(type -ap git)
+echo "There is no git beside this stand-in." >&2
+exit 127

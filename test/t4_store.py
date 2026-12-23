@@ -26,19 +26,16 @@ class Timeline:
     def __init__(self, name, private):
         self.base = WORK/name
         self.repo = h.make_fixture(self.base/"repo")
-        self.server = self.base/"server"
-        self.bare = self.server/"owner"/"demo.git"
+        self.bare = self.base/"server"/"owner"/"demo.git"
         self.bare.mkdir(parents=True)
         h.sh(["git", "init", "-q", "--bare", "-b", "main"], cwd=self.bare)
-        self.env = {"PATH": f"{h.ROOT/'test'/'mock'}:{os.environ['PATH']}", "MOCK_GH_DIR": str(self.base/"gh"),
-                    "MOCK_GH_GITDIR": str(self.repo), "MOCK_GH_PRIVATE": "true" if private else "false",
-                    "MOCK_GH_IMMUTABLE_SETTING": "", "MOCK_GH_IMMUTABLE_ON_PUBLISH": "true"}
+        self.env = {**h.stand_ins(self.base, self.repo, private), "MOCK_GH_IMMUTABLE_SETTING": "",
+                    "MOCK_GH_IMMUTABLE_ON_PUBLISH": "true"}
         (self.base/"gh").mkdir()
         self.venv = None
 
     def job(self, label, run_id, attempt, tag, repo=None):
-        github = h.github_env(repo or self.repo, tag=tag, run_id=str(run_id), attempt=str(attempt),
-                              server=f"file://{self.server}")
+        github = h.github_env(repo or self.repo, tag=tag, run_id=str(run_id), attempt=str(attempt))
         job = h.Job(self.base/f"run-{run_id}-{attempt}-{label}", self.base/f"artifacts-{run_id}-{attempt}", github,
                     self.env, venv=self.venv)
         return job
@@ -138,7 +135,7 @@ def main():
     forged.update(verdict="pass", code=0, reasons=[], claims={key: "not_worse" for key in forged["claims"]},
                   action={"verdict": "pass", "gate_verdict": "pass", "reasons": []})
     (forged_dir/"tallylock-release-gate.json").write_text(json.dumps(forged))
-    github = h.github_env(t.repo, tag="v0.2.0", run_id="1002", attempt="9", server=f"file://{t.server}")
+    github = h.github_env(t.repo, tag="v0.2.0", run_id="1002", attempt="9")
     forged_job = h.Job(t.base/"attach-forged", t.base/"artifacts-forged", github, t.env, venv=t.venv)
     refused = forged_job.run("attach/action.yml", t.base/"empty", {"store-tip": "", **ATTACH_POLICY})
     ok = (refused.code == 3 and "did not confirm the check's report (verdict blocked" in refused.log

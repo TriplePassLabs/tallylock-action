@@ -2,6 +2,8 @@
 
 The tests of the TallyLock action. T-1 to T-4, T-B, T-C, T-S and T-L8 run in this repository's `.github/workflows/test.yml`. T-6 to T-15, T-L1 to T-L7 and T-P1 to T-P18 run live on the public demo repository `TriplePassLabs/tallylock-action-demo` with `scenario/run.sh`. T-L6 ran on a private copy of the demo, which was deleted after the test; its run log, workflow and outputs are kept in [`test/evidence/t-l6/`](test/evidence/t-l6/).
 
+The tests of `test.yml` have stand-ins for `gh` and `git` in `test/mock`. As GitHub with a private repository, both give nothing to a caller without the job's token.
+
 A test counts only with the run URL of a GitHub-hosted run. The links under "New in v2" are runs of v2 on 2026-12-23 (UTC), at commit 06cb607 with TallyLock 0.3.5. Those of [v2.1.2](https://github.com/TriplePassLabs/tallylock-action/blob/c107ee856b200a5cfa79160a0cf56645d6f5e8f9/TESTING.md), [v2.1.1](https://github.com/TriplePassLabs/tallylock-action/blob/a20250f5b7c76b32776ead39e3251ee36275f6b6/TESTING.md), [v2.1.0](https://github.com/TriplePassLabs/tallylock-action/blob/2f3ec70c2dd52648fc2c947bd761dd15662e2223/TESTING.md) and [v2.0.0](https://github.com/TriplePassLabs/tallylock-action/blob/8407d8c950676ddfa8e472e23b3911e77bc039a9/TESTING.md) are in this file as it was then. The links in the tables of T-1 to T-15 and T-L1 to T-L8 are runs of v1. "not run yet" means that no run of v2 is recorded here.
 
 ## New in v2

@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as h  # noqa: E402
 
-SERVER = "https://github.invalid"
+SERVER = h.SERVER
 BRANCH = "tallylock-ledger"
 WORKFLOW = ".github/workflows/tallylock.yml"
 # What makes a missing baseline more than a first adoption: the base branch's workflow file asks for them.
@@ -49,11 +49,7 @@ class Project:
         h.sh(["git", "init", "-q", "--bare", "-b", "main"], cwd=self.bare)
         self.gh = self.base/"gh"
         self.gh.mkdir()
-        config = self.base/"gitconfig"
-        config.write_text(f'[url "file://{self.base}/server/"]\n\tinsteadOf = {SERVER}/\n')
-        self.env = {"PATH": f"{h.ROOT/'test'/'mock'}:{os.environ['PATH']}", "MOCK_GH_DIR": str(self.gh),
-                    "MOCK_GH_GITDIR": str(self.repo), "MOCK_GH_PRIVATE": "true" if private else "false",
-                    "GIT_CONFIG_GLOBAL": str(config)}
+        self.env = h.stand_ins(self.base, self.repo, private)
         if names:
             (self.repo/"evals"/"names.json").write_text(json.dumps(names))
         self.make_lock()
@@ -196,8 +192,7 @@ class Project:
     def push_event(self, run_id, attempt=1, ref="refs/heads/main", sha=None, event="push"):
         """The GitHub variables of a push of a branch or a tag."""
         sha = sha or h.sh(["git", "rev-parse", ref], cwd=self.repo)
-        github = h.github_env(self.repo, sha=sha, event=event, run_id=str(run_id), attempt=str(attempt),
-                              server=SERVER)
+        github = h.github_env(self.repo, sha=sha, event=event, run_id=str(run_id), attempt=str(attempt))
         return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.split("/", 2)[2],
                 "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@{ref}"}
 
@@ -207,7 +202,7 @@ class Project:
         path.write_text(json.dumps({"pull_request": {"number": 7, "head": {"sha": pull.head, "repo": {
             "full_name": source}}, "base": {"ref": pull.base}}}))
         github = h.github_env(self.repo, sha=pull.merge, event="pull_request", run_id=str(run_id),
-                              attempt=str(attempt), server=SERVER)
+                              attempt=str(attempt))
         return {**github, "GITHUB_REF": "refs/pull/7/merge", "GITHUB_REF_NAME": "7/merge",
                 "GITHUB_EVENT_PATH": str(path), "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@refs/pull/7/merge"}
 
@@ -215,7 +210,7 @@ class Project:
         """A merge queue's commit for main."""
         path = self.base/f"event-{run_id}-1.json"
         path.write_text(json.dumps({"merge_group": {"head_sha": sha, "base_ref": "refs/heads/main"}}))
-        github = h.github_env(self.repo, sha=sha, event="merge_group", run_id=str(run_id), server=SERVER)
+        github = h.github_env(self.repo, sha=sha, event="merge_group", run_id=str(run_id))
         ref = "refs/heads/gh-readonly-queue/main/pr-7"
         return {**github, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref[len("refs/heads/"):],
                 "GITHUB_EVENT_PATH": str(path), "GITHUB_WORKFLOW_REF": f"owner/demo/{WORKFLOW}@{ref}"}

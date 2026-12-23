@@ -70,8 +70,7 @@ class Signing(t4_store.Timeline):
         self.log = self.base/"fake-label.log"
 
     def attach(self, label, run_id, tag, inputs, *, event="push", env=None, ref_tag=None):
-        github = h.github_env(self.repo, tag=ref_tag or tag, run_id=str(run_id), server=f"file://{self.server}",
-                              event=event)
+        github = h.github_env(self.repo, tag=ref_tag or tag, run_id=str(run_id), event=event)
         github["GITHUB_REPOSITORY_ID"] = "812345678"
         extra = {**self.env, "FAKE_LABEL_LOG": str(self.log), "FAKE_LABEL_VERSION": VERSION, **(env or {})}
         job = h.Job(self.base/f"run-{run_id}-1-{label}", self.base/f"artifacts-{run_id}-1", github, extra)
