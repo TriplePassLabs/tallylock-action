@@ -680,6 +680,23 @@ def hostile(report, venv):
                  and len(listed) == 10 and "- and 66 more" in body and len(body) < 8000,
                  f"{count} {len(listed)} {len(body)} {body[-900:]}")
     print("----- hostile names -----\n" + body + "\n-------------------------", flush=True)
+    # The same names in the closed list of the cases that moved: some passed less often than before, some more often.
+    moved = pulls.Project(WORK, "moved", venv, names=names)
+    moved.commit("eight names that fail now and then", edit=moved.workflow, flaky=HOSTILE[:8])
+    moved.record(306)
+    event = moved.pull_event(moved.pull(flaky=HOSTILE[8:]), 307)
+    moved.check(event)
+    moved.comment(event)
+    body = visible(moved.comments()[-1]["body"])
+    lines = body.splitlines()
+    opens = [line for line in lines if line.startswith("<details><summary>Cases that moved (7 passed less often, 8 ")]
+    rest = outside("\n".join(line for line in lines if line not in (*opens, "</details>"))).replace(
+        "](https://github.invalid/owner/demo/actions/runs/307/attempts/1", "](")
+    listed = [line for line in lines if line.startswith("- `")]
+    report.check("hostile names stay code in the list of the cases that moved, and it is closed", len(opens) == 1
+                 and lines.count("</details>") == 1 and len(listed) == 15 and all(
+                     outside(line).startswith("- : ") for line in listed)
+                 and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest), f"{rest}\n=====\n{body}")
     # The names of cases that a new lock does not have. tallylock gate shows five.
     for number in range(0, len(HOSTILE), 5):
         gone = HOSTILE[number:number + 5]
@@ -1253,11 +1270,37 @@ def pieces(report, venv):
         report.check(f"the last check of the text says {'safe' if safe else 'unsafe'}: {text[:40]}",
                      action.shown_safely(head + text + "\n", "release") is safe)
     report.check("a text with another first line is unsafe", not action.shown_safely("hello\n", "release"))
+    # The gate's closed list of the cases that moved is the only HTML that may be there, once and as the gate writes it.
+    opens = "<details><summary>Cases that moved (3 passed less often, 2 more often). One case alone can move by chance."
+    fold = f"{opens}</summary>\n\nPassed less often:\n\n- `<b>@a`: 4 of 5 runs before, 2 of 5 now\n\n</details>\n\n"
+    two = "1 passed more often; 12 needed a human more often, 2 less often"
+    for case, text, safe in (
+            ("as the gate writes it", fold, True),
+            ("for both claims", fold.replace("Cases that moved (3 passed less often, 2 more often)",
+                                             f"Other cases that moved ({two})"), True),
+            ("two of them", fold + fold, False), ("one in another", fold.replace("Passed", f"{opens}</summary>\n\nP"),
+                                                  False),
+            ("never closed", fold.replace("</details>\n\n", ""), False), ("only its end", "</details>\n\n", False),
+            ("its end first", f"</details>\n\n{fold.replace('</details>', '')}", False),
+            ("open", fold.replace("<details>", "<details open>"), False),
+            ("a name between the tags", fold.replace("Cases that", "Cases of @org/team that"), False),
+            ("a case name between the tags", fold.replace("(3 passed", "(case-07 passed"), False),
+            ("a second line between the tags", fold.replace("chance.<", "chance.\n@a<"), False),
+            ("HTML in the list", fold.replace("`<b>@a`", "<b>"), False),
+            ("no empty line after its first line", fold.replace("</summary>\n\n", "</summary>\n"), False),
+            ("no empty line before its end", fold.replace("now\n\n", "now\n"), False),
+            ("no empty line after its end", fold.replace("</details>\n\n", "</details>\n") + "More.\n", False),
+            ("something after its end", fold.replace("</details>", "</details> x"), False),
+            ("in a list", fold.replace("<details>", "- <details>"), False)):
+        report.check(f"the last check of the text says {'safe' if safe else 'unsafe'}: a fold, {case}",
+                     action.shown_safely(f"{head}Before.\n\n{text}[Run]({page})\n", "release") is safe
+                     and (text == fold) == (case == "as the gate writes it"), text)
     for answer in ("worse than the anchor", "not enough runs", "the cost is not known", "the runs disagree with each "
                    "other", "the baseline runs disagree with each other", "the anchor runs disagree with each other",
                    "a real drop, inside your tolerance", "better overall, but 1 case broke",
                    "no clear change overall, but 12 cases now always need a human",
-                   "better overall, but 1 case has no result", "no clear change overall, but 2 cases have no result"):
+                   "better overall, but 1 case has no result", "no clear change overall, but 2 cases have no result",
+                   "no clear change overall, but 1 case gave only errors"):
         for ending, heading in (("passed", "passed"), ("blocked", "blocked")):
             text = f"### TallyLock (release): {answer}, check {ending}\n\nThe text.\n"
             shown = action.HEADING.match(f"## TallyLock release check: {heading}, {answer}.")
@@ -1320,7 +1363,8 @@ def pieces(report, venv):
     asks_services(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
         "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "drop_within_tolerance",
-        "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"}, str(sorted(left)))
+        "errors", "policy_changed", "runs_disagree", "same_plan", "setup_differs", "tolerance_narrowed"},
+        str(sorted(left)))
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),

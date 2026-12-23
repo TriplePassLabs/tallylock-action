@@ -3041,11 +3041,18 @@ def gate_answer(text, name):
     return re.match(rf"### TallyLock \({re.escape(name)}\): ([a-z][a-z0-9 ,]*), check (?:passed|blocked)\n", text)
 
 
+# The only HTML in tallylock gate's comment: its closed list of the cases that moved. Between the tags stand fixed
+# words and numbers. The empty lines end each piece of HTML, so that GitHub reads what is around them as Markdown.
+MOVED = "[0-9]{1,6} (?:passed|needed a human) (?:less|more) often(?:, [0-9]{1,6} (?:less|more) often)?"
+FOLD = re.compile(rf"^<details><summary>(?:Cases|Other cases) that moved \({MOVED}(?:; {MOVED})?\)\. One case alone "
+                  r"can move by chance\.</summary>\n\n(.+?\n)\n</details>\n\n", re.M | re.S)
+
+
 def shown_safely(text, name):
     """A second check of the finished text, in case an escape was missed: outside code spans there is nothing that
-    can mention, link or be HTML, except links to this run."""
+    can mention, link or be HTML, except links to this run and the tags of one fold."""
     page = run_url()
-    for line in text.splitlines():
+    for line in FOLD.sub(r"\1", text, count=1).splitlines():
         rest = outside_code(line)
         if page:
             for anchor in ("", "#artifacts"):
