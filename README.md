@@ -113,7 +113,7 @@ If your eval calls a model, give the key to the check step only:
 
 **Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
 
-**How do we take a bad case out without an admin?** In a pull request of its own, take the case out, write a new lock, and set `on-lock-change: accept` in `check` and in `comment`. Take the option out again after the merge. The commands are under [When your cases change](#when-your-cases-change).
+**How do we take a bad case out without an admin?** In a pull request of its own that sets `on-lock-change: accept` in `check` and in `comment`. The steps are under [When your cases change](#when-your-cases-change).
 
 **Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep `setup-python`: the action itself runs on Python.
 
@@ -163,14 +163,14 @@ If the command names what you compare, for example `--model B`, set `on-command-
 The first line also says what limits the answer:
 
 - "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. This stands in place of "better" and "no clear change", and next to every other answer. The comment also lists every option of the comparison that is not the default.
-- "against a baseline that had itself got worse at" a commit: the run on `main` was itself worse than the one before it, so "no clear change" means as bad as that.
-- "against a baseline that could not be compared itself at" a commit: there was no older baseline left to compare that run with, or the comparison gave no clear answer.
-- "against a baseline started by hand": the baseline is from a manual run of `main`, or from a run of `main` that somebody ran again. A person can repeat those until the numbers suit them.
+- "against the baseline at 57a8b38c, which had itself got worse": that run of `main` was worse than the one before it, so "no clear change" means as bad as that.
+- "with no older one to compare it with": none was left, or the base branch is new. So nobody knows whether that run had got worse. "Whose own comparison gave no clear answer" means that too.
+- "started by hand": a manual run of `main`, or one that somebody ran again. A person can repeat those until the numbers suit them.
 - "baseline 3 commits older than the base": the newer commits on `main` have no recorded baseline.
 - "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
-There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One line counts the answers for earlier commits. So neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides.
 
@@ -190,7 +190,7 @@ tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "m
 
 The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line says "this pull request changes the check itself", because the lock is a part of the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it.
 
-To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment says what changed, for example "1 case is gone". Make this change in a pull request of its own, so that it hides nothing else. Then:
+To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. Then:
 
 - Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
 - Or a person who may bypass the rule merges it.
@@ -327,6 +327,13 @@ jobs:
 - Push one tag at a time. GitHub creates no event when more than three tags are pushed at once.
 - With both workflows in one repository, give the two checks the same `name` only when they run the same eval and the same lock.
 
+## What changed in v2.1.0
+
+- TallyLock 0.3.2. When a lock has lost cases, the comment names them. `tallylock-version: 0.3.0` still works.
+- The first line names the baseline's commit and what limits it, in plain words.
+- An earlier check against another base branch names that branch.
+- Where no timestamp is required, a silent service costs 10 seconds, not 30.
+
 ## What changed from v1
 
 The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
@@ -337,14 +344,13 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - TallyLock 0.3.0 or later only. The 0.2 versions do not know the noise rule. If you need one, stay on v1.
 - New: the `comment` action, `baseline: branch`, plain scores (`score-direction`), merge queues, and the options `rule`, `on-unclear`, `min-detectable`, `score-tolerance`, `on-command-change`, `on-dataset-unknown` and `dataset`.
 - `require-timestamp` is `auto` by default. A release still needs a timestamp. A pull request no longer blocks when no service answers.
-- Fixed: v1 used `tsa-urls` only with `anchor: true`, and otherwise asked TallyLock's own two services. It also waited 10 seconds before it asked.
+- Fixed: v1 ignored `tsa-urls` without `anchor: true`.
 - A check of a pull request no longer reads the ledger store. The store is for releases.
-- `baseline` is `release` by default. It means the same as v1's `release:previous`, which still works.
+- `baseline` is `release` by default, the same as v1's `release:previous`, which still works.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
 - `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
 - Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
-- Stored plans of other commits are not checked again on every run.
 
 ## Signed labels (`sign: true`)
 
@@ -363,7 +369,7 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 5. The baseline is found (see [Baselines](#baselines)).
 6. For a release, the ledger store branch is fetched and its history is checked: under `.tallylock/plans/` a commit may only add files and append lines to a ledger, or `ledger_store_rewritten`. For a release baseline, the store commit recorded with it must still be in the history, and its plan in the store. TallyLock checks and merges the stored plans of this commit, and copies the others as they are. Pull requests, merge queues and `baseline: branch` skip this step.
 7. The eval runs under `tallylock run`. Its output is printed between `::stop-commands::` markers with a random token, so nothing it prints becomes a workflow command. Its environment has no `GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY`, `GITHUB_STATE` or Actions runtime token. If it changed one of the runner's command files, the file is put back and the check stops with an error.
-8. The timestamp services get the hash of the newest ledger head. One timestamp is enough. Where one is required and none came, they are asked again after 10, 30 and 90 seconds.
+8. The timestamp services get the hash of the newest ledger head. One timestamp is enough, and the check waits 10 seconds at most. Where one is required, it waits 30, and asks again after 10, 30 and 90 seconds.
 9. The receipt file is exported, never with outputs, and verified.
 10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
@@ -403,7 +409,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 - To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one got worse and the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
-- When a commit has only runs by hand, and the best of them got worse or could not be compared itself, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. If the check stops every merge until then, wait for the scheduled run, push to `main` directly, or take the check off the required ones for one merge. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
+- When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. If the check stops every merge until then, wait for the scheduled run, push to `main` directly, or take the check off the required ones for one merge. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
 - The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
 - GitHub deletes artifacts after 90 days, or sooner if your settings say so. The monthly schedule makes a new one in time. With no baseline left, the check blocks with `branch_baseline_not_found`, or with `baseline_expired` when GitHub still says so. Run the workflow on the base branch, then run the check again.
 - The first pull request that brings the workflow has nothing to compare with. It passes with a warning. That is so only while the base branch does not have the workflow file, or has it with `release`, `release:<tag>`, `file:<path>` or `none` written out as every `baseline`, and while no branch has a baseline. An expression counts as a branch baseline, and so does the use of a reusable workflow or of an action from your own repository (`uses: ./...`), because the file does not show what they do. Otherwise a missing baseline would give a green check.
@@ -420,7 +426,7 @@ Sometimes the run of `main` is the problem, for example after an outage of your 
 
 Do neither when `main` got worse on purpose. Pull requests are already compared with the new level, and a re-run would take it away.
 
-After a new run, run the check of the pull request again. The first line then says "against a baseline started by hand". When there was no older baseline to compare that run with, it adds "that could not be compared itself".
+After a new run, run the check of the pull request again. Its first line then says that the baseline was started by hand.
 
 ### Releases
 
@@ -513,7 +519,7 @@ All inputs are strings.
 | `on-dataset-unknown` | `warn` | `warn` or `block`: a plain score whose plan does not record the test set |
 | `on-earlier-blocked` | `warn` | `warn` or `block`: what earlier blocked plans since the baseline do |
 | `ledger-store-content` | `auto` | `auto`, `redacted` or `full`. `auto` is `redacted` in a public repository and `full` otherwise |
-| `tsa` | `true` | Request RFC 3161 timestamps; `false` passes `--no-tsa` |
+| `tsa` | `true` | Request RFC 3161 timestamps; `false` asks nobody |
 | `tsa-urls` | (empty) | Newline-separated `--tsa` URLs; empty uses TallyLock's defaults |
 | `anchor` | `false` | `true` requests OpenTimestamps anchoring |
 | `ledger-store` | `branch` | `branch` or `none`. Only checks of releases use the store: never a pull request, and never `baseline: branch` |
@@ -638,15 +644,15 @@ Every `uses:` in the actions and in the examples is pinned to a full commit with
 TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
 
 ```sh
-python tools/gen_requirements.py requirements 0.3.0 zizmor==1.33.1
+python tools/gen_requirements.py requirements 0.3.2 zizmor==1.33.1
 ```
 
-It takes the hashes from PyPI, and checks that every Python version and architecture downloads with them.
+It takes the hashes from PyPI, and checks them for every Python version and architecture.
 
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
 ```sh
-pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.0-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.2-py3-none-any.whl
 ```
 
 The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers.
