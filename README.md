@@ -4,6 +4,8 @@ This GitHub Action runs your eval a few times on every pull request, compares it
 
 It is built on [TallyLock](https://github.com/TriplePassLabs/tallylock). Every run is recorded, and every answer comes with a receipt file that anyone can check again.
 
+See it on two real pull requests: [one breaks three cases](https://github.com/TriplePassLabs/tallylock-action-demo/pull/41), and [one breaks none](https://github.com/TriplePassLabs/tallylock-action-demo/pull/42).
+
 What it costs, and what leaves the runner:
 
 - **Your model bill.** The eval runs 5 times for each push to a pull request and each push to `main`, each time somebody edits a pull request's title or text, and once a month. [Fewer runs](#how-many-cases-and-runs) are possible.
@@ -68,7 +70,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r evals/requirements.txt
-      - uses: TriplePassLabs/tallylock-action@2222222222222222222222222222222222222222 # v2.0.0
+      - uses: TriplePassLabs/tallylock-action@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
         with:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
@@ -87,7 +89,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@2222222222222222222222222222222222222222 # v2.0.0
+      - uses: TriplePassLabs/tallylock-action/comment@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
         with:
           lock: evals/lock.json
           baseline: branch
@@ -107,7 +109,7 @@ If your eval calls a model, give the key to the check step only:
 
 ### Questions
 
-**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
+**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option of the comparison that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
 **Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
 
@@ -160,7 +162,7 @@ If the command names what you compare, for example `--model B`, set `on-command-
 
 The first line also says what limits the answer:
 
-- "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. This stands in place of "better" and "no clear change", and next to every other answer. The comment also lists every option that is not the default.
+- "this pull request changes the check itself": it changes the lock, the test set, the baseline file or anything under `.github/`. Review that change first. This stands in place of "better" and "no clear change", and next to every other answer. The comment also lists every option of the comparison that is not the default.
 - "against a baseline that had itself got worse at" a commit: the run on `main` was itself worse than the one before it, so "no clear change" means as bad as that.
 - "against a baseline that could not be compared itself at" a commit: there was no older baseline left to compare that run with, or the comparison gave no clear answer.
 - "against a baseline started by hand": the baseline is from a manual run of `main`, or from a run of `main` that somebody ran again. A person can repeat those until the numbers suit them.
@@ -168,7 +170,7 @@ The first line also says what limits the answer:
 - "but the check job did not pass": this comparison is fine, and the check failed for another reason. See its log.
 - "blocked here, but the check job passed": the comment makes the comparison again in a clean job, and the two do not agree. Find out why before you merge.
 
-There is one comment for each gate `name`, updated in place. It answers only for the commit it names. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
+There is one comment for each gate `name` (in brackets, `release` by default), updated in place. It answers only for the commit it names. The commit of the "candidate plan" is GitHub's test merge of that commit. It says which run of `main` recorded the baseline, and what started that run. Every earlier check of the same commit stays in it as a line, and one line counts the answers for earlier commits, so neither a re-run nor a new commit hides a red one. If somebody else edits the comment, it says so from then on.
 
 The comment is there to read. The required check decides.
 
@@ -188,7 +190,7 @@ tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "m
 
 The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line says "this pull request changes the check itself", because the lock is a part of the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it.
 
-To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment says what changed, for example "1 case is gone". Make this change in a pull request of its own, so that it hides nothing else. There are two ways to merge it:
+To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment says what changed, for example "1 case is gone". Make this change in a pull request of its own, so that it hides nothing else. Then:
 
 - Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
 - Or a person who may bypass the rule merges it.
@@ -269,7 +271,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@2222222222222222222222222222222222222222 # v2.0.0
+        uses: TriplePassLabs/tallylock-action@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -289,7 +291,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@2222222222222222222222222222222222222222 # v2.0.0
+        uses: TriplePassLabs/tallylock-action/store@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
 
   release:
     needs: [check, store]
@@ -301,7 +303,7 @@ jobs:
       contents: write
     steps:
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@2222222222222222222222222222222222222222 # v2.0.0
+        uses: TriplePassLabs/tallylock-action/attach@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
         with:
           store-tip: ${{ needs.store.outputs.tip }}
 
@@ -342,7 +344,7 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
 - Every command has a time limit: 2 minutes for a call to GitHub, 5 for git, 15 for anything else. The eval has none, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
-- Stored plans of other commits are not checked again on every run. In v1 each one added about half a second.
+- Stored plans of other commits are not checked again on every run.
 
 ## Signed labels (`sign: true`)
 
@@ -414,11 +416,11 @@ When a release with a receipt file exists, it is a second baseline, the anchor. 
 Sometimes the run of `main` is the problem, for example after an outage of your model provider. There are two ways to record that commit again. In both, the new run counts as started by hand.
 
 1. Start a manual run first: Actions, this workflow, "Run workflow" on `main`. It counts when main's own run had got worse and the new one is fine. In every other case the check stays with main's own run, and nothing is lost.
-2. If that does not help, open main's own run and choose "Re-run all jobs". Think before that click: GitHub then no longer lists the first attempt, so its baseline is gone. When the new attempt got worse than the automatic run before it, or cannot be compared, it is passed over. Pull requests are then compared with that older run until the next push or scheduled run on `main`.
+2. If that does not help, open main's own run and choose "Re-run all jobs". GitHub then no longer lists the first attempt, so its baseline is gone. When the new attempt got worse than the automatic run before it, or cannot be compared, it is passed over. Pull requests are then compared with that older run until the next push or scheduled run on `main`.
 
 Do neither when `main` got worse on purpose. Pull requests are already compared with the new level, and a re-run would take it away.
 
-After a new run, run the check of the pull request again. The first line then says "against a baseline started by hand", and the comment names the run, for example "attempt 2, started by hand". That is expected.
+After a new run, run the check of the pull request again. The first line then says "against a baseline started by hand". When there was no older baseline to compare that run with, it adds "that could not be compared itself".
 
 ### Releases
 
@@ -499,7 +501,7 @@ All inputs are strings.
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
-| `require-timestamp` | `auto` | `auto`, `true` or `false`: the plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged. `auto` asks that of a release only. With `baseline: branch`, on a pull request and in a merge queue, a missing one is a note in the summary |
+| `require-timestamp` | `auto` | `auto`, `true` or `false`: the plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged. `auto` asks that of a release only. With `baseline: branch`, on a pull request and in a merge queue, a missing one is a note in the summary, unless `tsa` is `false` |
 | `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
 | `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
 | `rule` | `noise` | `noise` blocks what run-to-run noise does not explain. `exact` is v1's rule: any drop beyond the tolerance blocks |
@@ -625,7 +627,7 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `sign-private-repository` | `false` | `true` allows `sign` in a private or internal repository |
 | `token` | `${{ github.token }}` | Creates the release: the job needs `contents: write` |
 
-Pass `attach` the same policy inputs as the check (none, with the defaults). It refuses a check report whose policy differs from its own, and it refuses `baseline: branch`.
+Pass `attach` the same policy inputs as the check. It refuses a check report whose policy differs from its own, and it refuses `baseline: branch`.
 
 Outputs: `release-url`, and `immutable` (`true` or `false`).
 
@@ -633,13 +635,13 @@ Outputs: `release-url`, and `immutable` (`true` or `false`).
 
 Every `uses:` in the actions and in the examples is pinned to a full commit with the version in a comment. Each action release is an immutable GitHub release, so its tag cannot move. The moving tags `v1` and `v2` exist for convenience only; pin the commit.
 
-TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64, installed with `--require-hashes --only-binary :all: --no-deps`. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
+TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
 
 ```sh
 python tools/gen_requirements.py requirements 0.3.0 zizmor==1.33.1
 ```
 
-It resolves the dependencies with `uv` for each Python version and architecture, takes the hashes from PyPI, and checks that every target downloads with them on ubuntu-22.04 and ubuntu-24.04.
+It takes the hashes from PyPI, and checks that every Python version and architecture downloads with them.
 
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
@@ -679,7 +681,7 @@ With nothing changed, independent runs and equally many on both sides, one compa
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- The store grows with every release, and later releases take a little longer to check. In a test with 30 cases, a check took 4 seconds with 3 stored plans and 12 seconds with 123.
+- The store grows with every release, and later releases take a little longer to check. In a test a check took 4 seconds with 3 stored plans, and 12 with 123.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 - With a matrix, `needs.check.result` covers every check of it. When one fails, each comment says that the check job did not pass. Give each gate its own job when that matters.

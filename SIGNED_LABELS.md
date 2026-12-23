@@ -16,7 +16,7 @@ The release job of [the README's example](README.md#check-a-release) becomes:
       id-token: write
     steps:
       - name: Create the release with the receipt and a signed label attached
-        uses: TriplePassLabs/tallylock-action/attach@2222222222222222222222222222222222222222 # v2.0.0
+        uses: TriplePassLabs/tallylock-action/attach@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
         with:
           store-tip: ${{ needs.store.outputs.tip }}
           sign: 'true'
