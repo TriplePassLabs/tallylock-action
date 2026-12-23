@@ -650,7 +650,7 @@ Every `uses:` in the actions and in the examples is pinned to a full commit with
 TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
 
 ```sh
-python tools/gen_requirements.py requirements 0.3.4 zizmor==1.33.1
+python tools/gen_requirements.py requirements 0.3.5 zizmor==1.33.1
 ```
 
 It takes the hashes from PyPI, and checks them for every Python version and architecture.
@@ -658,7 +658,7 @@ It takes the hashes from PyPI, and checks them for every Python version and arch
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
 ```sh
-pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.4-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.5-py3-none-any.whl
 ```
 
 The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers.
