@@ -112,7 +112,7 @@ SENTENCES = {
     "baseline_wrong_commit": "The baseline plan was not recorded at the baseline release commit.",
     "baseline_mutable": "The baseline release is not immutable, and this repository requires an immutable baseline.",
     "compare_disagrees": "The comparison and the receipt verifier disagreed about a file.",
-    "lock_changed": "The candidate uses a different lock than the baseline.",
+    "lock_changed": "The candidate and the baseline do not have the same lock.",
     "tolerance_widened": "The candidate's lock widens a tolerance of the baseline's lock.",
     "replayed_baseline_export": "A candidate attempt imported the same export file as a baseline attempt.",
     "identical_to_baseline": "Candidate attempts have the same results as baseline attempts.",
@@ -145,10 +145,10 @@ SENTENCES = {
     "baseline_refused": "The artifact of the base branch's run is not what this check makes there, so it is not used "
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
-    "baseline_old_lock": "The baseline has another lock. This pull request changes neither the lock file nor the "
-                         "workflow file, so the option on-lock-change does not count here. Usually the base branch has "
-                         "a new lock, and its run with that lock is not done yet, or it failed. Run this check again "
-                         "when that run has succeeded.",
+    "baseline_old_lock": "The baseline does not have the same lock as this commit. This pull request changes neither "
+                         "the lock file nor the workflow file, so the option on-lock-change does not count here. "
+                         "Usually the base branch has changed its lock, and its run after that is not done yet, or it "
+                         "failed. Run this check again when that run has succeeded.",
     "anchor_wrong_commit": "The anchor release could not be bound to an ancestor of the candidate commit.",
     "earlier_plans_blocked": "Earlier plans since the baseline were blocked.",
     "baseline_ambiguous": "The baseline release carries more than one receipt file for this gate.",
@@ -2137,9 +2137,11 @@ def old_lock_blocks(raw, baseline, changed):
     return ["baseline_old_lock"] * any(item["code"] == "lock_changed" for item in report.get("reasons", []))
 
 
-# tallylock gate's line about another lock. After its first sentence it says how a pull request can change the lock.
-LOCK_LINE = re.compile(r"^(- (?:Blocked|Warning): (?:`lock_changed`\. )?The lock changed since the baseline [^\n]*?, "
-                       r"so nothing was compared\.) [^\n]*$", re.M)
+# tallylock gate's line about another lock, or a lock on one side only. After its first sentence it says how a pull
+# request can change the lock.
+LOCK_LINE = re.compile(r"^(- (?:Blocked|Warning): (?:`lock_changed`\. )?The (?:lock changed since the baseline [^\n]*?|"
+                       r"candidate has a lock and the baseline has none|baseline has a lock and the candidate has none"
+                       r"), so nothing was compared\.) [^\n]*$", re.M)
 
 
 def without_advice(text, blocks):
@@ -2356,7 +2358,7 @@ def check_summary(st):
                      f"{words[data['own'][0]]}. Pull requests that use this run as their baseline will say so.")
     if data.get("new_lock"):
         notes.append(f"The lock changed since this branch's baseline before it, at commit {data['new_lock'][:8]}, so "
-                     "this run was not compared with that one. It is the first baseline with the new lock.")
+                     "this run was not compared with that one. It is the first baseline since that change.")
     newer = passed_over(data.get("baseline") or {})
     if newer and verdict_of(data, report) == "blocked":
         first, rest = text.split("\n", 1)

@@ -1113,6 +1113,22 @@ def pieces(report, venv):
             report.check(f"the first line {answer!r}, {ending}, is read whole", action.shown_safely(text, "release")
                          and action.gate_answer(text, "release").group(1) == answer and shown
                          and shown.group(2) == answer, text)
+    # What the gate says of another lock ends in advice for a pull request that changes the lock. For one that does not,
+    # only that end is left out. An anchor's line stays whole: its advice is right for every pull request.
+    more, seen = "That can hide a drop, so a person has to decide.", []
+    for said, cut in (("The lock changed since the baseline (1 case is gone), so nothing was compared.", True),
+                      ("The candidate has a lock and the baseline has none, so nothing was compared.", True),
+                      ("The baseline has a lock and the candidate has none, so nothing was compared.", True),
+                      ("The lock changed since the anchor (1 case is gone), so nothing was compared with it.", False),
+                      ("The candidate has a lock and the anchor has none, so nothing was compared with it.", False)):
+        for lead in ("- Blocked: ", "- Warning: ", "- Blocked: `lock_changed`. ", "- Warning: `lock_changed`. "):
+            text = [f"{head}{lead}{said}{end}\n- Warning: {more}\n" for end in (f" {more}", "")]
+            seen.append([said, lead, action.without_advice(text[0], ["baseline_old_lock"]) == text[cut],
+                         action.without_advice(text[1], ["baseline_old_lock"]) == text[1],
+                         action.without_advice(text[0], ["lock_changed"]) == text[0]])
+    report.check("the advice after another lock, a first one and one that is gone is left out where it does not help",
+                 len(seen) == 20 and all(all(item[2:]) for item in seen), str([item for item in seen if not all(
+                     item[2:])]))
     # Should tallylock ever let such a text through, only the verdict line is posted.
     os.environ.update({"RUNNER_TEMP": str(WORK/"pieces"), "TL_NAME": "release"})
     state = action.State("comment")

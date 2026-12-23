@@ -23,6 +23,11 @@ SIX = [f"case-{number:02d}" for number in range(10, 16)]
 NO_LOCK = {"lock": "", "import": ""}
 # A check whose plan goes to the ledger store, as a release's does.
 STORED = {"baseline": "none"}
+# What a pull request is told that waits for the base branch's first run with another lock, or without one.
+OLD_LOCK = ("The baseline does not have the same lock as this commit. This pull request changes neither the lock file "
+            "nor the workflow file, so the option on-lock-change does not count here. Usually the base branch has "
+            "changed its lock, and its run after that is not done yet, or it failed. Run this check again when that "
+            "run has succeeded.")
 
 
 def inputs(report, venv):
@@ -1144,9 +1149,7 @@ def removed(report, venv):
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.
     merged = project.commit("a case less, and the new lock", edit=lock)
     other = project.pull(edit=lambda: note.write_text("another change\n"))
-    said = ("The baseline has another lock. This pull request changes neither the lock file nor the workflow file, so "
-            "the option on-lock-change does not count here. Usually the base branch has a new lock, and its run with "
-            "that lock is not done yet, or it failed. Run this check again when that run has succeeded.")
+    said = OLD_LOCK
     for run_id, inputs, codes in ((825, None, "lock_changed baseline_old_lock"), (826, accept, "baseline_old_lock")):
         result, line, body = told(other, run_id, inputs)
         report.check("a pull request that leaves the lock alone waits for that run" + ", also with accept" * bool(
@@ -1169,7 +1172,7 @@ def removed(report, venv):
     report.check("main's first run with the new lock says so, and not that it is as good as the one before it",
                  first.code == 0 and gate_report(first)["action"]["branch_state"] == {"state": "first", "commit": None}
                  and f"The lock changed since this branch's baseline before it, at commit {start[:8]}, so this run was "
-                 "not compared with that one. It is the first baseline with the new lock." in first.summary
+                 "not compared with that one. It is the first baseline since that change." in first.summary
                  and "not clearly worse" not in first.summary, f"{first!r} {first.summary[-900:]}")
     result, line, body = told(other, 829)
     report.check("then the same pull request is compared", result.code == 0
@@ -1379,6 +1382,37 @@ def plain(report, venv):
     result = project.check(project.pull_event(topic, 514), {**unknown, "on-dataset-unknown": "block"})
     report.check("on-dataset-unknown: block blocks a plan that names no test set", result.code == 3
                  and reasons(result).get("dataset_unknown") == "block", f"{result!r} {reasons(result)}")
+
+    # The first lock, and a lock that is taken away. Only a pull request that does it is told what it can do. Any other
+    # one waits for main's next run.
+    project = pulls.Project(WORK, "one-lock", venv)
+    told, notes = told_by(project), project.repo/"notes.txt"
+    start = project.commit("the workflow", edit=project.workflow)
+    project.record(520, inputs=unknown)
+    for run_id, has, lacks, act, inputs, others in (
+            (520, "candidate", "baseline", "add", None, None),
+            (530, "baseline", "candidate", "take away", unknown, {"score-direction": "higher"})):
+        said = f"The {has} has a lock and the {lacks} has none, so nothing was compared."
+        for number, case, edit, codes, more, times in (
+                (1, "that does it is told what it can do", lambda: project.workflow(f"{pulls.ASKS}# {act} the lock\n"),
+                 "lock_changed", " That can hide a drop, so a person has to decide. If the pull request is meant to "
+                 f"{act} the lock, set on-lock-change: accept for it", 0),
+                (2, "that does not is told to wait for main", lambda: notes.write_text(act),
+                 "lock_changed baseline_old_lock", "\n", 1)):
+            result, line, body = told(project.pull(edit=edit), run_id + number, inputs, others)
+            report.check(f"{act} the lock: a pull request {case}", result.code == 3
+                         and result.outputs["reasons"] == codes and all(
+                             text.count(said + more) == 1 and text.count(OLD_LOCK) == times
+                             for text in (result.summary.replace("\\", ""), body)),
+                         f"{result!r} {result.summary[:1200]} {body}")
+        merged = project.commit(f"main: {act} the lock", edit=lambda: notes.write_text(f"{act} it on main\n"))
+        first = project.record(run_id + 5, inputs=inputs)
+        report.check(f"{act} the lock: main's first run after that is a first baseline, and says so", first.code == 0
+                     and gate_report(first)["action"]["branch_state"] == {"state": "first", "commit": None}
+                     and f"The lock changed since this branch's baseline before it, at commit {start[:8]}, so this run "
+                     "was not compared with that one. It is the first baseline since that change." in first.summary,
+                     f"{first!r} {first.summary[-900:]}")
+        start = merged
 
 
 def main():
