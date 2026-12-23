@@ -1096,7 +1096,7 @@ def readme(report, venv):
 SMALL_EVAL = '''import json
 import sys
 from pathlib import Path
-names, model = (json.loads(Path(f"evals/{name}.json").read_text()) for name in ("names", "model"))
+names, model = (json.loads(Path(path).read_text()) for path in ("evals/names.json", "app/model.json"))
 Path("results.jsonl").write_text("".join(
     json.dumps({"case": name, "pass": name not in model["fail"]}) + "\\n" for name in names))
 sys.exit(bool(model["fail"]))
@@ -1136,7 +1136,7 @@ def newcomer(report, venv):
             (repo/name).unlink(missing_ok=True)
         project.model(fail=fail)
         (repo/"notes.txt").write_text(line)
-        h.sh(["git", "add", "evals", "notes.txt"], cwd=repo)
+        h.sh(["git", "add", "app", "notes.txt"], cwd=repo)
         h.sh(["git", "commit", "-q", "-m", "my change"], cwd=repo)
         ok, seen = recorded(project, record, "after.json")
         result = shell(project, compare[0])
