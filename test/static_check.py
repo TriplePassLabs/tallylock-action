@@ -200,6 +200,28 @@ if readme.exists():
           f"EVAL_TOOLS.md: its workflow is the README's, with other lines for the eval only ({gone} {new})")
     check(flow.count("OPENAI_API_KEY") == 3 and "change the three places" in pages["EVAL_TOOLS.md"]
           and flow.count("secrets.") == 2, "EVAL_TOOLS.md: a reader with another key changes three places")
+    # The parts for DeepEval and Inspect AI have two steps, which make the README's workflow a whole one again.
+    for tool, command, source, file, more in (
+            ("DeepEval", '["deepeval", "test", "run", "evals/test_support.py"]',
+             "deepeval-test-run-v2:.deepeval/.latest_run_full.json", "evals/test_support.py",
+             ["DEEPEVAL_TELEMETRY_OPT_OUT: 'YES' # else DeepEval sends usage data to its makers"]),
+            ("Inspect AI", '["sh", "evals/inspect.sh"]', "inspect-log-v1:inspect.json", "evals/task.py", [])):
+        part = harness.tool_part(pages["EVAL_TOOLS.md"], tool)
+        flow = harness.tool_workflow(text, part)
+        gone = [line.strip() for line in first.splitlines() if line not in flow.splitlines()]
+        new = [line.strip() for line in flow.splitlines() if line not in first.splitlines()]
+        check(gone == ["""command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
+                       "# The files of your test. Leave out what you test, such as a prompt.", "check-files: evals/",
+                       "check-files: evals/"]
+              and new == ["env:", "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}", *more, f"command: '{command}'",
+                          f"import: {source}", f"dataset: {file}", f"dataset: {file}"]
+              and "in place of the last step of `check`:" in part and "in place of the only step of `comment`:" in part,
+              f"EVAL_TOOLS.md: the steps for {tool} fit into the README's workflow ({gone} {new})")
+        typed = re.findall(r"^   (tallylock run .*)$", part, re.M)
+        words = " ".join(re.findall(r'"([^"]+)"', command))
+        check(len(typed) == 1 and f"--dataset {file} --import {source} -- {words}" in typed[0]
+              and f"tallylock lock new --profile {source.split(':')[0]} --cases-from {source.split(':')[1]} " in part,
+              f"EVAL_TOOLS.md: {tool} runs on a computer as in the workflow ({typed})")
     ci = (ROOT/".github"/"workflows"/"test.yml").read_text(encoding="utf-8")
     check(node.strip("- ") in ci and "run: npm install -g promptfoo@0.128.0 #" in ci
           and "npm install -g promptfoo@0.128.0\n" in pages["EVAL_TOOLS.md"].split("```yaml\nname:")[0],

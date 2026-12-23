@@ -54,7 +54,7 @@ jobs:
 
       - name: Static checks and shellcheck
         run: |
-          shellcheck scripts/run.sh test/t2_install.sh test/tl8_sign_install.sh
+          shellcheck scripts/run.sh test/t2_install.sh test/tl8_sign_install.sh test/mock/git
           python3 test/static_check.py
 
   install:
@@ -172,7 +172,8 @@ jobs:
       fail-fast: false
       matrix:
         parts:
-          - pieces readme newcomer tools
+          - pieces readme newcomer
+          - tools others
           - life
           - review
           - hostile

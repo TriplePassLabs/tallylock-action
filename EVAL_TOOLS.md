@@ -1,6 +1,6 @@
-# The check for promptfoo and Inspect AI
+# The check for promptfoo, DeepEval and Inspect AI
 
-The [README](README.md) shows the check for a Python script that writes `results.jsonl`. This page has the whole way for a promptfoo eval, and the lines that are different for Inspect AI. The rest of the README stays true for both: what the comment says, required checks, forks and releases.
+The [README](README.md) shows the check for a Python script that writes `results.jsonl`. This page has the whole way for [promptfoo](#promptfoo), [DeepEval](#deepeval) and [Inspect AI](#inspect-ai): how to lock your cases, and the lines of your workflow. The rest of the README stays true for all three: what the comment says, required checks, forks and releases.
 
 ## promptfoo
 
@@ -115,29 +115,130 @@ Good to know:
 - **Two providers or prompts.** Each test then counts once for each of them, as a case of its own. A second one renames every case, so it needs a new lock.
 - **Other tests.** When you add, rename or remove tests, delete `lock.json` and give the third and fourth command of step 2 again, in the same pull request. [When your cases change](README.md#when-your-cases-change) says what the comment shows then.
 
+## DeepEval
+
+1. Give each test case a `name`, as in `LLMTestCase(name="refund-after-20-days", ...)`. The comment calls the case by it. Everybody who can read the repository can read these names.
+
+2. List the packages of your eval in `evals/requirements.txt`, `deepeval` too. Run the eval, lock the list of cases, once, and commit the lock. If your app or your metrics call a model, this shell needs your key:
+
+   ```sh
+   pip install tallylock -r evals/requirements.txt
+   deepeval test run evals/test_support.py
+   tallylock lock new --profile deepeval-test-run-v2 --cases-from .deepeval/.latest_run_full.json --name "my cases" --out evals/lock.json
+   printf '%s\n' '' .deepeval/ __pycache__/ .tallylock/ /before.json /after.json /comment.md >> .gitignore
+   git add evals .gitignore && git commit -m "Lock the eval cases"
+   ```
+
+3. Try it on your computer before you push, if you like: step 3 of the [README](README.md#check-every-pull-request), with this as the first of its three commands.
+
+   ```sh
+   tallylock run --repeat 5 --no-tsa --no-anchor --lock evals/lock.json --dataset evals/test_support.py --import deepeval-test-run-v2:.deepeval/.latest_run_full.json -- deepeval test run evals/test_support.py
+   ```
+
+4. Give the repository your key: Settings, "Secrets and variables", "Actions". An eval without a key does not need its line in the next step. A run that gets no key says so at once with [one more step](README.md#forks).
+
+5. Take the [README's workflow](README.md#check-every-pull-request), and put this in place of the last step of `check`:
+
+   ```yaml
+         - uses: TriplePassLabs/tallylock-action@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+           env:
+             OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+             DEEPEVAL_TELEMETRY_OPT_OUT: 'YES' # else DeepEval sends usage data to its makers
+           with:
+             lock: evals/lock.json
+             command: '["deepeval", "test", "run", "evals/test_support.py"]'
+             import: deepeval-test-run-v2:.deepeval/.latest_run_full.json
+             dataset: evals/test_support.py
+             baseline: branch
+   ```
+
+   And this in place of the only step of `comment`:
+
+   ```yaml
+         - uses: TriplePassLabs/tallylock-action/comment@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+           with:
+             lock: evals/lock.json
+             dataset: evals/test_support.py
+             baseline: branch
+             check-result: ${{ needs.check.result }}
+   ```
+
+   Save it as `.github/workflows/tallylock.yml`, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer. Then go on with step 5 of the README.
+
+Good to know:
+
+- **Exit code 1.** DeepEval ends with it when a test failed. That is fine here, because only the results count.
+- **What passes.** A case passes when DeepEval says that it passed. So your metrics and their thresholds decide, and the lock needs no rule.
+- **No answer.** A metric without a score, for example because its judge did not answer, makes its case an error. A test that stops before `assert_test` leaves no result. Both count as failed. When a tenth of the results or more are errors, the comment says so first.
+- **Your checks.** The metrics and their thresholds are in the test file, not in the lock. `dataset` names that file, so the first line goes on with "but this pull request changes the check itself" when one does. What the test loads from other files, such as a list of cases or the prompt of a judge, belongs in [`check-files`](README.md#files-that-are-a-part-of-the-test), in both jobs. Your own prompt does not: keep it in a file outside `evals/`.
+- **Several test files.** Write the folder in `command`: `"evals"` in place of `"evals/test_support.py"`. Then leave out `dataset`, and write `check-files: evals/` in both jobs.
+- **No cache.** Do not add `-c`. With it, a case that gets the same answer again keeps the score of the last run.
+- **The log.** It shows the question and the answer of each test that failed. Add `"--tb=no"` to `command` if not everybody who can read the repository may see them. The reasons that a judge gives stay in DeepEval's table.
+
 ## Inspect AI
 
-Give every sample an `id`: the comment calls the case by it. Put the eval into a script, `evals/inspect.sh`, with your task and your model:
+1. Give every sample an `id`. The comment calls the case by it. Everybody who can read the repository can read these names.
 
-```sh
-rm -rf inspect-logs
-inspect eval evals/task.py --model YOUR_MODEL --log-format json --log-dir inspect-logs --no-fail-on-error
-mv inspect-logs/*.json inspect.json
-```
+2. Inspect gives each log a new name. So put the eval into a script, `evals/inspect.sh`, with your task and your model:
 
-Lock the cases. The script calls your model here, so this shell needs your key. The rule says which score is a pass, here a right answer of the scorer `match`:
+   ```sh
+   rm -rf inspect-logs
+   inspect eval evals/task.py --model YOUR_MODEL --log-format json --log-dir inspect-logs --no-fail-on-error
+   mv inspect-logs/*.json inspect.json
+   ```
 
-```sh
-echo '{"conditions": [{"name": "match", "source": "any", "test": ">=", "value": "1"}]}' > evals/pass-rule.json
-sh evals/inspect.sh
-tallylock lock new --profile inspect-log-v1 --cases-from inspect.json --name "my cases" --pass-rule evals/pass-rule.json --out evals/lock.json
-```
+3. List the packages of your eval in `evals/requirements.txt`: `inspect-ai`, and that of your model's provider. Run the eval, lock the list of cases, once, and commit the lock. The script calls your model here, so this shell needs your key. The rule says which score is a pass, here a right answer of the scorer `match`:
 
-Put `inspect.json`, `inspect-logs/` and `.tallylock/` into `.gitignore`, and `inspect-ai` with the package of your model's provider into `evals/requirements.txt`. Then take the README's workflow and change two lines:
+   ```sh
+   pip install tallylock -r evals/requirements.txt
+   sh evals/inspect.sh
+   echo '{"conditions": [{"name": "match", "source": "any", "test": ">=", "value": "1"}]}' > evals/pass-rule.json
+   tallylock lock new --profile inspect-log-v1 --cases-from inspect.json --name "my cases" --pass-rule evals/pass-rule.json --out evals/lock.json
+   printf '%s\n' '' inspect.json inspect-logs/ __pycache__/ .tallylock/ /before.json /after.json /comment.md >> .gitignore
+   git add evals .gitignore && git commit -m "Lock the eval cases"
+   ```
 
-```yaml
-          command: '["sh", "evals/inspect.sh"]'
-          import: inspect-log-v1:inspect.json
-```
+4. Try it on your computer before you push, if you like: step 3 of the [README](README.md#check-every-pull-request), with this as the first of its three commands.
 
-For every other tool, see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
+   ```sh
+   tallylock run --repeat 5 --no-tsa --no-anchor --lock evals/lock.json --dataset evals/task.py --import inspect-log-v1:inspect.json -- sh evals/inspect.sh
+   ```
+
+5. Give the repository your key: Settings, "Secrets and variables", "Actions". A run that gets no key says so at once with [one more step](README.md#forks).
+
+6. Take the [README's workflow](README.md#check-every-pull-request), and put this in place of the last step of `check`:
+
+   ```yaml
+         - uses: TriplePassLabs/tallylock-action@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+           env:
+             OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+           with:
+             lock: evals/lock.json
+             command: '["sh", "evals/inspect.sh"]'
+             import: inspect-log-v1:inspect.json
+             dataset: evals/task.py
+             baseline: branch
+   ```
+
+   And this in place of the only step of `comment`:
+
+   ```yaml
+         - uses: TriplePassLabs/tallylock-action/comment@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+           with:
+             lock: evals/lock.json
+             dataset: evals/task.py
+             baseline: branch
+             check-result: ${{ needs.check.result }}
+   ```
+
+   Save it as `.github/workflows/tallylock.yml`, and merge it into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer. Then go on with step 5 of the README.
+
+Good to know:
+
+- **The exit code.** `inspect eval` ends with 0, also when answers are wrong. When it cannot start, there is no log, and the run counts as failed.
+- **Failed samples.** With `--no-fail-on-error` the run goes on when a sample fails. That sample is an error, and counts as failed. When a tenth of the results or more are errors, the comment says so first.
+- **Your checks.** The samples and the scorer are in the task file, not in the lock. `dataset` names that file, so the first line goes on with "but this pull request changes the check itself" when one does. What the task loads from other files, such as a list of samples or the prompt of a grader, belongs in [`check-files`](README.md#files-that-are-a-part-of-the-test), in both jobs. Your own prompt does not: keep it in a file outside `evals/`.
+- **One epoch, no cache.** A log with more than one epoch is refused, because the check repeats the eval itself. If your task turns on Inspect's cache for answers, turn it off here.
+- **Usage data.** Inspect AI sends none, so there is no switch for it.
+
+TallyLock reads the files of more tools: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).

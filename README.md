@@ -14,7 +14,7 @@ What it costs, and what leaves the runner:
 
 ## Check every pull request
 
-1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with any exit code when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. When a case got no answer, write `{"case": "arith-2", "error": "timed out"}`. It counts as failed, and the comment says so. If you use DeepEval, Inspect AI, promptfoo, Phoenix, LangSmith, Braintrust or OpenTelemetry, TallyLock reads their files too: see [Import results](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md). [EVAL_TOOLS.md](EVAL_TOOLS.md) has the whole workflow for promptfoo, and what is different for Inspect AI.
+1. Make your eval write `results.jsonl`, one line for each case: `{"case": "arith-1", "pass": true}`. It may end with any exit code when cases fail, because only the file counts. A run that writes no file counts as failed, and the check blocks. When a case got no answer, write `{"case": "arith-2", "error": "timed out"}`. It counts as failed, and the comment says so. If you use DeepEval, Inspect AI or promptfoo, go on with [EVAL_TOOLS.md](EVAL_TOOLS.md): it has their commands and their lines of the workflow. TallyLock also reads the files of [Phoenix, LangSmith, Braintrust and OpenTelemetry](https://github.com/TriplePassLabs/tallylock/blob/main/docs/IMPORTS.md).
 2. Lock the list of cases, once, and commit the lock. The `.gitignore` lines keep the results and the files of step 3 out of your commits, and `.tallylock/` too, because in CI the record lives in the runs' receipt files and, for releases, in [the store](#what-the-ledger-store-keeps):
 
    ```sh
@@ -41,7 +41,7 @@ What it costs, and what leaves the runner:
 
    `comment.md` holds the answer, the numbers and the broken cases, as the pull request would show them. Exit code 3 means that the check would fail. To try another change, delete `after.json` and `comment.md` first.
 
-4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. If your eval needs no packages, delete the line with `requirements.txt`. The lock may lie anywhere in the repository: write its path in both jobs. `{seed}` in `command` becomes the number of the run. Then merge the file into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
+4. Save this as `.github/workflows/tallylock.yml`, and change the lines that install and run your eval. `command` is what you type to start it, each word in its own quotes. `{seed}` in it becomes the number of the run. `import` is the format of the results, a colon, and the file that your eval writes. If your eval needs no packages, delete the line with `requirements.txt`. The lock may lie anywhere in the repository: write its path in both jobs. Then merge the file into `main`. The push to `main` records the first baseline. When that run is done, every pull request gets an answer.
 
 ```yaml
 name: TallyLock
@@ -114,11 +114,11 @@ If your eval calls a model, give the key to the check step only ([forks](#forks)
 
 **Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and every option that is not the default is named. A change of the eval's own code is named only [where the check can see it](#files-that-are-a-part-of-the-test), and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
-**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. See [How many cases and runs](#how-many-cases-and-runs).
+**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs: see [why](#how-many-cases-and-runs).
 
 **How do we take a bad case out without an admin?** With `on-lock-change: accept`: see [When your cases change](#when-your-cases-change).
 
-**Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. The program has to write `results.jsonl`, or another file that TallyLock reads. Set up your language before the check, and keep `setup-python`: the action itself runs on Python.
+**Does it work with an eval that is not Python?** Yes. `command` starts any program, for example `'["node", "evals/run.js"]'`. Set up your language before the check, and keep `setup-python`: the action itself runs on Python.
 
 **What if a timestamp service is down?** One of the two is enough. When both are down, a pull request is checked as always, and the job summary says that the timestamp is missing. A release blocks until you run it again later, because its receipt file has to show when the runs were made. `require-timestamp` changes that.
 
@@ -298,7 +298,7 @@ jobs:
         with:
           lock: evals/lock.json
           command: '["deepeval", "test", "run", "evals/test_arith.py"]'
-          import: deepeval-test-run-v1:.deepeval/.latest_run_full.json
+          import: deepeval-test-run-v2:.deepeval/.latest_run_full.json
 
   store:
     needs: check
@@ -350,7 +350,7 @@ jobs:
 
 ## What changed from v1
 
-The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. So `repeat` is 5 by default, not 1. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`: set `rule: exact`, which is v1's rule, for that one release. v2 needs TallyLock 0.3.0 or later.
+The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin. v1 blocked any drop. v2 blocks a drop that noise does not explain, and blocks when there are too few runs to tell. So `repeat` is 5 by default, not 1. If the last release has fewer than 3 runs, the first v2 release blocks with `too_few_runs`: set `rule: exact`, which is v1's rule, for that one release.
 
 [CHANGES.md](CHANGES.md) has the whole list, and what is new in each version since then.
 
@@ -647,13 +647,7 @@ Outputs: `release-url`, and `immutable` (`true` or `false`).
 
 Every `uses:` in the actions and in the examples is pinned to a full commit with the version in a comment. Each action release is an immutable GitHub release, so its tag cannot move. The moving tags `v1` and `v2` exist for convenience only; pin the commit.
 
-TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `requirements/lint.txt` pins zizmor for the action's own tests. `tools/gen_requirements.py` writes all three:
-
-```sh
-python tools/gen_requirements.py requirements 0.3.5 zizmor==1.33.1
-```
-
-It takes the hashes from PyPI, and checks them for every Python version and architecture.
+TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLock and every dependency pinned with `==` and SHA-256 hashes, wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64. With `sign: true`, `attach` installs from `requirements/sign/tallylock-<version>.txt` instead: TallyLock with its signing extra, pinned and hashed the same way. `tools/gen_requirements.py` writes both files with the hashes from PyPI.
 
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
@@ -693,14 +687,13 @@ With nothing changed, independent runs and equally many on both sides, one compa
 - Without the store, re-runs start from a fresh ledger. The summary says when a run was not stored.
 - A redacted store cannot be re-imported and cannot rebuild a receipt with outputs.
 - Drift smaller than noise adds up over many merges. The anchor bounds it against one release only.
-- The store grows with every release, and later releases take a little longer to check.
 - The attached receipt holds the runs stored up to that check. Later re-runs at the same commit are in the store only.
 - The comment can differ from the check when `main` recorded a new baseline between the two jobs. It names the run it used.
 - With a matrix, `needs.check.result` covers every check of it. When one fails, each comment says that the check job did not pass. Give each gate its own job when that matters.
 - A baseline must hold at most 16 MiB in one receipt file, and an artifact 40 MiB.
 - A repository can post a limited number of comments an hour. The comment job tries three times and then fails, with its text in the job summary.
 - Cost blocks as `unknown` whenever the baseline has any case with unknown cost, until the data is fixed or `allow-unknown: cost` is set.
-- The check installs TallyLock from PyPI, in three tries. When PyPI is down, the check fails.
+- When PyPI is down, the check fails, because it installs TallyLock from there.
 - Linux runners only. Self-hosted runners on public repositories are not recommended.
 - GitHub Enterprise Server is not supported.
 

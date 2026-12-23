@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""A stand-in for DeepEval 4.3.7, which runs test/fixture-support without the real one and writes a results file of the
+same form. As the real one, it prints the question and the answer of a failed test unless --tb=no is given, and ends
+with exit code 1 when a test failed. A metric that raised has no score in the file, and no word of an error. A test
+that stopped before assert_test is not in the file at all."""
+import json
+import runpy
+import sys
+import time
+import types
+from pathlib import Path
+
+ROWS = []
+
+
+class LLMTestCase:
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+
+def assert_test(case, metrics):
+    row = {"name": case.name, "input": case.input, "actualOutput": case.actual_output, "flaky": False,
+           "expectedOutput": case.expected_output, "success": False, "metricsData": [], "runDuration": 0.0,
+           "order": len(ROWS)}
+    ROWS.append(row)
+    for metric in metrics:
+        own = {"name": metric.__name__, "threshold": metric.threshold, "success": False, "strictMode": False,
+               "flaky": False}
+        row["metricsData"].append(own)
+        own["score"] = metric.measure(case)
+        own["success"] = metric.is_successful()
+    row["success"] = all(own["success"] for own in row["metricsData"])
+    assert row["success"], f"LLMTestCase(input={case.input!r}, actual_output={case.actual_output!r})"
+
+
+def parametrize(_, values):
+    return lambda test: setattr(test, "values", values) or test
+
+
+def main():
+    if sys.argv[1:3] != ["test", "run"] or sys.argv[4:] not in ([], ["--tb=no"]):
+        sys.exit(f"unknown command: {sys.argv[1:]}")
+    begun, failed = time.time(), 0
+    for name, holds in (("pytest", {"mark": types.SimpleNamespace(parametrize=parametrize)}),
+                        ("deepeval", {"assert_test": assert_test}), ("deepeval.metrics", {"BaseMetric": object}),
+                        ("deepeval.test_case", {"LLMTestCase": LLMTestCase})):
+        sys.modules[name] = types.ModuleType(name)
+        sys.modules[name].__dict__.update(holds)
+    tests = [item for name, item in runpy.run_path(sys.argv[3]).items() if name.startswith("test_")]
+    for test, value in [(test, value) for test in tests for value in test.values]:
+        try:
+            test(value)
+        except Exception as error:
+            failed += 1
+            print(f"FAILED {sys.argv[3]}::{test.__name__}" + (f" - {error}" if sys.argv[4:] == [] else ""))
+    if not ROWS:
+        sys.exit("No test cases found, please try again.")
+    good = sum(row["success"] for row in ROWS)
+    Path(".deepeval").mkdir(exist_ok=True)
+    Path(".deepeval/.latest_run_full.json").write_text(json.dumps({
+        "testFile": sys.argv[3], "testCases": ROWS, "conversationalTestCases": [], "metricsScores": [],
+        "testPassed": good, "testFailed": len(ROWS) - good, "runDuration": time.time() - begun, "official": False}))
+    print(f"Pass Rate: {100 * good / len(ROWS):.2f}% | Passed: {good} | Failed: {len(ROWS) - good}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

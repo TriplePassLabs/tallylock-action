@@ -1325,6 +1325,72 @@ def tools(report, venv):
                  f"{first!r} {result!r} {body} {first.log[-900:]}")
 
 
+def others(report, venv):
+    """EVAL_TOOLS.md with a DeepEval and an Inspect AI eval: the commands and the steps of their parts as they are
+    written. test/mock stands in for the two tools, unless DEEPEVAL or INSPECT names the folder of the real one."""
+    page, start = (h.ROOT/"EVAL_TOOLS.md").read_text(), (h.ROOT/"README.md").read_text()
+    for run_id, tool, file, easier in (
+            (670, "DeepEval", "test_support.py", ("self.threshold = 1", "self.threshold = 0")),
+            (680, "Inspect AI", "task.py", ('target=case["wanted"]', 'target=""'))):
+        word, part = tool.split()[0].lower(), h.tool_part(page, tool)
+        project = pulls.Project(WORK, word, venv)
+        repo, prompt = project.repo, project.repo/"prompts"/"support.txt"
+        if word.upper() in os.environ:
+            project.env["PATH"] = f"{os.environ[word.upper()]}{os.pathsep}{project.env['PATH']}"
+        for name in ("fixture-promptfoo", "fixture-support"):
+            shutil.copytree(h.ROOT/"test"/name, repo, dirs_exist_ok=True)
+        (repo/"evals"/"lock.json").unlink()
+        (repo/".gitignore").unlink()
+        names = [case["id"] for case in json.loads((repo/"evals"/"cases.json").read_text())]
+        weak = "".join(line for line in prompt.read_text().splitlines(True) if not line.startswith("Logins:"))
+        *script, lock, (record,) = commands(part)
+        if script:
+            text = "\n".join(script[0]).replace("YOUR_MODEL", "mockllm/model")
+            (repo/"evals"/"inspect.sh").write_text(f"{text}\n")
+        project.commit(f"an eval of {tool}")
+        done = shell(project, "\n".join(lock[1:]))
+        left, kept = h.sh(["git", "status", "--porcelain"], cwd=repo), (repo/"evals"/"lock.json")
+        report.check(f"{tool}: the page's commands lock the cases by their names, and leave nothing behind",
+                     done.returncode == 0 and lock[0] == "pip install tallylock -r evals/requirements.txt" and not left
+                     and len(names) == 10 and json.loads(kept.read_text())["set"]["case_ids"] == sorted(names),
+                     f"{done} {left}")
+        ok, seen = recorded(project, [record, *commands(start)[1][1:]], "before.json")
+        report.check(f"{tool}: the page's command records the eval on a computer", ok, seen)
+        (repo/"before.json").unlink(missing_ok=True)
+
+        given = workflow(f"```yaml\n{h.tool_workflow(start, part)}```")
+        given["/comment"].pop("check-result")
+        check = {**given["/check"], "repeat": "5"}
+        project.commit("the workflow", edit=project.workflow)
+        first = project.record(run_id, inputs=check)
+        report.check(f"{tool}: the page's steps record a baseline", first.outputs["verdict"] == "recorded",
+                     f"{first!r} {first.log[-1500:]}")
+
+        def answer(number, edit, **env):
+            event = project.pull_event(project.pull(edit=edit), number)
+            result = project.check(event, check, env=env)
+            project.comment(event, given["/comment"])
+            return result, visible(project.comments()[-1]["body"])
+        result, body = answer(run_id + 1, lambda: prompt.write_text(weak))
+        counts = pulls.gate_report(result)["candidate"]
+        report.check(f"{tool}: a prompt that lost a line is worse, the comment names the two cases, and no run counts "
+                     "as failed", result.code == 3 and body.startswith("### TallyLock: worse, so this check is red\n")
+                     and all(f"- `{name}`" in body for name in ("forgot-password", "login-code"))
+                     and (counts["completed"], counts["failed"]) == (5, 0), f"{result!r} {counts} {body}")
+        path, said = repo/"evals"/file, "but this pull request changes the check itself"
+        result, body = answer(run_id + 2, lambda: path.write_text(path.read_text().replace(*easier)))
+        report.check(f"{tool}: a pull request that makes its test easier says that it changes the check", result.code
+                     == 0 and f'"{said}"' in part and body.startswith(
+                         f"### TallyLock: no clear change, so this check is green, {said}\n")
+                     and f"changes {diff_link(f'evals/{file}', 'the test set')}." in body, f"{result!r} {body}")
+        result, body = answer(run_id + 3, lambda: (repo/"notes.txt").write_text("a change\n"),
+                              **{"JUDGE_DOWN" if word == "deepeval" else "MODEL_DOWN": "1"})
+        body = body.split("\n\n")
+        report.check(f"{tool}: no answer is an error, and the comment says so first", result.code == 3 and body[0]
+                     == "### TallyLock: worse, so this check is red" and body[1].startswith(
+                         "Warning: 50 of 50 results now are errors: the eval got no answer"), f"{result!r} {body}")
+
+
 def first_lines(report, action):
     """Every first line that tallylock gate writes, up to 0.3.4 and since 0.3.5, and the end the action gives it."""
     good = ("better", "no clear change", "a real drop, inside the tolerance", "a real rise, inside the tolerance",
@@ -2262,8 +2328,8 @@ def main():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
     report = h.Report("T-C")
-    parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "tools": tools, "life": life, "review": review,
-             "hostile": hostile, "trouble": trouble}
+    parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "tools": tools, "others": others,
+             "life": life, "review": review, "hostile": hostile, "trouble": trouble}
     venv = pulls.make_venv(WORK)
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)

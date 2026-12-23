@@ -1,0 +1,12 @@
+[
+  {"id": "refund-after-20-days", "question": "Can I get my money back after 20 days?", "wanted": "30 days"},
+  {"id": "return-parcel", "question": "Who pays for the return parcel?", "wanted": "we pay"},
+  {"id": "refund-time", "question": "How long does a refund take?", "wanted": "5 business days"},
+  {"id": "cancel-plan", "question": "How do I cancel my plan?", "wanted": "settings"},
+  {"id": "access-after-cancel", "question": "Do I keep access after I cancel?", "wanted": "end of the month"},
+  {"id": "forgot-password", "question": "I forgot my password", "wanted": "reset link"},
+  {"id": "login-code", "question": "My login code never arrives", "wanted": "spam folder"},
+  {"id": "delivery-time", "question": "How long does delivery take?", "wanted": "3 to 5 days"},
+  {"id": "ship-to-canada", "question": "Do you ship to Canada?", "wanted": "Yes"},
+  {"id": "where-is-my-parcel", "question": "Where is my parcel?", "wanted": "tracking link"}
+]
