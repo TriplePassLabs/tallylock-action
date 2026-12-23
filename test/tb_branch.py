@@ -1271,6 +1271,34 @@ def stamps(report, _):
                      and not (project.gh/"releases.json").exists(), f"{refused!r} {refused.log[-600:]}")
 
 
+def older(report, venv):
+    """The TallyLock versions that this action still offers next to its newest one, with the action's own defaults. And
+    an update of the action: the first pull request after it is compared with what the older version recorded."""
+    defaults, _ = h.parse_action(h.ROOT/"action.yml")
+    for path in h.requirements()[:-1]:
+        version = path.stem.removeprefix("tallylock-")
+        here = services.Services(WORK/f"older-{version}", version)
+        project = pulls.Project(WORK, f"project-{version}", here.venv)
+        usual = {**{key: defaults[key] for key in ("tsa", "tsa-urls", "anchor", "require-timestamp")},
+                 "tallylock-version": version}
+        project.commit("the workflow", edit=project.workflow)
+        first = project.record(950, inputs=usual)
+        pull = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("a change\n"))
+        here.asked.clear()
+        result = project.check(project.pull_event(pull, 951), usual)
+        report.check(f"TallyLock {version} records, compares and asks each service once", first.code == 0
+                     and result.code == 0 and sorted(here.asked) == ["127.0.0.1", "localhost"]
+                     and gate_report(result)["candidate"]["time"] == "checked"
+                     and gate_report(result)["tallylock_version"] == version,
+                     f"{first!r} {result!r} {here.asked} {gate_report(result)}")
+        project.venv = venv
+        fine, worse = project.check(project.pull_event(pull, 952)), project.check(
+            project.pull_event(project.pull(fail=SIX), 953))
+        report.check(f"the newest version compares with a baseline that {version} recorded", fine.code == 0
+                     and fine.outputs["pass-rate"] == "not_worse" and worse.code == 3
+                     and worse.outputs["reasons"] == "claim_worse", f"{fine!r} {worse!r}")
+
+
 def empty(report, venv):
     """Runs that no comparison can use. On main nothing is compared, so main's own run has to say how to give good
     ones. The comment says it too."""
@@ -1342,7 +1370,7 @@ def main():
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
-             "empty": empty, "plain": plain}
+             "older": older, "empty": empty, "plain": plain}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

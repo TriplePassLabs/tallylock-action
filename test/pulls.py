@@ -26,9 +26,9 @@ LOCKED = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import":
 PLAIN = {"command": json.dumps([*h.COMMAND, "--plain"]), "score-direction": "higher"}
 
 
-def make_venv(work):
-    """TallyLock from the newest requirements file of this action, once for every check job."""
-    path = h.newest_requirements()
+def make_venv(work, version=None):
+    """TallyLock from a requirements file of this action, the newest by default, once for every check job."""
+    path = h.ROOT/"requirements"/f"tallylock-{version}.txt" if version else h.requirements()[-1]
     h.sh([sys.executable, "-m", "venv", work/"venv"])
     h.sh([work/"venv"/"bin"/"python", "-m", "pip", "install", "-q", "--disable-pip-version-check", "--require-hashes",
           "--only-binary", ":all:", "--no-deps", "-r", path])

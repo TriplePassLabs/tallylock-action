@@ -45,7 +45,7 @@ class Services:
     """asked holds the host of every request. The next `refuse` requests get HTTP 404. TallyLock does not repeat a
     request after that answer, so one request for each service is one try."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, version=None):
         self.folder, self.asked, self.refuse, self.lock = Path(folder), [], 0, threading.Lock()
         self.folder.mkdir(parents=True)
         self.config = self.folder/"services.cnf"
@@ -68,7 +68,7 @@ class Services:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.urls = tuple(f"http://{host}:{server.server_port}/" for host in ("127.0.0.1", "localhost"))
-        self.venv = pulls.make_venv(self.folder)
+        self.venv = pulls.make_venv(self.folder, version)
         package = next((self.venv/"lib").glob("python3*/site-packages/tallylock"))
         change(package/"rfc3161.py", PUBLIC, f"DEFAULT_TSAS = {self.urls!r}")
         change(package/"transport.py", CALENDAR, CALENDAR

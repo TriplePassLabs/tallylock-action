@@ -23,12 +23,12 @@ GIT_ID = {"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.inv
           "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}
 
 
-def newest_requirements():
-    """The requirements file of the newest TallyLock this action ships."""
+def requirements():
+    """The requirements files of this action, that of the newest TallyLock last."""
     def key(path):
         final = re.fullmatch(r"tallylock-([0-9.]+)((?:a|b|rc)[0-9]+)?", path.stem)
         return [int(part) for part in final.group(1).split(".")], final.group(2) is None, final.group(2) or ""
-    return max((ROOT/"requirements").glob("tallylock-*.txt"), key=key)
+    return sorted((ROOT/"requirements").glob("tallylock-*.txt"), key=key)
 
 
 def sh(cmd, cwd=None, check=True, extra=None):
@@ -275,4 +275,4 @@ class Report:
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["newest-requirements"]:
-    print(newest_requirements().relative_to(ROOT))
+    print(requirements()[-1].relative_to(ROOT))
