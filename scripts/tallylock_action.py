@@ -2844,9 +2844,11 @@ def attach_outputs(st):
 # candidate receipt, and decides everything else itself.
 
 STATE_RE = re.compile(r"<!-- tallylock-action answers: dropped=([0-9]{1,9})\.([0-9]{1,9}) edited=([01])(.*) -->")
-ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})")
+# An answer: run.attempt, head commit, verdict, word and base branch (base_word). v2.0.0 wrote no base branch.
+ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})"
+                       r"(?: ([A-Za-z0-9_.~%-]{1,64}))?")
 ANSWERS_KEPT = 100
-# GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 20,000.
+# GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 25,000.
 GATE_TEXT_LIMIT = 40000
 COMMENT_NOTES = (*UNCOUNTED, "anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found",
                  "branch_first", "artifact_refused")
@@ -2962,7 +2964,7 @@ def comment_gate(st):
     made_in = receipt_attempt(receipt)
     # The check of the attempt that made this receipt did complete, whatever became of its comment job.
     verdicts = [{"run_id": run_id, "run_attempt": attempt, "verdict": verdict}
-                for run_id, attempt, verdict in data["earlier"]
+                for run_id, attempt, verdict, _ in data["earlier"]
                 if (run_id, attempt, verdict) != (int(env("GITHUB_RUN_ID")), made_in, "no_answer")]
     st.path("earlier-verdicts.json").write_text(json.dumps(verdicts), encoding="utf-8")
     options = ["--comment-md", st.path("comment.md"), "--earlier-verdicts", st.path("earlier-verdicts.json")]
@@ -2970,10 +2972,29 @@ def comment_gate(st):
                       run_context(env("GITHUB_SHA"), baseline, inp["rule"]), options)
     if result.returncode not in (0, 3):
         raise Stop(5, None, "TallyLock could not run the gate. See the step log.")
+    name_bases(st.path("comment.md"), data["earlier"], data["pull"]["base_ref"])
     for key in uncounted(receipt, inp["lock"]):
         st.note(key)
     blocks = missing_baseline_blocks(st, inp, baseline) + old_lock_blocks(result.stdout, baseline, data["changed"])
     st.update(verdict="blocked" if blocks or result.returncode == 3 else "pass", blocks=blocks, made_in=made_in)
+
+
+def base_word(ref):
+    """A base branch's name for the hidden list: at most 64 letters, digits, "_.-~" and "%XX". A longer one is cut, and
+    a part of its hash tells it from others. No branch name holds "~"."""
+    name = urllib.parse.quote(ref.removeprefix("refs/heads/"), safe="")
+    return name if len(name) <= 64 else f"{name[:55]}~{hashlib.sha256(name.encode('ascii')).hexdigest()[:8]}"
+
+
+def name_bases(path, earlier, ref):
+    """A commit can be worse than one base branch and as good as another. So an earlier check of it that had another
+    base branch names that one, in its line of tallylock gate's list."""
+    text = path.read_text(encoding="utf-8")
+    for run, attempt, _, base in earlier:
+        if base not in (None, base_word(ref)):
+            line = f"\n- run {run}, attempt {attempt}"
+            text = text.replace(f"{line}: ", f"{line}, against {safe_code(urllib.parse.unquote(base))}: ", 1)
+    path.write_text(text, encoding="utf-8")
 
 
 def outside_code(line):
@@ -3116,18 +3137,18 @@ def read_answers(body):
         return {"dropped": (0, 0), "edited": body is not None, "answers": []}
     found = [ANSWER_RE.fullmatch(item) for item in match.group(4).split("; ")[1:]]
     return {"dropped": (int(match.group(1)), int(match.group(2))), "edited": match.group(3) == "1" or None in found,
-            "answers": [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5)) for item in found if item]}
+            "answers": [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5, 6)) for item in found if item]}
 
 
 def earlier_checks(body, commit):
-    """[[run, attempt, verdict], ...]: the earlier checks of this commit, as tallylock gate takes them, at most 100.
-    An attempt of this run that left nothing in our comment is one without an answer too."""
+    """[[run, attempt, verdict, base branch or None], ...]: the earlier checks of this commit, at most 100, with the
+    verdicts of tallylock gate. An attempt of this run that left nothing in our comment is one without an answer too."""
     run, attempt = int(env("GITHUB_RUN_ID")), int(env("GITHUB_RUN_ATTEMPT"))
-    found = {item[:2]: "no_answer" if item[3] == "error" else item[3] for item in read_answers(body)["answers"]
-             if item[2] == commit and item[:2] != (run, attempt)}
+    found = {item[:2]: ("no_answer" if item[3] == "error" else item[3], item[5]) for item in
+             read_answers(body)["answers"] if item[2] == commit and item[:2] != (run, attempt)}
     for number in range(max(1, attempt - ANSWERS_KEPT + len(found)), attempt):
-        found.setdefault((run, number), "no_answer")
-    return [[*key, verdict] for key, verdict in sorted(found.items())]
+        found.setdefault((run, number), ("no_answer", None))
+    return [[*key, *said] for key, said in sorted(found.items())]
 
 
 def compose(name, text, answer, body, edited, by_gate):
@@ -3140,8 +3161,8 @@ def compose(name, text, answer, body, edited, by_gate):
         gone = next((item for item in answers if item[3] == "pass"), answers[0])
         answers.remove(gone)
         dropped = (dropped[0] + 1, dropped[1] + (gone[3] == "blocked"))
-    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}"
-                     for run, attempt, commit, verdict, word in [*answers, answer])
+    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}" + (f" {base}" if base else "")
+                     for run, attempt, commit, verdict, word, base in [*answers, answer])
     head = (f"{marker(name)}\n<!-- tallylock-action answers: dropped={dropped[0]}.{dropped[1]} edited={int(edited)}"
             f"{listed} -->\n")
     before = [item for item in answers if item[2] != answer[2]]
@@ -3157,7 +3178,7 @@ def other_answers(same, before, dropped, edited):
     answer. same is the earlier checks of this commit, when the gate did not write the text."""
     parts = []
     if same:
-        verdicts = [verdict for _, _, verdict in same]
+        verdicts = [item[2] for item in same]
         parts.append(f"Earlier checks of this commit: {len(same)}, {verdicts.count('blocked')} blocked, "
                      f"{verdicts.count('no_answer')} without an answer.")
     if before:
@@ -3283,7 +3304,7 @@ def comment_post(st):
         st.update(posted="fork")
         return
     answer = (int(env("GITHUB_RUN_ID")), int(env("GITHUB_RUN_ATTEMPT")), pull["head"], verdict,
-              re.sub(r"[^a-z]+", "-", word)[:24].strip("-"))
+              re.sub(r"[^a-z]+", "-", word)[:24].strip("-"), base_word(pull["base_ref"]))
     for wait in (5, 15, None):
         done = post_once(st, env("TL_TOKEN"), name, pull, answer, text, data["earlier"] if by_gate else None)
         if done and done[0] == "again":
