@@ -1362,7 +1362,9 @@ def first_lines(report, action):
             report.check(f"and so is the summary's: {word}", heading and heading.group(2) == word, str(heading))
     # COMMENT.md is the page that every comment links to.
     page = (h.ROOT/"COMMENT.md").read_text()
-    rows = [*good[:3], *worse, *others[:1], *others[2:6], "no answer"]
+    red = page.split("\nThe check is red:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
+    green = page.split("\nThe check is green:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
+    reds, greens = [*worse, others[0], *others[2:4], "no answer"], [*good[:3], *others[4:6]]
     parts = ["this pull request changes the check itself", "this pull request may change the test itself",
              "the test itself may have changed since the baseline", *(doubt[2:] for doubt in action.DOUBTS.values()),
              "started by hand", "commits older than the base",
@@ -1370,12 +1372,14 @@ def first_lines(report, action):
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
              "github's label \"bot\""]
-    missing = [row for row in rows if f"\n| {row} " not in page] + [part for part in parts if part not in page.lower()]
-    report.check("COMMENT.md has a row for every first line, and says what each of its other parts means", not missing,
-                 str(missing))
-    row = re.search(r"^\| no answer \|.*\|(.*)\|$", page, re.M).group(1)
-    report.check("COMMENT.md says that a check can be green although its comment has no answer", "red" in row
-                 and "green" in row, row)
+    missing = [part for part in parts if part not in page.lower()] + [
+        word for words, lines in ((reds, red), (greens, green)) for word in words
+        if sum(line.startswith((f"- **{word}**:", f"- **{word}** (")) for line in lines) != 1]
+    report.check("COMMENT.md has a line for every first line, under its colour, and says what each of its other parts "
+                 "means", not missing and len(red) == len(reds) and len(green) == len(greens) + 1, str(missing))
+    row = next((line for line in red if line.startswith("- **no answer**")), "")
+    report.check("COMMENT.md says that a check can be green although its comment has no answer",
+                 "It is green when only the comment has no answer." in row, row)
     case = broke[0]
     for word, verdict, result, end in (
             ("better", "pass", "failure", "but this check is red"),

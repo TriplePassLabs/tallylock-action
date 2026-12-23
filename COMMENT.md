@@ -38,21 +38,24 @@ Every run is in a receipt file. The comment says where it is, mostly under the l
 
 <details><summary>Every first line, and whether it is red or green</summary>
 
-| First line | What it means | The check is |
-|---|---|---|
-| worse | A loss that noise does not explain. The comment lists the cases that broke, or else those that passed less often | red |
-| worse than the anchor | No worse than the base branch, but worse than the last release: small steps have added up | red |
-| it may be worse (or "than the anchor") | It looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`) | red |
-| no clear change | No loss beyond noise. If the numbers went down a little, the comment says so | green |
-| better | Something got better by more than noise explains, and no average got worse by more than this project allows | green |
-| better or no clear change "overall, but 3 cases broke" | The average did not fall, but these cases passed in every run before and fail in every run now. "No result" or "only errors": no run now has an answer for them | green |
-| a real drop, inside the tolerance | Noise does not explain it, and this project allows that much. For a cost it says "a real rise" | green |
-| the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | green, unless `on-unclear: block` |
-| the baseline runs disagree with each other | A few very bad runs of the base branch pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record the base branch again](README.md#record-main-again). The last release can have such runs too: "the anchor runs" | green, unless `on-unclear: block` |
-| not enough runs | This check might not have noticed if cases had broken outright | red, unless an option allows it |
-| the cost is not known | Some tasks have no recorded cost, or no run finished a task | red, unless `allow-unknown: cost` |
-| not compared | There was nothing to compare with, and the comment says why | red, except where the check is new, and with `on-lock-change: accept` |
-| no answer | The check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open | red, or green when only the comment has no answer |
+The check is red:
+
+- **worse**: noise does not explain the loss. The comment lists the cases that broke, or else those that passed less often.
+- **worse than the anchor**: no worse than the base branch, but worse than the last release. Small steps have added up.
+- **it may be worse** (or "than the anchor"): it looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`).
+- **not enough runs**: this check might not have noticed if cases had broken outright. An option can let it pass.
+- **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.
+- **not compared**: there was nothing to compare with, and the comment says why. It is green where the check is new, and with `on-lock-change: accept`.
+- **no answer**: the check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open. It is green when only the comment has no answer.
+
+The check is green:
+
+- **no clear change**: no loss beyond noise. If the numbers went down a little, the comment says so.
+- **better**: something got better by more than noise explains, and no average got worse by more than this project allows.
+- **better** or **no clear change** "overall, but 3 cases broke": the average did not fall, but these cases passed in every run before and fail in every run now. "No result" or "only errors": no run now has an answer for them.
+- **a real drop, inside the tolerance**: noise does not explain it, and this project allows that much. For a cost it says "a real rise".
+- **the runs disagree with each other**: the numbers fell, but one run does not look like the next. Run it again. It is red with `on-unclear: block`.
+- **the baseline runs disagree with each other**: a few very bad runs of the base branch pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record the base branch again](README.md#record-main-again). The last release can have such runs too: "the anchor runs". It is red with `on-unclear: block`.
 
 "But this check is red for another reason" means that this answer is not why the check failed, and the comment names the reason. When it says only "but this check is red", the comment could not find the reason: open the check's log. "Worse, but this check is green" means that the comment and the check do not agree: the comment makes the comparison again, in a clean job. Find out why before you merge.
 
