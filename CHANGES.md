@@ -2,6 +2,17 @@
 
 What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
 
+## v2.1.3
+
+- TallyLock 0.3.5. The comment is written for people who did not install the check, and it fits a phone: the answer, the broken cases and the next step come first, the numbers are in percent, and the rest opens with a tap. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.4.
+- The first line says whether the check is red or green, in place of "check blocked" and "check passed". If you search comments for the old words, change your search. Outputs, exit codes and reports are as they were.
+- [COMMENT.md](COMMENT.md) explains the comment to everybody who gets one, and every comment links to it.
+- New: `check-files` names files that decide how answers are counted, such as a grader. The first line says when a pull request changes one. Changed files that the check's command names are said at the end of the comment. Give `comment` the same value.
+- When you do not set `max-attempts`, a check now allows only its own runs, so its receipt file shows that none is missing. It was 100. [A release](README.md#releases) keeps 100 while the ledger store keeps its plan.
+- A `max-attempts` smaller than `repeat` is refused before the first run, not after the runs that you paid for.
+- Options that let more through than the default stand in a line of their own, "Looser than the default".
+- The reasons on the page of a red run are in plain words, and one line there says what exit code 3 means.
+
 ## v2.1.2
 
 - TallyLock 0.3.4. The comment says how small a drop can look like noise. When a tenth of the results are errors, it says so first. A closed list at its end names the cases that moved. With `dataset`, it also says when the baseline was recorded with another version of that file. `tallylock-version` still takes 0.3.0, 0.3.2 and 0.3.3.
