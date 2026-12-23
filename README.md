@@ -178,7 +178,7 @@ The comment is there to read. The required check decides.
 
 The check runs your eval 5 times on each commit (`repeat`). That is made for cases that break outright: they passed in every run on `main`, and fail in every run now. If more than 10% of your cases could break like that without this check usually noticing (`min-detectable`), it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
 
-A small drop that is spread over many cases is much harder to see. In one set of 14 cases, a fall of the pass rate from 86% to 81% was found 8 times in 100 with 5 runs, 37 times with 20, and 77 times with 50, which is the most that `repeat` takes. The comment says how small a drop can look like noise. More runs need more time: 50 runs of an eval that takes 2 minutes need 100, so raise `timeout-minutes` with them. GitHub ends every job after 6 hours.
+A small drop that is spread over many cases is much harder to see. In one set of 14 cases, a fall of the pass rate from 86% to 81% was found 8 times in 100 with 5 runs, 37 times with 20, and 77 times with 50, which is the most that `repeat` takes. The comment says how small a drop can look like noise. More runs need more time: 50 runs of an eval that takes 2 minutes need 100, so raise `timeout-minutes` with them. GitHub ends a job on its own runners after 6 hours.
 
 ### When your cases change
 
