@@ -70,7 +70,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r evals/requirements.txt
-      - uses: TriplePassLabs/tallylock-action@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
+      - uses: TriplePassLabs/tallylock-action@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2.1.0
         with:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
@@ -89,7 +89,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
+      - uses: TriplePassLabs/tallylock-action/comment@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2.1.0
         with:
           lock: evals/lock.json
           baseline: branch
@@ -271,7 +271,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
+        uses: TriplePassLabs/tallylock-action@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2.1.0
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -291,7 +291,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
+        uses: TriplePassLabs/tallylock-action/store@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2.1.0
 
   release:
     needs: [check, store]
@@ -303,7 +303,7 @@ jobs:
       contents: write
     steps:
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@a9af9e86f00394028f5115a86ffb6a56302a79b5 # v2.0.0
+        uses: TriplePassLabs/tallylock-action/attach@ccce10c7df1451a6a77dea8fd262ed7f8a6034b8 # v2.1.0
         with:
           store-tip: ${{ needs.store.outputs.tip }}
 
@@ -329,8 +329,8 @@ jobs:
 
 ## What changed in v2.1.0
 
-- TallyLock 0.3.2. When a lock has lost cases, the comment names them. `tallylock-version: 0.3.0` still works.
-- The first line names the baseline's commit and what limits it.
+- TallyLock 0.3.2. When a lock lost cases, the comment names them. `tallylock-version: 0.3.0` still works.
+- When the baseline limits the answer, the first line names its commit.
 - An earlier check against another base branch names that branch.
 - Where no timestamp is required, a silent service costs 10 seconds, not 30.
 
