@@ -536,16 +536,16 @@ def hand(report, venv):
                  f"{result!r} {at} {line}")
     lines, said_there = result.summary.splitlines(), body.splitlines()
     report.check("and the summary and the comment say which run was passed over, why, and what to do, directly under "
-                 "the first line", lines[1:4] == ["", words, ""] and said_there[3:6] == ["", words, ""]
+                 "the first line", lines[1:4] == ["", words, ""] and said_there[4:7] == ["", words, ""]
                  and result.summary.count(words) == body.count(words) == 1
                  and "The baseline is from run 210, started by a push." in body
-                 and "worse, baseline 1 commit older than the base, check blocked" in said_there[2],
+                 and "worse, baseline 1 commit older than the base, check blocked" in said_there[3],
                  f"{result.summary} {body}")
     result, at, line, body = told(229, good)
     lines, said_there = result.summary.splitlines(), body.splitlines()
     report.check("when nothing is blocked, the same sentence stands with the notes", result.code == 0
                  and at["passed_over"] == passed_over(220, 2, "worse") and f"- {words}" in lines
-                 and words in said_there[5:] and words not in (lines[2], said_there[4]), f"{result.summary} {body}")
+                 and words in said_there[6:] and words not in (lines[2], said_there[5]), f"{result.summary} {body}")
 
     # The other way: the artifact of the good run is deleted, and a manual run is weak.
     project.forget(220)
@@ -1052,7 +1052,7 @@ def told_by(project):
         result = project.check(event, inputs)
         (project.gh/"comments.json").unlink(missing_ok=True)
         project.comment(event, inputs if other is None else other)
-        body = (project.comments() or [{"body": "\n\n"}])[-1]["body"].split("\n", 2)[2]
+        body = (project.comments() or [{"body": "\n\n\n"}])[-1]["body"].split("\n", 3)[3]
         return result, (result.summary.splitlines() or [""])[0], body.replace("\\", "")
     return told
 

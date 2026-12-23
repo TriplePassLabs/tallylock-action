@@ -2856,11 +2856,13 @@ def attach_outputs(st):
 # candidate receipt, and decides everything else itself.
 
 STATE_RE = re.compile(r"<!-- tallylock-action answers: dropped=([0-9]{1,9})\.([0-9]{1,9}) edited=([01])(.*) -->")
-# An answer: run.attempt, head commit, verdict, word and base branch (base_word). v2.0.0 wrote no base branch.
-ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})"
-                       r"(?: ([A-Za-z0-9_.~%-]{1,64}))?")
+ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64}) (pass|blocked|error) ([a-z-]{1,24})")
+# The base branch of each answer (base_word) has a line of its own, because v2.0.0 reads the answers too and takes
+# another form of them for an edit by somebody else. It leaves that line out when it writes.
+BASES_RE = re.compile(r"<!-- tallylock-action bases: (.*) -->")
+BASE_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([A-Za-z0-9_.~%-]{1,64})")
 ANSWERS_KEPT = 100
-# GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 25,000.
+# GitHub takes 65,536 characters. The hidden lines of 100 answers and this action's own lines need under 25,000.
 GATE_TEXT_LIMIT = 40000
 COMMENT_NOTES = (*UNCOUNTED, "anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found",
                  "branch_first", "artifact_refused")
@@ -2992,7 +2994,7 @@ def comment_gate(st):
 
 
 def base_word(ref):
-    """A base branch's name for the hidden list: at most 64 letters, digits, "_.-~" and "%XX". A longer one is cut, and
+    """A base branch's name for the hidden line: at most 64 letters, digits, "_.-~" and "%XX". A longer one is cut, and
     a part of its hash tells it from others. No branch name holds "~"."""
     name = urllib.parse.quote(ref.removeprefix("refs/heads/"), safe="")
     return name if len(name) <= 64 else f"{name[:55]}~{hashlib.sha256(name.encode('ascii')).hexdigest()[:8]}"
@@ -3143,14 +3145,17 @@ def first_line(body):
 def read_answers(body):
     """The hidden second line of our own comment: how many answers were dropped and how many of those had blocked,
     whether somebody else ever edited the comment, and the answers, oldest first. A line that cannot be read counts as
-    edited."""
-    second = (body or "").replace("\r", "").split("\n")[1:2]
-    match = STATE_RE.fullmatch(second[0]) if second else None
+    edited. Each answer ends with its base branch from the third line, or None when that has none."""
+    second, third = [*(body or "").replace("\r", "").split("\n"), "", ""][1:3]
+    match, named = STATE_RE.fullmatch(second), BASES_RE.fullmatch(third)
     if not match:
         return {"dropped": (0, 0), "edited": body is not None, "answers": []}
     found = [ANSWER_RE.fullmatch(item) for item in match.group(4).split("; ")[1:]]
+    bases = [BASE_RE.fullmatch(item) for item in named.group(1).split("; ")] if named else []
+    bases = {(int(item.group(1)), int(item.group(2))): item.group(3) for item in bases if item}
+    answers = [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5)) for item in found if item]
     return {"dropped": (int(match.group(1)), int(match.group(2))), "edited": match.group(3) == "1" or None in found,
-            "answers": [(int(item.group(1)), int(item.group(2)), *item.group(3, 4, 5, 6)) for item in found if item]}
+            "answers": [(*item, bases.get(item[:2])) for item in answers]}
 
 
 def earlier_checks(body, commit):
@@ -3174,10 +3179,11 @@ def compose(name, text, answer, body, edited, by_gate):
         gone = next((item for item in answers if item[3] == "pass"), answers[0])
         answers.remove(gone)
         dropped = (dropped[0] + 1, dropped[1] + (gone[3] == "blocked"))
-    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}" + (f" {base}" if base else "")
-                     for run, attempt, commit, verdict, word, base in [*answers, answer])
+    listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}"
+                     for run, attempt, commit, verdict, word, _ in [*answers, answer])
+    bases = "; ".join(f"{run}.{attempt} {base}" for run, attempt, _, _, _, base in [*answers, answer] if base)
     head = (f"{marker(name)}\n<!-- tallylock-action answers: dropped={dropped[0]}.{dropped[1]} edited={int(edited)}"
-            f"{listed} -->\n")
+            f"{listed} -->\n<!-- tallylock-action bases: {bases} -->\n")
     before = [item for item in answers if item[2] != answer[2]]
     return head + text + other_answers([] if by_gate else earlier_checks(head, answer[2]), before, dropped, edited)
 

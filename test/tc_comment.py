@@ -14,6 +14,7 @@ import types
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import comment_v2_0_0 as released  # noqa: E402
 import harness as h  # noqa: E402
 import pulls  # noqa: E402
 
@@ -31,8 +32,8 @@ REFUSED = ["line one\nline two\n# heading", "right to left \u202e txet \u2066x\u
 
 
 def visible(body):
-    """The comment without its two hidden lines."""
-    return body.split("\n", 2)[2]
+    """The comment without its three hidden lines."""
+    return body.split("\n", 3)[3]
 
 
 def outside(body):
@@ -224,7 +225,7 @@ def life(report, venv):
         now[-1]["body"], now[-1]["editor"] = change(now[-1]["body"]), login
         (project.gh/"comments.json").write_text(json.dumps(now))
     unedited = body
-    edit_by("somebody", lambda text: re.sub(r"; [0-9.]+ [0-9a-f]{40} blocked [a-z-]+ main", "", text))
+    edit_by("somebody", lambda text: re.sub(r"; [0-9.]+ [0-9a-f]{40} blocked [a-z-]+", "", text))
     event = project.pull_event(newest, 260)
     project.check(event)
     result = project.comment(event)
@@ -330,7 +331,8 @@ def review(report, venv):
     ok = (line == "### TallyLock (release): no clear change, but the check job did not pass"
           and "GitHub says that the check job ended as failure, and this comparison does not show why." in body
           and result.outputs["verdict"] == "blocked"
-          and f"; 507.1 {topic.head} blocked no-clear-change main -->" in body)
+          and f" edited=0; 507.1 {topic.head} blocked no-clear-change -->\n<!-- tallylock-action bases: 507.1 main -->"
+          in body)
     report.check("the check failed for a reason this job does not see: the comment never says that it passed", ok,
                  f"{result!r} {body}")
     result, line, body = ended("cancelled", 507, label="cancelled")
@@ -371,7 +373,7 @@ def review(report, venv):
     report.check("cases that broke while the average stayed are said in the first line",
                  line == f"### TallyLock (release): {words}, check passed" and "- `case-20`" in body
                  and summary.startswith(f"## TallyLock release check: passed, {words}.\n")
-                 and f"; 523.1 {swapped.head} pass no-clear-change-overall main -->" in body
+                 and f"; 523.1 {swapped.head} pass no-clear-change-overall -->" in body
                  and result.outputs["verdict"] == "pass", f"{result!r} {summary[:200]} {body}")
     # GitHub no longer has any run of main: the check and the comment block, and both say what to do.
     project.forget(500, 520)
@@ -466,17 +468,22 @@ def asks_services(report, action):
 def other_bases(report, action, commit):
     """An earlier check of the same commit against another base branch says so in tallylock gate's list."""
     names = {"main": "main", "release/1.x": "release%2F1.x", "a-->b": "a--%3Eb", "a`b": "a%60b", "é;x": "%C3%A9%3Bx"}
-    report.check("the hidden list holds the name of a base branch as letters, digits, _.-~ and %XX", all(
+    report.check("the hidden line holds the name of a base branch as letters, digits, _.-~ and %XX", all(
         action.base_word(f"refs/heads/{name}") == word for name, word in names.items()), str(names))
-    # The third answer is as v2.0.0 wrote it.
+    # The third answer is one that v2.0.0 wrote.
     body, os.environ["GITHUB_RUN_ID"] = None, "9"
     for number, name in enumerate(("main", "release/1.x", None, "a`b"), 1):
         answer = (number, 1, commit, "pass", "better", name and action.base_word(f"refs/heads/{name}"))
         body = action.compose("release", "text\n", answer, body, False, True)
-    listed = action.earlier_checks(body, commit)
+    lines, listed = body.split("\n"), action.earlier_checks(body, commit)
     report.check("an answer keeps its base branch, and one that v2.0.0 wrote has none", listed == [
         [1, 1, "pass", "main"], [2, 1, "pass", "release%2F1.x"], [3, 1, "pass", None], [4, 1, "pass", "a%60b"]]
-        and "3.1 " + commit + " pass better;" in body and not action.read_answers(body)["edited"], f"{listed} {body}")
+        and lines[2] == "<!-- tallylock-action bases: 1.1 main; 2.1 release%2F1.x; 4.1 a%60b -->", f"{listed} {body}")
+    for third, base in (("1.1 main; 2.1 x -->", "main"), ("1.1 ma<in; 2.1 x -->", None), (" -->", None),
+                        ("1.1 main; 2.1 x", None)):
+        found = action.read_answers("\n".join([*lines[:2], f"<!-- tallylock-action bases: {third}", *lines[3:]]))
+        report.check(f"a line of base branches that ends with {third!r} costs no answer", len(found["answers"]) == 4
+                     and found["answers"][0][5] == base and not found["edited"], str(found))
     text = ("The text.\n\nEarlier checks of this commit:\n\n- run 1, attempt 1: passed\n- run 2, attempt 1{}: "
             "**blocked**\n- run 3, attempt 1: passed\n- run 4, attempt 1{}: passed\n\n- `- run 2, attempt 1: `\n")
     path = WORK/"list.md"
@@ -484,6 +491,29 @@ def other_bases(report, action, commit):
     action.name_bases(path, listed, "refs/heads/main")
     report.check("the list names the base branch of a check that had another one, as code", path.read_text()
                  == text.format(", against `release/1.x`", ", against ``a`b``"), path.read_text())
+    os.environ["GITHUB_RUN_ID"] = "500"
+
+
+def both_versions(report, action, commit):
+    """v2.0.0 and this version answer on one pull request in turn. No answer may get lost, and neither may take the
+    other's lines for an edit by somebody else."""
+    one, two, three = ((number, 1, commit, "pass", "better") for number in (1, 2, 3))
+    clean = {"dropped": (0, 0), "edited": False}
+    body, os.environ["GITHUB_RUN_ID"] = None, "9"
+    for answer, name in ((one, "main"), (two, "release/1.x")):
+        answer = (*answer, action.base_word(f"refs/heads/{name}"))
+        body = action.compose("release", "text\n", answer, body, False, True)
+    report.check("v2.0.0 reads every answer of this version", released.read_answers(body) == {
+        **clean, "answers": [one, two]}, f"{released.read_answers(body)} {body}")
+    body = released.compose("release", "text\n", three, body, False, True)
+    found = action.read_answers(body)
+    report.check("this version reads every answer that v2.0.0 left, and none has a base branch any more", found == {
+        **clean, "answers": [(*answer, None) for answer in (one, two, three)]} and body.split("\n", 2)[2] == "text\n",
+        f"{found} {body}")
+    body = action.compose("release", "text\n", (4, 1, commit, "pass", "better", "main"), body, False, True)
+    listed = action.earlier_checks(body, commit)
+    report.check("and gives its own next answer one", listed == [[1, 1, "pass", None], [2, 1, "pass", None],
+                 [3, 1, "pass", None], [4, 1, "pass", "main"]] and visible(body) == "text\n", f"{listed} {body}")
     os.environ["GITHUB_RUN_ID"] = "500"
 
 
@@ -1017,9 +1047,12 @@ def pieces(report, venv):
     report.check("the gate's list never holds more than 100 checks, and no recorded one is left out", ok, str(long))
     os.environ.update({"GITHUB_RUN_ATTEMPT": "1"})
     lines = body.splitlines()
-    report.check("the hidden lines stay the first two", lines[0] == MARKER and lines[1].endswith(" -->")
-                 and lines[2].startswith("### TallyLock (release): text 300"), str(lines[:1]))
+    report.check("the hidden lines stay the first three", lines[0] == MARKER and all(
+        line.startswith(f"<!-- tallylock-action {word}: ") and line.endswith(" -->")
+        for line, word in zip(lines[1:3], ("answers", "bases"))) and lines[3].startswith(
+            "### TallyLock (release): text 300"), str(lines[:4])[:900])
     other_bases(report, action, commit)
+    both_versions(report, action, commit)
     page = "https://github.com/owner/demo/actions/runs/500/attempts/1"
     head = "### TallyLock (release): worse, check blocked\n\n"
     for text, safe in ((f"[Run]({page}) and [Receipt]({page}#artifacts)", True), ("`@a <b> https://x`", True),
