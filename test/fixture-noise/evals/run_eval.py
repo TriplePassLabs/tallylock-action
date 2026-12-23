@@ -1,7 +1,8 @@
 """An eval whose results are written down in evals/model.json, for the tests of the noise rule and the comment.
 
-model.json holds "fail" (cases that fail in every run), "flaky" (cases that fail when the seed is odd), "score" and
-"failed_cost" (what a failed case costs, 0.001 when it is not there). evals/names.json holds the case names. No network.
+model.json holds "fail" (cases that fail in every run), "flaky" (cases that fail when the seed is odd), "score",
+"failed_cost" (what a failed case costs, 0.001 when it is not there) and "weak" ([10, 6]: the first ten cases, and each
+of them fails in one of six runs). evals/names.json holds the case names. No network.
 FIXTURE_FAIL, a JSON list of case names, makes more cases fail: a re-run of one commit can then give another result, as
 a flaky model does. FIXTURE_BAD_SEED names the seed of one very bad run, in which only the first nine cases can pass.
 --plain prints a score line instead of writing a DeepEval test run, and --cases writes results.jsonl, one line a case.
@@ -35,6 +36,8 @@ def main():
     failing = {*model["fail"], *json.loads(os.environ.get("FIXTURE_FAIL", "[]"))}
     if int(args.seed) % 2:
         failing |= set(model["flaky"])
+    many, step = model.get("weak", (0, 1))
+    failing |= {name for place, name in enumerate(names[:many]) if (int(args.seed) + place) % step == 0}
     if args.seed == os.environ.get("FIXTURE_BAD_SEED"):
         failing |= set(names[9:])
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()

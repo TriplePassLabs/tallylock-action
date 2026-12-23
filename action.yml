@@ -27,7 +27,7 @@ inputs:
     required: false
     default: ''
   repeat:
-    description: 'Runs per check, 1 to 20, and at least 3 in gate mode.'
+    description: 'Runs per check, 1 to 50, and at least 3 in gate mode.'
     required: false
     default: '5'
   configs:
@@ -99,7 +99,7 @@ inputs:
     required: false
     default: 'warn'
   min-detectable:
-    description: 'The largest loss you are willing to miss, as a share. A check that could not see that much blocks with too_few_runs.'
+    description: 'The share of your cases that may break outright without this check usually noticing. When more could, the check blocks with too_few_runs.'
     required: false
     default: '0.10'
   score-direction:

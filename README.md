@@ -176,7 +176,9 @@ The comment is there to read. The required check decides.
 
 ### How many cases and runs
 
-The check runs your eval 5 times on each commit (`repeat`). It must be able to see a loss of 10% of your cases (`min-detectable`), or it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
+The check runs your eval 5 times on each commit (`repeat`). That is made for cases that break outright: they passed in every run on `main`, and fail in every run now. If more than 10% of your cases could break like that without this check usually noticing (`min-detectable`), it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
+
+A small drop that is spread over many cases is much harder to see. In one set of 14 cases, a fall of the pass rate from 86% to 81% was found 8 times in 100 with 5 runs, 37 times with 20, and 77 times with 50, which is the most that `repeat` takes. The comment says how small a drop can look like noise. More runs need more time: 50 runs of an eval that takes 2 minutes need 100, so raise `timeout-minutes` with them. GitHub ends every job after 6 hours.
 
 ### When your cases change
 
@@ -190,7 +192,7 @@ tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "m
 
 The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line says "this pull request changes the check itself", because the lock is a part of the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it. A case that you took out then counts as failed, and the comment says that it has no result.
 
-To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. Then:
+To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. To see what it hides, record the old version again on your computer with the new eval: keep the new test cases and the new lock, put back only what you are testing (the old prompt, model or code), and compare the two as in [step 3](#check-every-pull-request). Then:
 
 - Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
 - Or a person who may bypass the rule merges it.
@@ -502,11 +504,11 @@ All inputs are strings.
 | `lock` | (empty) | Path of the lock file. `mode: gate` needs it, or `score-direction` |
 | `command` | (empty) | The eval command as a JSON array of 1 to 256 nonempty strings, for example `["deepeval","test","run","evals/test_arith.py"]`. Never run through a shell. `{seed}` becomes the attempt number. Never put secrets here: the command is in the plan and in every receipt |
 | `import` | (empty) | `PROFILE:PATH[,PATH2]`, as `tallylock run --import` takes it |
-| `repeat` | `5` | Runs per check, 1 to 20, and at least 3 in `mode: gate` |
+| `repeat` | `5` | Runs per check, 1 to 50, and at least 3 in `mode: gate`. [More runs](#how-many-cases-and-runs) see a smaller drop |
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
-| `dataset` | (empty) | The test set file, passed as `--dataset`, so a changed test set shows. For plain scores |
-| `max-attempts` | `100` | Passed as `--max-attempts` (part of the plan identity) |
+| `dataset` | (empty) | The test set file, passed as `--dataset`, so a changed test set shows. For plain scores, and for a file that holds your cases and their checks |
+| `max-attempts` | `100` | Passed as `--max-attempts`: the most runs that one plan may record, also when you run a release again (part of the plan identity) |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
 | `on-no-baseline` | `first-only` | `block`, `first-only` or `pass` |
@@ -520,7 +522,7 @@ All inputs are strings.
 | `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
 | `rule` | `noise` | `noise` blocks what run-to-run noise does not explain. `exact` is v1's rule: any drop beyond the tolerance blocks |
 | `on-unclear` | `warn` | `warn` or `block`: a claim that looks worse, but noise could explain it, or runs that disagree with each other |
-| `min-detectable` | `0.10` | The largest loss you are willing to miss, as a share. A check that could not see that much blocks with `too_few_runs` |
+| `min-detectable` | `0.10` | The share of your cases that may break outright without this check usually noticing. When more could, the check blocks with `too_few_runs` |
 | `score-direction` | (empty) | `higher` or `lower`: compare the plain score of an eval without a lock, and which way is better |
 | `score-tolerance` | `0` | How far the mean plain score may move the wrong way |
 | `on-command-change` | `block` | `block` or `accept`: a plain score made by another command than the baseline's |

@@ -609,8 +609,9 @@ def check_inputs():
     if out["mode"] == "gate" and not out["lock"] and not policy["score_direction"]:
         raise Stop(2, None, "A release check needs a lock, or score-direction: higher or lower to compare the plain "
                             "score. Use mode: record to record a plan and compare nothing.")
-    if not re.fullmatch(r"[1-9][0-9]?", values["repeat"]) or int(values["repeat"]) > 20:
-        raise Stop(2, None, "Input repeat must be a whole number from 1 to 20.")
+    # The rule itself takes any number. This one is there because a slip of the finger would cost money and time.
+    if not re.fullmatch(r"[1-9][0-9]?", values["repeat"]) or int(values["repeat"]) > 50:
+        raise Stop(2, None, "Input repeat must be a whole number from 1 to 50.")
     out["repeat"] = int(values["repeat"])
     out["configs"] = [safe_path(item, "configs") for item in lines(values["configs"])]
     out["setup"] = safe_path(values["setup"], "setup") if values["setup"] else None

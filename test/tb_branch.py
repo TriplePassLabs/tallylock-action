@@ -45,7 +45,7 @@ def inputs(report, venv):
             ("baseline: branch on a manual run of a tag", manual, {}, "Use baseline: release for a tag"),
             ("baseline: branch on another event", comment, {}, "Use baseline: release for a tag"),
             ("repeat: 2 in gate mode", tag, {**release, "repeat": "2"}, "repeat must be at least 3 in gate mode"),
-            ("repeat: 21", tag, {**release, "repeat": "21"}, "from 1 to 20"),
+            ("repeat: 51", tag, {**release, "repeat": "51"}, "from 1 to 50"),
             ("rule: exact with a noise option", tag, {**release, "rule": "exact", "on-unclear": "block"},
              "Input on-unclear needs rule: noise"),
             ("on-identical: note with the exact rule", tag, {**release, "rule": "exact", "on-identical": "note"},
@@ -1356,6 +1356,24 @@ def empty(report, venv):
         f"{first!r} {first.summary[-900:]}")
 
 
+def many(report, venv):
+    """A small drop that is spread over ten cases: 5 runs a side cannot tell it from noise, and 50 can."""
+    project = pulls.Project(WORK, "many", venv)
+    project.commit("ten cases that fail now and then", edit=project.workflow, flaky=[], weak=[10, 10])
+    for run_id, repeat, code, line, size in ((980, "5", 0, "passed, no clear change.", "5 baseline runs and 5"),
+                                             (982, "50", 3, "blocked, worse.", "50 baseline runs and 50")):
+        inputs, began = {"repeat": repeat, "name": f"runs-{repeat}"}, time.time()
+        first = project.record(run_id, inputs=inputs)
+        event = project.pull_event(project.pull(weak=[10, 6]), run_id + 1)
+        result = project.check(event, inputs)
+        project.comment(event, {"name": inputs["name"]})
+        body, kept = project.comments()[-1]["body"], project.files_of(run_id + 1, inputs["name"])
+        print(f"{repeat} runs a side: {time.time() - began:.0f} s, files of {[*map(len, kept.values())]} bytes")
+        report.check(f"with {repeat} runs a side the check says: {line}", first.outputs["verdict"] == "recorded"
+                     and result.code == code and result.summary.startswith(f"## TallyLock release check: {line}\n")
+                     and f"{size} candidate runs of 30 cases." in body, f"{first!r} {result!r} {body}")
+
+
 def plain(report, venv):
     project = pulls.Project(WORK, "plain", venv)
     score = {**NO_LOCK, **PLAIN, "dataset": "evals/names.json"}
@@ -1429,7 +1447,7 @@ def main():
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
-             "older": older, "empty": empty, "plain": plain}
+             "older": older, "empty": empty, "plain": plain, "many": many}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

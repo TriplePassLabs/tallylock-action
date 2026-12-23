@@ -72,7 +72,7 @@ inputs:
     required: false
     default: 'warn'
   min-detectable:
-    description: 'The largest loss you are willing to miss, as a share. Same value as the check.'
+    description: 'The share of your cases that may break outright without this check usually noticing. Same value as the check.'
     required: false
     default: '0.10'
   score-direction:
