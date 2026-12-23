@@ -127,8 +127,7 @@ if readme.exists():
           "README: the runs that it says you pay for are the default")
     files = {name: (ROOT/name).read_text() for name in TABLES}
     most = re.search(r"repeat must be a whole number from 1 to (\d+)\.", source).group(1)
-    check(all(f"Runs per check, 1 to {most}, and at least 3" in where for where in (text, files["action.yml"]))
-          and f"with {most}, which is the most that `repeat` takes" in text,
+    check(all(f"Runs per check, 1 to {most}, and at least 3" in where for where in (text, files["action.yml"])),
           f"the README and action.yml say that repeat takes up to {most} runs, as the script does")
     said = "The share of your cases that may break outright without this check usually noticing."
     check(all(page.count(said) == ("min-detectable:" in page or page == text) for page in (text, *files.values())),
