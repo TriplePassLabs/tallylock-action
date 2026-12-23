@@ -430,6 +430,8 @@ Do neither when `main` got worse on purpose. Pull requests are already compared 
 
 After a new run, run the check of the pull request again.
 
+When main's own run is fine and only old, the next push to `main` or the monthly run records a newer one. To have it now, push an empty commit (`git commit --allow-empty`), and then update your pull request.
+
 ### Releases
 
 Prereleases count for `release` only with `baseline-prereleases: true`. Two matching files on the chosen release is exit 2 `baseline_ambiguous`. With no baseline, the first release of a gate passes with a warning only when no release of any kind carries a receipt for this gate and no stored gate report for it passed. Otherwise it blocks under the default `on-no-baseline: first-only`.

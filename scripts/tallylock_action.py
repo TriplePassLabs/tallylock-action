@@ -2456,6 +2456,24 @@ def with_comparison(text, data):
     return SINCE.sub(linked, text)
 
 
+# What the gate says at the end of its words about an old baseline.
+RECORD_AGAIN = "To leave that out, record the baseline again now."
+
+
+def with_renewal(text, data):
+    """The gate's text, with the way to a newer baseline that a branch has. "Run workflow" is none: at one commit the
+    automatic run comes first (standing). After a push the pull request needs a new test merge."""
+    baseline, event = data.get("baseline") or {}, env("GITHUB_EVENT_NAME")
+    if baseline.get("kind") != "branch":
+        return text
+    way = f"The next push to {safe_code(baseline['branch'])} records a newer baseline."
+    if event == "pull_request":
+        way += " Update this pull request after it."
+    elif event not in MERGES:
+        way = "This run records a newer baseline."
+    return text.replace(RECORD_AGAIN, way)
+
+
 # What a branch baseline said of itself when it was recorded, when that was not good.
 DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
           "unknown": ", whose own comparison gave no clear answer"}
@@ -2660,7 +2678,7 @@ def check_summary(st):
     report = load_report(data)
     summary = st.path("summary.md")
     if report is not None and summary.is_file():
-        text = summary.read_text(encoding="utf-8")
+        text = with_renewal(summary.read_text(encoding="utf-8"), data)
     else:
         verdict = verdict_of(data, report)
         line = "blocked." if verdict == "blocked" else "could not complete."
@@ -3474,7 +3492,7 @@ def answer_text(st, data):
         body, first = text.partition("\n")[2], gate_answer(text, name)
         word, *said = first if first and not data["blocks"] else ("not compared",)
         by_gate = shown_safely(text, name) and len(text.encode("utf-8")) <= GATE_TEXT_LIMIT
-        body = with_comparison(body, data) if by_gate else (
+        body = with_comparison(with_renewal(body, data), data) if by_gate else (
             "The details were left out, because they are too long or not safe to show in a comment. The job summary of "
             "the check has them.")
         body = "\n\n".join([*(f"- Fails the check: {SENTENCES[code]}" for code in data["blocks"]),

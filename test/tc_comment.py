@@ -1475,6 +1475,7 @@ def first_lines(report, action):
         == "### TallyLock" and action.named("safety") == "### TallyLock (safety)", str(found))
 
 
+RECORD_AGAIN = "To leave that out, record the baseline again now."  # The gate's own words, since 0.3.6.
 GATE_TEXT = """### TallyLock: {}
 
 The pass rate fell.
@@ -1537,7 +1538,8 @@ CODE = " The check ran this pull request's own code, so it cannot tell whether t
 
 def whole_comment(report, action, state, data):
     """The comment around the gate's text: the warnings, the fold and the end."""
-    at = {"kind": "branch", "run": 110, "attempt": 1, "event": "push", "commit": "c" * 40, "state": "fine"}
+    at = {"kind": "branch", "branch": "main", "run": 110, "attempt": 1, "event": "push", "commit": "c" * 40,
+          "state": "fine"}
     plain = {**action.POLICY_INPUTS, "baseline": "branch"}
     data = {**data, "baseline": at, "pull": {"head": "a" * 40, "base_ref": "refs/heads/main"}}
 
@@ -1633,6 +1635,28 @@ def whole_comment(report, action, state, data):
     os.environ.update({key: value for key, value in usual.items() if value is not None})
     for key in [key for key, value in usual.items() if value is None]:
         del os.environ[key]
+    # An old baseline. The gate's advice is right for one that a person records. A branch gets its own by a push.
+    usual, os.environ["GITHUB_EVENT_NAME"] = os.environ.get("GITHUB_EVENT_NAME"), "pull_request"
+    aged = ("The baseline's runs are 45 days older. A change outside your code since then, such as the model behind an "
+            "API, is in this comparison too.")
+    text = GATE_TEXT.replace("- `a`\n\n", f"- `a`\n\n{step.format('its code').strip()} {aged} {RECORD_AGAIN}\n\n")
+    text = text.replace("5 runs before and 5 now.", f"5 runs before and 5 now. {aged} {RECORD_AGAIN}")
+    for baseline, way in (
+            ({**at, "branch": "main"}, "The next push to `main` records a newer baseline. Update this pull request "
+             "after it."),
+            ({**at, "branch": "release/1.x"}, "The next push to `release/1.x` records a newer baseline. Update this "
+             "pull request after it."),
+            ({**at, "branch": "a`b"}, "The next push to ``a`b`` records a newer baseline. Update this pull request "
+             "after it."),
+            ({"kind": "file", "commit": "c" * 40}, RECORD_AGAIN),
+            ({"kind": "release", "commit": "c" * 40}, RECORD_AGAIN)):
+        found = shown(text=text, baseline=baseline)[2]
+        report.check(f"an old baseline, {baseline.get('branch', baseline['kind'])}: the comment says how to get a "
+                     "newer one", found.count(f"{aged} {way}") == 2 and found.count(RECORD_AGAIN)
+                     == 2 * (way == RECORD_AGAIN), found)
+    os.environ.pop("GITHUB_EVENT_NAME")
+    if usual is not None:
+        os.environ["GITHUB_EVENT_NAME"] = usual
     old = {"passed_over": {"run": 120, "attempt": 1, "commit": "d" * 40, "state": "worse"}}
     red = shown(baseline={**at, **old})[2]
     green = shown("better, so the check passes", result="success", verdict="pass", baseline={**at, **old})[2]
@@ -1714,9 +1738,26 @@ def no_numbers(report, action, state):
             "`evals/a.py`, which can", "\n- `evals/b.py` changed after", "- This pull request changes `c.txt`, which")]
         report.check(f"the summary of a check {case} names what the pull request changes", text.startswith(
             f"## TallyLock release check: {line}\n") and found == [first, rest, rest, rest], text)
-    os.environ.pop("GITHUB_STEP_SUMMARY")
-    if usual is not None:
-        os.environ["GITHUB_STEP_SUMMARY"] = usual
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    for name, kind, way in (
+            ("pull_request", "branch", "The next push to `main` records a newer baseline. Update this pull request "
+             "after it."),
+            ("merge_group", "branch", "The next push to `main` records a newer baseline."),
+            ("push", "branch", "This run records a newer baseline."),
+            ("schedule", "branch", "This run records a newer baseline."), ("push", "release", RECORD_AGAIN)):
+        page.unlink(missing_ok=True)
+        os.environ["GITHUB_EVENT_NAME"] = name
+        state.save({"gate_report": str(gate), "inputs": known["inputs"], "baseline": {
+            "kind": kind, "branch": "main", "commit": "c" * 40}, "notes": ["pr_not_stored"]})
+        state.path("summary.md").write_text(f"## TallyLock release check: passed, better.\n\nOld. {RECORD_AGAIN}\n")
+        action.check_summary(state)
+        text = page.read_text()
+        report.check(f"an old baseline, {kind}, {name}: the summary says how to get a newer one", f"\n\nOld. {way}\n"
+                     in text, text)
+    for key, value in (("GITHUB_EVENT_NAME", event), ("GITHUB_STEP_SUMMARY", usual)):
+        os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
 
 
 def test_words(report, action):
@@ -1972,8 +2013,8 @@ def first_line_ends(report, action):
     good, anchor = ("better", "green"), ("worse than the anchor", "red")
 
     def told(line, word, passed, colour, more=(), changed=(), test=()):
-        at = {"kind": "branch", "commit": "a" * 40, "base": "b" * 40, "behind": 0, "run": 7, "attempt": 1,
-              "event": "push", "state": "fine", "against": "b" * 40, **dict(more)}
+        at = {"kind": "branch", "branch": "main", "commit": "a" * 40, "base": "b" * 40, "behind": 0, "run": 7,
+              "attempt": 1, "event": "push", "state": "fine", "against": "b" * 40, **dict(more)}
         line = line.format(word)
         found = action.headline(line, word, {"baseline": at, "changed": changed, "test": test}, passed, colour)
         return found.removeprefix(line) if found.startswith(line) else found
@@ -2208,7 +2249,8 @@ def pieces(report, venv):
                                   ("schedule", 1, "run 110, started by the schedule."),
                                   ("workflow_dispatch", 1, "run 110, started by hand."),
                                   ("push", 2, "run 110, attempt 2, started by hand.")):
-        at = {"kind": "branch", "run": 110, "attempt": attempt, "event": event, "commit": commit, "state": "fine"}
+        at = {"kind": "branch", "branch": "main", "run": 110, "attempt": attempt, "event": event, "commit": commit,
+              "state": "fine"}
         shown = action.answer_text(state, {**data, "baseline": at})[2]
         report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
     own_states(report, action)
