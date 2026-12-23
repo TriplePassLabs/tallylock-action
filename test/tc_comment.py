@@ -1654,7 +1654,7 @@ def test_words(report, action):
     there = {"run.py", "run.sh", "bin/eval", "setup.js", "js/eval.mjs", "js/lib.js", "pack/__main__.py", "src/app.py",
              "evals/run.py", "evals/run/__main__.py", "evals/go.sh", "evals/task.py", "evals/test_a.py",
              "evals/a@b.py", "evals/helper.py", "evals/cases.csv", "other/x.yaml", "main.go", "a/promptfooconfig.ts",
-             "promptfooconfig.yaml", "evals/promptfooconfig.yml"}
+             "promptfooconfig.yaml", "evals/promptfooconfig.yml", "test/test_unit.py", "eval/x.py", "run/test_y.py"}
     run, config, unit = ["evals/run.py"], ["promptfooconfig.yaml"], ["evals/test_a.py"]
     tasks = [path for path in there if path.startswith("evals/") and path.endswith(".py")]
     for command, files, folders in (
