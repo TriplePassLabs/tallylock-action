@@ -1437,6 +1437,7 @@ def first_lines(report, action):
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
+             "the baseline's runs are 45 days older", "the next push to the base branch records a newer baseline",
              "github's label \"bot\""]
     missing = [part for part in parts if part not in page.lower()] + [
         word for words, lines in ((reds, red), (greens, green)) for word in words
