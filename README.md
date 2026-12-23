@@ -430,7 +430,7 @@ Do neither when `main` got worse on purpose. Pull requests are already compared 
 
 After a new run, run the check of the pull request again.
 
-When main's own run is fine and only old, the next push to `main` or the monthly run records a newer one. To have it now, push an empty commit (`git commit --allow-empty`), and then update your pull request.
+When main's run is fine and only old, the next push to `main` or the monthly run records a newer one. To have it now, push an empty commit (`git commit --allow-empty`), then update your pull request.
 
 ### Releases
 
