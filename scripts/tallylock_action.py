@@ -2862,7 +2862,9 @@ ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64})
 BASES_RE = re.compile(r"<!-- tallylock-action bases: (.*) -->")
 BASE_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([A-Za-z0-9_.~%-]{1,64})")
 ANSWERS_KEPT = 100
-# GitHub takes 65,536 characters. The hidden lines of 100 answers and this action's own lines need under 25,000.
+# GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 20,000. The line
+# of the base branches is left out when it does not fit, so no visible text gives way to it.
+COMMENT_LIMIT = 65536
 GATE_TEXT_LIMIT = 40000
 COMMENT_NOTES = (*UNCOUNTED, "anchor_left_out", "anchor_mutable", "anchor_skipped", "branch_not_found",
                  "branch_first", "artifact_refused")
@@ -3183,9 +3185,11 @@ def compose(name, text, answer, body, edited, by_gate):
                      for run, attempt, commit, verdict, word, _ in [*answers, answer])
     bases = "; ".join(f"{run}.{attempt} {base}" for run, attempt, _, _, _, base in [*answers, answer] if base)
     head = (f"{marker(name)}\n<!-- tallylock-action answers: dropped={dropped[0]}.{dropped[1]} edited={int(edited)}"
-            f"{listed} -->\n<!-- tallylock-action bases: {bases} -->\n")
+            f"{listed} -->\n")
     before = [item for item in answers if item[2] != answer[2]]
-    return head + text + other_answers([] if by_gate else earlier_checks(head, answer[2]), before, dropped, edited)
+    text += other_answers([] if by_gate else earlier_checks(head, answer[2]), before, dropped, edited)
+    whole = f"{head}<!-- tallylock-action bases: {bases} -->\n{text}"
+    return whole if len(whole.encode("utf-8")) <= COMMENT_LIMIT else head + text
 
 
 def counted(count, noun):
@@ -3291,7 +3295,8 @@ def post_once(st, token, name, pull, answer, text, listed):
         if not own:
             comment_call(st, token, "DELETE", f"issues/comments/{written['id']}")
         return None
-    return ("posted", oldest) if answer in read_answers(oldest["body"])["answers"] else None
+    # A comment without the line of the base branches holds this answer too.
+    return ("posted", oldest) if answer[:5] in [item[:5] for item in read_answers(oldest["body"])["answers"]] else None
 
 
 EDITOR_QUERY = "query($id:ID!){node(id:$id){... on IssueComment{editor{__typename login}}}}"

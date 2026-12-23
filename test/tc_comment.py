@@ -517,6 +517,45 @@ def both_versions(report, action, commit):
     os.environ["GITHUB_RUN_ID"] = "500"
 
 
+def longest_comment(report, action):
+    """The most that the hidden lines can hold: 100 answers with the longest run IDs, commits and names. GitHub refuses
+    a comment that is too long, so the line of base branches gives way, and never a visible text."""
+    commit, limit, body, real = "a" * 64, 65536, None, (action.comment_call, action.edited_by_other)
+    os.environ["GITHUB_RUN_ATTEMPT"] = "9999"
+    for number in range(100):
+        answer = (10**19 + number, 9999, commit, "blocked", "w" * 24, f"{number:064}")
+        os.environ["GITHUB_RUN_ID"] = str(answer[0])
+        body = action.compose("release", "", answer, body, False, True)
+    room, listed, given = limit - len(body), action.earlier_checks(body, commit), action.read_answers(body)["answers"]
+    report.check("the longest hidden lines leave room for the gate's longest text", room > action.GATE_TEXT_LIMIT
+                 and body.count("\n") == 3 and len(given) == 100, f"{room} {body[:900]}")
+    own = {"id": 6, "user": {"login": BOT, "type": "Bot"}}
+
+    def call(st, token, method, path, *flags, body=None):
+        if method == "PATCH" and len(body) <= limit:
+            written.append(body)
+            return own.update(body=body) or own
+        if path == "pulls/7":
+            return {"head": {"sha": commit}, "base": {"ref": "main"}}
+        return None if method != "GET" else own if path == "issues/comments/6" else [[own]]
+    action.comment_call, action.edited_by_other = call, lambda *args: False
+    try:
+        for size, kept in ((room, True), (room + 1, False), (action.GATE_TEXT_LIMIT + 5000, False)):
+            text, written = "x" * size, []
+            own["body"] = body
+            done = action.post_once(None, "", "release", {"number": 7, "head": commit, "base_ref": "refs/heads/main"},
+                                    answer, text, listed)
+            found = action.read_answers(own["body"])
+            ok = (done == ("posted", own) and len(written) == 1 and own["body"].endswith(f" -->\n{text}")
+                  and own["body"].count("\n") == 2 + kept and not found["edited"]
+                  and found["answers"] == [(*item[:5], item[5] if kept else None) for item in given])
+            report.check(f"a text of {size} characters is posted whole, with{'' if kept else 'out'} the base branches",
+                         ok, f"{done and done[0]} {len(written)} {len(own['body'])} {own['body'][:300]}")
+    finally:
+        action.comment_call, action.edited_by_other = real
+        os.environ.update({"GITHUB_RUN_ID": "500", "GITHUB_RUN_ATTEMPT": "1"})
+
+
 def own_states(report, action):
     """What a run on the base branch says of itself, from its comparison with the baseline before its commit, that with
     another run of its commit, and what the other run said of itself. And which run of a commit stands first."""
@@ -1053,6 +1092,7 @@ def pieces(report, venv):
             "### TallyLock (release): text 300"), str(lines[:4])[:900])
     other_bases(report, action, commit)
     both_versions(report, action, commit)
+    longest_comment(report, action)
     page = "https://github.com/owner/demo/actions/runs/500/attempts/1"
     head = "### TallyLock (release): worse, check blocked\n\n"
     for text, safe in ((f"[Run]({page}) and [Receipt]({page}#artifacts)", True), ("`@a <b> https://x`", True),

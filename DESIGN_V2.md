@@ -56,7 +56,7 @@ A run on the base branch compares nothing, so `tallylock gate` is silent there w
 
 ## The comment
 
-First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of answers (run, attempt, head commit, verdict, word) in a closed format, at most 100, passed ones dropped first and counted. Third line: the base branch of each answer, percent-encoded, so that no name can end the line, and cut to 64 characters.
+First line: `<!-- tallylock-action comment: <name> -->`. Second line: a hidden list of answers (run, attempt, head commit, verdict, word) in a closed format, at most 100, passed ones dropped first and counted. Third line: the base branch of each answer, percent-encoded, so that no name can end the line, and cut to 64 characters. It is left out when the comment would get too long with it.
 
 Pull requests can have v2.0.0 and a later version answer in turn, for example while one of them brings the update. v2.0.0 reads the first two lines only, and takes an answer in another form for an edit by somebody else. So the list keeps its form. v2.0.0 leaves out the third line when it writes. An answer without a base branch counts like any other.
 
@@ -72,7 +72,7 @@ Life cycle, at most three tries: stop when the head or the base branch moved; ta
 
 The job succeeds when it posted, skipped or ran on a fork, whatever the verdict. The check is the one to require.
 
-Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is left out, and the comment says so; the hidden lines and our own need under 25,000. A receipt file may hold 16 MiB. Every call to the GitHub API ends after 2 minutes, a git transfer after 5, any other command after 15. The eval has no limit of ours, so the README's jobs set `timeout-minutes`.
+Limits: a comment may hold 65,536 characters. A gate text over 40,000 bytes is left out, and the comment says so; the hidden list and our own lines need under 20,000. The third hidden line gives way when the whole would not fit, so it never costs a visible text. A receipt file may hold 16 MiB. Every call to the GitHub API ends after 2 minutes, a git transfer after 5, any other command after 15. The eval has no limit of ours, so the README's jobs set `timeout-minutes`.
 
 ## Threats
 
