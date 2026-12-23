@@ -72,7 +72,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm install -g promptfoo@0.128.0
-      - uses: TriplePassLabs/tallylock-action@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.2
+      - uses: TriplePassLabs/tallylock-action@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers
@@ -95,7 +95,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.2
+      - uses: TriplePassLabs/tallylock-action/comment@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
         with:
           lock: lock.json
           dataset: promptfooconfig.yaml
