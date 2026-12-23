@@ -233,7 +233,7 @@ A fork can change the workflow file in its own pull request, and then the check 
 
 ### Dependabot
 
-Dependabot's runs get no Actions secrets either. Add the key as a Dependabot secret, or push the change yourself in the same way.
+Dependabot's runs get no Actions secrets either. Add the key as a Dependabot secret, or push the change yourself the same way.
 
 ### Merge queue
 
@@ -341,7 +341,7 @@ jobs:
 
 ## What changed since v2.0.0
 
-- v2.1.1: TallyLock 0.3.3. The comment says when a case was not run, and what to do about a first lock and a dropped one. `tallylock-version: 0.3.0` still works.
+- v2.1.1: TallyLock 0.3.3. The comment says when a case was not run, and what to do about a first or a dropped lock. `tallylock-version` still takes 0.3.0 and 0.3.2.
 - v2.1.0: when a lock lost cases, the comment names them. When the baseline limits the answer, the first line names its commit. An earlier check against another base branch names that branch. Where no timestamp is required, a silent service costs 10 seconds, not 30.
 
 ## What changed from v1
