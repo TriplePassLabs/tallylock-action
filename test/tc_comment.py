@@ -463,6 +463,12 @@ def review(report, venv):
     body = project.comments()[-1]["body"]
     report.check("when the runs of main cannot be read there is no answer (exit 2)", result.code == 2
                  and "no answer" in visible(body).splitlines()[0], f"{result!r} {body}")
+    # with_renewal() takes the place of one sentence of the gate, so it has to be the gate's exact words.
+    program = ("from tallylock import gatewords; print(gatewords._older({'baseline_days_older': 45, 'compare': "
+               "{'same_plan': False}}, '.', ''))")
+    said = subprocess.run([venv/"bin"/"python", "-c", program], capture_output=True, text=True)
+    report.check("the gate ends its words about an old baseline with the advice that this action replaces",
+                 said.stdout.endswith(f" days older. {RECORD_AGAIN}\n"), f"{said}")
 
 
 def asks_services(report, action):
