@@ -1117,7 +1117,8 @@ def removed(report, venv):
         project.make_lock()
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(before[:-6]))), 821)
-    absent = ("6 cases have no result in any candidate run. Were they taken out of the eval? Then write a new lock.",
+    absent = ("6 cases have no result in any candidate run. Were they taken out of the eval? Then write a new lock, "
+              "but first check whether anything else got worse: a new lock would hide it.",
               "- `case-30`: no result in any candidate run\n")
     report.check("cases that the lock names and the results do not hold count as not passed, and are told from cases "
                  "that failed", result.code == 3 and result.outputs["pass-rate"] == "worse" and all(
