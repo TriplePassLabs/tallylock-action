@@ -940,12 +940,14 @@ def readme(report, venv):
     script.write_text(textwrap.dedent(re.search(r"^        run: \|\n(.*)", step, re.S | re.M).group(1)))
     for key in ("", "a key"):
         done = subprocess.run(["bash", "-e", script], capture_output=True, text=True, env={
-            "PATH": os.environ["PATH"], "OPENAI_API_KEY": key})
+            "PATH": os.environ["PATH"], "KEY": key})
         ran[key] = [done.returncode, done.stderr, *done.stdout.splitlines()]
     report.check("the step for a run without a key stops it with one error, and does nothing when there is a key",
-                 "          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}\n" in step and ran["a key"] == [0, ""]
-                 and ran[""][:2] == [1, ""] and len(ran[""]) == 3
+                 ran["a key"] == [0, ""] and ran[""][:2] == [1, ""] and len(ran[""]) == 3
                  and ran[""][2].startswith("::error title=The eval did not run::"), f"{step} {ran}")
+    report.check("a reader with another key changes one name in it, and is told so", step.count("OPENAI_API_KEY") == 1
+                 and "          KEY: ${{ secrets.OPENAI_API_KEY }}\n" in step and "with the name of your key" in part,
+                 part)
     for run_id, case, values, word in ((630, "writes no results", {"crash": True}, "not enough runs"),
                                        (631, "calls every case failed", {"fail": before}, "worse")):
         event = project.pull_event(project.pull(**values), run_id, fork=True)

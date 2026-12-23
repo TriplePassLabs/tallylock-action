@@ -111,7 +111,7 @@ If your eval calls a model, give the key to the check step only ([forks](#forks)
 
 **Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment lists every option of the comparison that is not the default. But a change of the eval's own code is not named, and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
-**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. Otherwise you often get "not enough runs", and that blocks. See [How many cases and runs](#how-many-cases-and-runs).
+**Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. See [How many cases and runs](#how-many-cases-and-runs).
 
 **How do we take a bad case out without an admin?** With `on-lock-change: accept`: see [When your cases change](#when-your-cases-change).
 
@@ -209,25 +209,27 @@ GitHub counts a skipped job as a success. So do not put an `if:` or a `paths:` f
 
 A pull request from a fork gets a read-only token and no secrets. An eval that needs no key is checked as always, and the comment job writes its text to the job summary instead. Never use `pull_request_target`: the action refuses it. Repository variables do not reach forks either, so write inputs such as `name` as plain text in the workflow.
 
-An eval that needs a key cannot run there. The check is red, and its job summary says "not enough runs", or "worse" when your eval counts a case without an answer as failed. Put this step before the check, and it says the real reason:
+An eval that needs a key cannot run there. The check is red, and its job summary says "not enough runs", or "worse" when your eval counts a case without an answer as failed. Put this step before the check, with the name of your key, and it says the real reason:
 
 ```yaml
       - name: Stop when there is no key
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
+          if [ -z "$KEY" ]; then
             echo "::error title=The eval did not run::This run got no key. Forks and Dependabot get none, so a maintainer has to push their changes to a branch of this repository."
             exit 1
           fi
 ```
 
-To get it checked, read the change first, because its code then runs with your key. Push it to a branch of your own repository, and open and merge a pull request from there:
+To get such a change checked, fetch it and read all of it, the workflow files too:
 
 ```sh
 gh pr checkout 123 --branch from-fork-123
-git push origin from-fork-123
+git diff origin/main...from-fork-123
 ```
+
+Then push what you read: `git push origin from-fork-123`. Open a pull request from that branch, and merge that one. From the push on, its code runs with your key, and its workflow files with every secret that they name and a token that can write.
 
 A fork can change the workflow file in its own pull request, and then the check runs as the fork wrote it. Turn on [approval for workflow runs from outside contributors](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks), and read changes to `.github/workflows` before you approve.
 
@@ -353,10 +355,8 @@ The moving `v1` tag stays on v1.2.0. Nothing changes until you change the pin.
 - TallyLock 0.3.0 or later only. If you need an older one, stay on v1.
 - New: the `comment` action, `baseline: branch`, plain scores, merge queues, and their options.
 - `require-timestamp` is `auto`. A release still needs a timestamp, and a pull request does not.
-- Fixed: v1 ignored `tsa-urls` without `anchor: true`.
-- Only releases use the ledger store.
 - On a pull request, a `file:` baseline is read at the commit the pull request starts from. v1 read the pull request's own copy. This needs `fetch-depth: 0`.
-- `store` refuses a plan that another run, event or commit made. The history check refuses merge commits on the store branch, and gate reports with a name that `store` never writes.
+- `store` refuses a plan that another run, event or commit made, and the history check refuses merge commits on the store branch.
 - Every command but the eval has a time limit, so set `timeout-minutes` on the check job.
 - The gate report has the format `tallylock.release-gate.v2`. The outputs `score` and `baseline-commit` are new, and a claim can be `unclear`.
 
