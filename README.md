@@ -75,6 +75,8 @@ jobs:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
           import: cases-jsonl-v1:results.jsonl
+          # The files of your test. Leave out what you test, such as a prompt.
+          check-files: evals/
           baseline: branch
   comment:
     needs: check
@@ -92,6 +94,7 @@ jobs:
       - uses: TriplePassLabs/tallylock-action/comment@0759a9ef032802ec9f4cc1511ea55bb8cf11aabe # v2.1.2
         with:
           lock: evals/lock.json
+          check-files: evals/
           baseline: branch
           check-result: ${{ needs.check.result }}
 ```
@@ -109,7 +112,7 @@ If your eval calls a model, give the key to the check step only ([forks](#forks)
 
 ### Questions
 
-**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and the comment names every option of the comparison that is not the default. A change of the eval's own code is named only [where the check can see it](#files-that-decide-how-answers-are-counted), and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
+**Can a colleague loosen the check in their own pull request and stay green?** Yes. GitHub runs the workflow file of the pull request itself. The first line of the comment then says "this pull request changes the check itself", and every option that is not the default is named. A change of the eval's own code is named only [where the check can see it](#files-that-are-a-part-of-the-test), and whoever rewrites the workflow can take the comment out too. So let a code owner review `.github/` and `evals/`: see [Repository settings](#repository-settings).
 
 **Can we use 3 runs to save money?** Yes, with `repeat: '3'`, if you have at least 11 cases, none is flaky, and your results hold no costs. See [How many cases and runs](#how-many-cases-and-runs).
 
@@ -145,7 +148,7 @@ If the command names what you compare, for example `--model B`, set `on-command-
 
 ### What the comment says
 
-This is the comment of [an example](https://github.com/TriplePassLabs/tallylock-action-demo/pull/41), without its links and the details that open with a tap (its commits can be newer by now):
+This is the comment of [an example](https://github.com/TriplePassLabs/tallylock-action-demo/pull/41), without its links and the details that open with a tap (its commits can be newer):
 
 > **TallyLock: worse, so this check is red**
 >
@@ -168,19 +171,19 @@ This is the comment of [an example](https://github.com/TriplePassLabs/tallylock-
 The first line is the answer: worse, no clear change, better, not enough runs, not compared or no answer. [COMMENT.md](COMMENT.md) explains each of them, says which ones are red, and lists the rare ones. It is made for people who did not install the check, and every comment links to it. Two things are good to know when you set the check up:
 
 - "Better" means that something improved and that no average got worse by more than your tolerance. Single cases can still break. The first line then says "better overall, but 3 cases broke", the comment names them, and the check stays green.
-- The comment names every option of the comparison that is not the default. Those that let more through stand in a line of their own, "Looser than the default".
+- The comment names every option of the comparison that is not the default. "Looser than the default" lists those that let more through.
 
-#### Files that decide how answers are counted
+#### Files that are a part of the test
 
-A pull request can make its own eval easier, and the numbers do not show that. The first line says "this pull request changes the check itself" when it changes the lock, the file of `dataset`, the baseline file or anything under `.github/`. The end of the comment names a changed file when your `command` names it, such as `evals/run_eval.py`. What that file imports is not seen. So list your grader and the like in both jobs:
+A pull request can make its own test easier, and the numbers do not show that. The first line says "this pull request changes the check itself" for the lock, the file of `dataset`, the baseline file and anything under `.github/`. When the check is green, it says "may change the test itself" for a file of `check-files`, the file that `command` runs, and code or data files beside it. What your eval loads from another folder is seen only when `check-files` names it. If your prompt lies in `evals/` too, name the other files one by one, or every new prompt counts as such a change:
 
 ```yaml
           check-files: |
-            evals/grader.py
-            evals/prompts/judge*.txt
+            evals/run_eval.py
+            evals/judge*.txt
 ```
 
-The first line then says "this pull request may change how answers are counted". `*` stays within one folder, `**` does not, and a folder stands for every file in it. Git sees a submodule, and a link to a folder, as one path. So name the submodule itself, and for a link the real path of the file.
+`*` stays within one folder, `**` does not, and a folder stands for every file in it. Git sees a submodule, and a link to a folder, as one path. So name the submodule itself, and for a link the real path of the file.
 
 ### How many cases and runs
 
@@ -198,9 +201,9 @@ python evals/run_eval.py
 tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
 ```
 
-The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line says "this pull request changes the check itself", because the lock is a part of the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it. A case that you took out then counts as failed, and the comment says that it has no result.
+The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line goes on with "but this pull request changes the check itself", because the lock belongs to the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it. A case that you took out then counts as failed, and the comment says that it has no result.
 
-To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. To see what it hides, record the old version again on your computer with the new eval: keep the new test cases and the new lock, put back only what you are testing (the old prompt, model or code), and compare the two as in [step 3](#check-every-pull-request). Then:
+To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, so this check is red, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. To see what it hides, record the old version again on your computer with the new eval: keep the new test cases and the new lock, put back only what you are testing (the old prompt, model or code), and compare the two as in [step 3](#check-every-pull-request). Then:
 
 - Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
 - Or a person who may bypass the rule merges it.
@@ -505,7 +508,7 @@ All inputs are strings.
 | `configs` | (empty) | Newline-separated config files, each passed as `--config` |
 | `setup` | (empty) | Path passed as `--setup` |
 | `dataset` | (empty) | The file with your cases or their checks, passed as `--dataset`, so a change of it shows: a warning with a lock, a block with a plain score |
-| `check-files` | (empty) | [Files that decide how answers are counted](#files-that-decide-how-answers-are-counted), such as a grader, one on each line: a path, a folder, or a pattern with `*` and `**` |
+| `check-files` | (empty) | [Files that are a part of the test](#files-that-are-a-part-of-the-test), such as a grader, one on each line: a path, a folder, or a pattern with `*` and `**` |
 | `max-attempts` | (empty) | Passed as `--max-attempts`: the most runs that one plan may record (part of the plan identity). Empty means the value of `repeat`, so that the receipt file shows that no run is missing. It means 100 where a later check can add runs, as for [a release with the ledger store](#releases), and for `import` without `command` |
 | `baseline` | `release` | `release`, `branch`, `release:<tag>`, `file:<path>` or `none` |
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
@@ -570,7 +573,7 @@ Reason codes the action adds itself (the rest come from `tallylock gate`): `base
 | `check-result` | (empty) | Required: `${{ needs.check.result }}`, where `check` is the job that ran the check. Without it the comment could say that a failed check passed |
 | `lock` | (empty) | Same value as the check, so that a pull request that changes the lock is named. Give this or `score-direction` |
 | `dataset` | (empty) | Same value as the check, so that a pull request that changes the test set is named |
-| `check-files` | (empty) | Same value as the check. Without it, the comment does not name a changed file |
+| `check-files` | (empty) | Same value as the check |
 | `tallylock-version` | (empty) | As for the check |
 | `baseline` | `release` | Same value as the check |
 | `baseline-prereleases` | `false` | Same value as the check |
@@ -673,7 +676,7 @@ The eval is code in the check job. It runs with the job's read-only token and th
 What remains:
 
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code.
-- A pull request that changes the lock, the test set, the baseline file, a file of `check-files` or anything under `.github/` is named in the first line, and a changed file that `command` names is named at the end. A change of what those files load, or of a script that the workflow calls, is not. Read such changes in the review.
+- The comment says when a pull request changes the check, or [a file of the test](#files-that-are-a-part-of-the-test). It does not see what the eval loads from another folder, or a script that the workflow calls. Read such changes in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
 - Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself. Without any run the check blocks.

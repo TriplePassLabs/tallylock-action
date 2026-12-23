@@ -18,9 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comment_v2_0_0 as released  # noqa: E402
 import harness as h  # noqa: E402
 import pulls  # noqa: E402
+from pulls import diff_link  # noqa: E402
 
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"tc"
 SIX = [f"case-{number:02d}" for number in range(10, 16)]
+FLOW = pulls.WORKFLOW
 MARKER = "<!-- tallylock-action comment: release -->"
 BOT = "github-actions[bot]"
 HOSTILE = ["@org/team please look", "[click](https://evil.example/x)", "`tick` and ``two``", "ends with a tick `",
@@ -43,6 +45,8 @@ def prose(body, run_id):
     for link in (run, f"{run}#artifacts", "https://triplepasslabs.com/tallylock/verify/",
                  "https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md"):
         text = text.replace(f"]({link})", "]")
+    text = re.sub(r"\]\(https://github\.invalid/owner/demo/(?:pull/7/files#diff-[0-9a-f]{64}|"
+                  r"compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40})\)", "]", text)
     return re.sub(r"^(?:<details><summary>More: [a-z ,]+</summary>|</details>)$", "", text, flags=re.M)
 
 
@@ -296,38 +300,57 @@ def review(report, venv):
 
     topic = project.pull(edit=lambda: project.workflow("name: Mine\n"))
     result, line, body = shown(topic, 501)
-    report.check("a pull request that changes the workflow file is named in place of no clear change",
-                 line == "### TallyLock: this pull request changes the check itself, and this check is green"
-                 and visible(body).splitlines()[2] == "This pull request changes the workflow file. Look at that "
-                 "change first: it decides what this check can say.",
+    itself = "this pull request changes the check itself"
+    report.check("a pull request that changes the workflow file: the first line goes on with that, and the next one "
+                 "links to the change",
+                 line == f"### TallyLock: no clear change, so this check is green, but {itself}"
+                 and visible(body).splitlines()[2] == "This pull request changes "
+                 f"{diff_link(FLOW, 'the workflow file')}. Look at that change first: it decides what this check can "
+                 "say.",
                  f"{result!r} {body}")
     topic = project.pull(edit=lambda: project.workflow("name: Mine\n"), fail=SIX)
     result, line, body = shown(topic, 502)
-    report.check("and next to worse", line == "### TallyLock: worse, so this check is red, and this pull request "
-                 "changes the check itself", f"{result!r} {body}")
+    report.check("and next to worse", line == f"### TallyLock: worse, so this check is red, and {itself}",
+                 f"{result!r} {body}")
     other = project.repo/".github"/"actions"/"mine"/"action.yml"
     topic = project.pull(edit=lambda: (other.parent.mkdir(parents=True), other.write_text("name: Mine\n")))
     result, line, body = shown(topic, 503)
-    report.check("so is any other file under .github", line == "### TallyLock: this pull request changes the "
-                 "check itself, and this check is green"
-                 and "This pull request changes another file under .github." in body,
+    report.check("so is any other file under .github", line == "### TallyLock: no clear change, so this check is "
+                 f"green, but {itself}" and "This pull request changes another file under .github." in body,
                  f"{result!r} {body}")
 
-    # Files that are no part of the check, but decide what its numbers mean: those of check-files, and those that the
-    # command names. The comment job reads the command in the receipt, because it has no such input.
-    run_eval, grader = project.repo/"evals"/"run_eval.py", project.repo/"evals"/"grader.py"
-    asked = {"check-files": "evals/grade?.py\ngone/**"}
-    topic = project.pull(edit=lambda: (grader.write_text("# new\n"), run_eval.write_text(f"{run_eval.read_text()}\n")))
+    # Files that can be a part of the test: those of check-files, and what the command tells. The comment job reads the
+    # command in the receipt, because it has no such input.
+    run_eval, judge = project.repo/"evals"/"run_eval.py", project.repo/"judges"/"judge.py"
+    asked = {"check-files": "judges/judg?.py\ngone/**"}
+    topic = project.pull(edit=lambda: (judge.parent.mkdir(), judge.write_text("# new\n"),
+                                       run_eval.write_text(f"{run_eval.read_text()}\n")))
     result, line, body = shown(topic, 511, asked, asked)
     summary = Path(project.base/"job-511-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
-    said = ("This pull request changes `evals/grader.py`. Look at that change first: it may change how answers are "
-            "counted.", "No file matches `gone/**` of the input check-files, so a change there would not show.")
-    named = "This pull request changes `evals/run_eval.py`, which the check's command names: look at that change."
-    report.check("a file of check-files is named in the first line, and one that the command names at the end",
-                 line == "### TallyLock: this pull request may change how answers are counted, and this check is green"
-                 and visible(body).split("\n\n")[1:3] == [*said] and f" itself got easier. {named} [What does" in body
-                 and summary.startswith("## TallyLock release check: passed, this pull request may change how answers "
-                                        "are counted.\n"), f"{result!r} {summary[:300]} {body}")
+    said = (f"This pull request changes {diff_link('evals/run_eval.py')} and {diff_link('judges/judge.py')}, which can "
+            "be parts of the test. If the test got easier there, the numbers cannot show it. Look at those changes "
+            "before you merge.", "No file matches `gone/**` of the input check-files, so a change there would not "
+            "show.")
+    may = "but this pull request may change the test itself"
+    report.check("a file of check-files and the one that the command runs: the first line says that the test may have "
+                 "changed, and the next line links to both", result.code == 0
+                 and line == f"### TallyLock: no clear change, so this check is green, {may}"
+                 and visible(body).split("\n\n")[1:3] == [*said] and " itself got easier. [What does" in body
+                 and summary.startswith(f"## TallyLock release check: passed, no clear change, {may}.\n"),
+                 f"{result!r} {summary[:300]} {body}")
+    # A red answer first says what is wrong and what to do next. Its first line stays short.
+    weak = project.pull(fail=SIX, edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n"))
+    result, line, body = shown(weak, 512)
+    parts = visible(body).split("\n\n")
+    after = [number for number, part in enumerate(parts) if part.startswith("Next: ")]
+    newest = h.sh(["git", "rev-parse", "main"], cwd=project.repo)
+    link = f"[what changed since commit {newest[:8]}](https://github.invalid/owner/demo/compare/{newest}...{weak.head})"
+    report.check("next to worse, a changed test stands after the next step, and that step links to what changed since "
+                 "the baseline", result.code == 0 and line == "### TallyLock: worse, so this check is red"
+                 and len(after) == 1 and parts[after[0]].startswith(f"Next: look for the cause in {link}, or in ")
+                 and parts[after[0] + 1] == f"This pull request changes {diff_link('evals/run_eval.py')}, which can be "
+                 "a part of the test. If the test got easier there, the numbers cannot show it. Look at that change "
+                 "before you merge." and body.count("run_eval.py`") == 1, f"{result!r} {body}")
 
     # What the pull request changes comes from the tested commit, whatever GitHub says about its files now.
     renamed = project.pull(edit=lambda: moved.rename(moved.with_name("old.json")))
@@ -392,22 +415,23 @@ def review(report, venv):
     project.commit("not recorded", edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n"))
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 521)
+    old = f"against the baseline at {worse[:8]}, which had itself got worse, 1 commit older than the base"
+    since = "and the test itself may have changed since then"
     report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
-                 line == "### TallyLock: better, so this check is green, but against the baseline at "
-                 f"{worse[:8]}, which had itself got worse, 1 commit older than the base" and "| better |" in body,
+                 line == f"### TallyLock: better, so this check is green, but {old}, {since}" and "| better |" in body,
                  f"{result!r} {body}")
-    report.check("an eval that somebody else changed after the baseline is named, but not as this pull request's",
-                 " itself got easier. `evals/run_eval.py` changed after the baseline, outside this pull request: look "
-                 "at that change. [What does" in body, body)
+    report.check("a test that somebody else changed after the baseline is named, but not as this pull request's",
+                 visible(body).split("\n\n")[1] == "`evals/run_eval.py` changed after the baseline, outside this pull "
+                 "request. So the two sides may not have had the same test.", body)
     # As many cases break as are mended: the gate's longer first line stays whole, in the comment and the summary.
     swapped = project.pull(fail=[f"case-{number:02d}" for number in range(20, 26)])
     result, line, body = shown(swapped, 523)
     summary = Path(project.base/"job-523-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
     words = "no clear change overall, but 6 cases broke"
-    limits = f"against the baseline at {worse[:8]}, which had itself got worse, 1 commit older than the base"
     report.check("cases that broke while the average stayed are said in the first line",
-                 line == f"### TallyLock: {words}, and this check is green, but {limits}" and "- `case-20`" in body
-                 and summary.startswith(f"## TallyLock release check: passed, {words}, {limits}.\n")
+                 line == f"### TallyLock: {words}, and this check is green, but {old}, {since}"
+                 and "- `case-20`" in body
+                 and summary.startswith(f"## TallyLock release check: passed, {words}, {old}, {since}.\n")
                  and f"; 523.1 {swapped.head} pass no-clear-change-overall -->" in body
                  and result.outputs["verdict"] == "pass", f"{result!r} {summary[:200]} {body}")
     # GitHub no longer has any run of main: the check and the comment block, and both say what to do.
@@ -1014,7 +1038,8 @@ def readme(report, venv):
         h.sh(["python3", *commands[1][1:], "--seed", "2", "--cases"], cwd=project.repo)
         h.sh([venv/"bin"/"tallylock", *commands[2][1:]], cwd=project.repo)
     for run_id, case, now, code, said, more in (
-            (620, "added", [*before, "case-31"], 0, "this pull request changes the check itself", "with 30 cases each"),
+            (620, "added", [*before, "case-31"], 0, "but this pull request changes the check itself",
+             "with 30 cases each"),
             (621, "removed", before[:-1], 3, "not compared, so this check is red, and this pull request changes the "
              "check itself",
              "Case that is gone since the baseline (1):\n\n- `case-30`\n")):
@@ -1022,7 +1047,7 @@ def readme(report, venv):
         result = project.check(event, inputs)
         project.comment(event, given["/comment"])
         body = visible(project.comments()[-1]["body"])
-        whole = said + ", and this check is green" * (not code)
+        whole = "no clear change, so this check is green, " * (not code) + said
         report.check(f"a case {case}: the first line is what the section says", result.code == code and body.splitlines(
             )[0] == f"### TallyLock: {whole}" and more in body and f'"{said}"' in part
             and (not code or "the comment names up to five of the cases that are gone" in part), f"{result!r} {body}")
@@ -1227,10 +1252,11 @@ def tools(report, venv):
         "failed"]) == (5, 0) and "too_many_failed_runs" not in pulls.reasons(result), f"{counts} {result.log[-900:]}")
     easy = config.read_text().replace('"value": "reset link"', '"value": "i"')
     result, body = answer(653, lambda: config.write_text(easy))
-    said = "this pull request changes the check itself"
+    said = "but this pull request changes the check itself"
     report.check("promptfoo: a pull request that makes a check easier says that it changes the check",
                  easy != config.read_text() and result.code == 0 and f'"{said}"' in page and body.startswith(
-                     f"### TallyLock: {said}, and this check is green\n") and "changes the test set." in body
+                     f"### TallyLock: better, so this check is green, {said}\n")
+                 and f"changes {diff_link('promptfooconfig.yaml', 'the test set')}." in body
                  and "`dataset_changed`" in result.summary and "same on both sides" not in body,
                  f"{result!r} {result.summary[:900]} {body}")
     # On main the check got easier too, and its run is not done yet. Only the gate can tell, so its warning stays.
@@ -1238,10 +1264,12 @@ def tools(report, venv):
     project.commit("an easier check on main", edit=lambda: config.write_text(easy))
     result, body = answer(654, lambda: (repo/"notes.txt").write_text("on top of it\n"))
     report.check("promptfoo: and one that did not change it is told that the baseline had other checks", result.code
-                 == 0 and body.startswith("### TallyLock: no clear change, so this check is green, but with a baseline "
-                                          "1 commit older than the base\n") and body.split("\n\n")[1].startswith(
-                                              "Warning: The dataset file that the runs recorded is not the same on "
-                                              "both sides. "), f"{result!r} {body}")
+                 == 0 and body.startswith(
+                     "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than "
+                     "the base, and the test itself may have changed since then\n\n`promptfooconfig.yaml` changed "
+                     "after the baseline, outside this pull request. So the two sides may not have had the same test."
+                     "\n\nWarning: The dataset file that the runs recorded is not the same on both sides. "),
+                 f"{result!r} {body}")
     project.commit("the old check on main", edit=lambda: config.write_text(now))
     project.record(655, inputs=check)
 
@@ -1333,8 +1361,9 @@ def first_lines(report, action):
     # COMMENT.md is the page that every comment links to.
     page = (h.ROOT/"COMMENT.md").read_text()
     rows = [*good[:3], *worse, *others[:1], *others[2:6], "no answer"]
-    parts = ["this pull request changes the check itself", "this pull request may change how answers are counted",
-             *(doubt[2:] for doubt in action.DOUBTS.values()), "started by hand", "commits older than the base",
+    parts = ["this pull request changes the check itself", "this pull request may change the test itself",
+             "the test itself may have changed since the baseline", *(doubt[2:] for doubt in action.DOUBTS.values()),
+             "started by hand", "commits older than the base",
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke"]
     missing = [row for row in rows if f"\n| {row} " not in page] + [part for part in parts if part not in page.lower()]
@@ -1343,7 +1372,7 @@ def first_lines(report, action):
     row = re.search(r"^\| no answer \|.*\|(.*)\|$", page, re.M).group(1)
     report.check("COMMENT.md says that a check can be green although its comment has no answer", "red" in row
                  and "green" in row, row)
-    case, own = broke[0], "this pull request changes the check itself"
+    case = broke[0]
     for word, verdict, result, end in (
             ("better", "pass", "failure", "but this check is red"),
             ("not compared", "pass", "failure", "but this check is red"),
@@ -1357,10 +1386,7 @@ def first_lines(report, action):
             ("no answer", "error", "success", "but this check is green"),
             ("no answer", "error", "failure", "and this check is red"),
             ("no answer", "error", "cancelled", "and this check was cancelled"),
-            ("no answer", "error", "skipped", "and this check was skipped"),
-            (own, "pass", "success", "and this check is green"), (own, "blocked", "failure", "and this check is red"),
-            (own, "pass", "failure", "and this check is red"), (own, "blocked", "success", "and this check is green"),
-            (own, "pass", "cancelled", "and this check was cancelled")):
+            ("no answer", "error", "skipped", "and this check was skipped")):
         # What the gate said of its own verdict counts only when the check ended the same way. An option that only the
         # check job has can be the reason, so another one is never claimed here.
         found = {action.ending(word, verdict, result, *said) for said in ((), ("so", None), ("but", other))}
@@ -1402,7 +1428,13 @@ Tested on top of `main` at bbbbbbbb. The baseline is from run 110, started by a 
 </details>
 
 """
-GREEN = """### TallyLock: no clear change, so this check is green, but against the baseline at cccccccc, {limits}
+GREEN = """### TallyLock: no clear change, so this check is green, but this pull request may change the test \
+itself, {limits}
+
+This pull request changes `evals/run_eval.py`, which can be a part of the test. If the test got easier there, the \
+numbers cannot show it. Look at that change before you merge.
+
+`evals/b.py` changed after the baseline, outside this pull request. So the two sides may not have had the same test.
 
 The pass rate fell.
 
@@ -1455,16 +1487,74 @@ def whole_comment(report, action, state, data):
     report.check("a gate's text without a fold gets one of this action's own", found == wanted + END.format(CODE),
                  found)
     loose = {"on-lock-change": "accept", "min-detectable": "0.2", "on-unclear": "block", "require-timestamp": "false"}
-    files = [["evals/run_eval.py", True], ["evals/b.py", False]]
-    found = shown("no clear change, so the check passes", loose, "success", verdict="pass", eval_files=files,
-                  made_in=3, notes=["anchor_left_out", "no_score"], baseline={**at, "attempt": 2, "behind": 1})[2]
-    wanted = GREEN.format(limits="started by hand, 1 commit older than the base", facts=(
+    files = {"test": [["evals/b.py", False], ["evals/run_eval.py", True]], "named": [["c.py", False], ["p.txt", True]]}
+    found = shown("no clear change, so the check passes", loose, "success", verdict="pass", **files, made_in=3,
+                  notes=["anchor_left_out", "no_score"], baseline={**at, "attempt": 2, "behind": 1})[2]
+    wanted = GREEN.format(limits="and it was compared with the baseline at cccccccc, started by hand, 1 commit older "
+                          "than the base", facts=(
         "The receipt is from attempt 3 of this run. Options that are not the default: `require-timestamp: false`, "
         "`on-unclear: block`."), **action.NOTES) + END.format(
-            f"{CODE} This pull request changes `evals/run_eval.py`, which the check's command names: look at that "
-            "change. `evals/b.py` changed after the baseline, outside this pull request: look at that change.")
-    report.check("a green one: what limits it stands in the first line, and what makes it looser in a line of its own",
-                 found == wanted, found)
+            f"{CODE} This pull request changes `p.txt`, which the check's command names: look at that change. `c.py` "
+            "changed after the baseline, outside this pull request: look at that change.")
+    report.check("a green one: what limits it stands in the first line, a test that changed right under it, and what "
+                 "makes it looser in a line of its own", found == wanted, found)
+    easier = ("This pull request changes {}, which can be a part of the test. If the test got easier there, the "
+              "numbers cannot show it. Look at that change before you merge.")
+    after = ["`evals/b.py` changed after the baseline, outside this pull request. So the two sides may not have had "
+             "the same test.", "No file matches `x/**` of the input check-files, so a change there would not show."]
+    lines, files["lost"] = [easier.format("`evals/run_eval.py`"), *after], ["x/**"]
+    usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")}
+    os.environ.update({"GITHUB_SERVER_URL": "file:///tmp", "GITHUB_REPOSITORY": "owner/demo"})
+    found = shown(**files)[2]
+    report.check("a red one without a next step: what may have made the test easier stands under all the gate says",
+                 found.startswith(RED.replace("- `a`\n\n", "\n\n".join(["- `a`", *lines, ""]))), found)
+    step = "Next: look for the cause in {}, or in something outside the code.\n\n"
+    text = GATE_TEXT.replace("- `a`\n\n", f"- `a`\n\n{step}| The table |\n\n")
+    plain_step, more = "what changed since commit cccccccc", {"changed": ["the lock", "another file under .github"]}
+    found = shown(text=text.replace("{}, or", f"{plain_step}, or"), **files)[2]
+    report.check("and with one, right after that step", found.startswith(RED.replace("- `a`\n\n", "\n\n".join([
+        "- `a`", step.format(plain_step).strip(), *lines, "| The table |", ""]))), found)
+    # With a number and an https server each of these words is a link. A lock says so where it stands, right on top.
+    inputs = {**data["inputs"], "lock": "evals/lock.json"}
+    pull, os.environ["GITHUB_SERVER_URL"] = {**data["pull"], "number": 7}, "https://github.invalid"
+    compare = f"https://github.invalid/owner/demo/compare/{'c' * 40}...{'a' * 40}"
+    for words, anchor, link in (("cccccccc", None, compare), ("`cccccccc`", None, compare), ("dddddddd", None, None),
+                                ("`dddddddd`", {"commit": "d" * 40}, compare.replace("c" * 40, "d" * 40))):
+        state.path("comment.md").write_text(text.replace("{}, or", f"what changed since commit {words}, or").replace(
+            "{}", "worse, so the check fails"))
+        found = action.answer_text(state, {**data, **files, **more, "anchor": anchor, "pull": pull, "inputs": {
+            **inputs, "raw": plain, "check_result": "failure"}})[2]
+        since = f"what changed since commit {words}"
+        since = f"[{since.replace('`', '')}]({link})" if link else since
+        wanted = ["### TallyLock: worse, so this check is red, and this pull request changes the check itself",
+                  f"This pull request changes {diff_link('evals/lock.json', 'the lock')} and another file under "
+                  ".github. Look at that change first: it decides what this check can say.", "The pass rate fell.",
+                  "- `a`", step.format(since).strip(), easier.format(diff_link("evals/run_eval.py")), *after,
+                  "| The table |"]
+        report.check(f"links: to each changed file, and to what changed since {words} when that is the baseline or the "
+                     "anchor", found.startswith("\n\n".join([*wanted, "<details>"])) and found.endswith(END.format(
+                         f"{CODE} This pull request changes {diff_link('p.txt')}, which the check's command names: "
+                         "look at that change. `c.py` changed after the baseline, outside this pull request: look at "
+                         "that change.")), found)
+    long, odd, lines_two = f"evals/{'x' * 200}.py", "evals/\ufffd.py", "evals/a\nb`.py"
+    found = action.first_looks({**data, "inputs": inputs, "pull": pull, "test": [[path, True] for path in (
+        long, odd, lines_two, "evals/z.py", "evals/zz.py")]})
+    code = action.safe_code
+    report.check("a link has the whole path, a name that is no UTF-8 has none, and after three names comes a number",
+                 found == ([], [f"This pull request changes {diff_link(long, code(long))}, {code(odd)}, "
+                                f"{diff_link(lines_two, code(lines_two))} and 2 more, which can be parts of the test. "
+                                "If the test got easier there, the numbers cannot show it. Look at those changes "
+                                "before you merge."]) and code(long) != f"`{long}`", str(found))
+    for server, number in (("file:///tmp", 7), ("https://github.invalid", None)):
+        os.environ["GITHUB_SERVER_URL"] = server
+        found = action.first_looks({**data, "inputs": inputs, "pull": {**pull, "number": number}, "test": files["test"],
+                                    "changed": ["the lock"]})
+        report.check(f"no link without a page of the changes: {server}, {number}", found == ([
+            "This pull request changes the lock. Look at that change first: it decides what this check can say."],
+            lines[:2]), str(found))
+    os.environ.update({key: value for key, value in usual.items() if value is not None})
+    for key in [key for key, value in usual.items() if value is None]:
+        del os.environ[key]
     old = {"passed_over": {"run": 120, "attempt": 1, "commit": "d" * 40, "state": "worse"}}
     red = shown(baseline={**at, **old})[2]
     green = shown("better, so the check passes", result="success", verdict="pass", baseline={**at, **old})[2]
@@ -1473,9 +1563,9 @@ def whole_comment(report, action, state, data):
                  red.split("\n\n")[1].startswith(said) and green.index("<details>") < green.index(said)
                  < green.index("</details>"), f"{red}\n{green}")
     for case, more, first, said in (
-            ("nothing to compare", {"verdict": None, "eval_files": files}, "no answer, and this check is red",
+            ("nothing to compare", {"verdict": None, **files, "lost": []}, "no answer, and this check is red",
              "The check left no receipt file for this commit, so there is nothing to compare. See the check's log."),
-            ("a comment job that failed", {"code": 5, "eval_files": files}, "no answer, and this check is red",
+            ("a comment job that failed", {"code": 5, **files, "lost": []}, "no answer, and this check is red",
              "The comment job could not decide. See its log."),
             ("a comment job that failed before it knew the base commit", {"code": 5, "base": None, "baseline": None},
              "no answer, and this check is red", "The comment job could not decide. See its log."),
@@ -1512,8 +1602,85 @@ def whole_comment(report, action, state, data):
                  options == ([], ["`require-immutable-baseline: false`"]), str(options))
 
 
+def stopped_early(report, action, state):
+    """The job summary of a check that has no numbers: it names a change of the check itself, and nothing that the
+    numbers cannot show. A check can also stop before it has read its inputs."""
+    page, usual = WORK/"pieces"/"page.md", os.environ.get("GITHUB_STEP_SUMMARY")
+    os.environ["GITHUB_STEP_SUMMARY"] = str(page)
+    known = {"inputs": {"name": "release", "baseline": "branch", "lock": "evals/lock.json"}, "changed": ["the lock"],
+             "test": [["evals/a.py", True], ["evals/b.py", False]], "named": [["c.txt", True]]}
+    for case, values, said in (("in the middle", known, 1), ("before its inputs", {}, 0)):
+        for path in (page, state.path("summary.md")):
+            path.unlink(missing_ok=True)
+        state.save({**values, "code": 5})
+        action.check_summary(state)
+        text = page.read_text()
+        report.check(f"the summary of a check that stopped {case}", text.startswith(
+            "## TallyLock release check: could not complete.\n") and text.count(
+                "This pull request changes the lock. Look at that change first: it") == said
+            and not re.search(r"evals/|c\.txt|the test", text), text)
+    os.environ.pop("GITHUB_STEP_SUMMARY")
+    if usual is not None:
+        os.environ["GITHUB_STEP_SUMMARY"] = usual
+
+
+def test_words(report, action):
+    """Which files the test is made of, as far as the words of a command tell."""
+    there = {"run.py", "run.sh", "bin/eval", "setup.js", "js/eval.mjs", "js/lib.js", "pack/__main__.py", "src/app.py",
+             "evals/run.py", "evals/run/__main__.py", "evals/go.sh", "evals/task.py", "evals/test_a.py",
+             "evals/a@b.py", "evals/helper.py", "evals/cases.csv", "other/x.yaml", "main.go", "a/promptfooconfig.ts",
+             "promptfooconfig.yaml", "evals/promptfooconfig.yml"}
+    run, config = ["evals/run.py"], ["promptfooconfig.yaml"]
+    for command, files, folders in (
+            (["python", "evals/run.py", "--data", "src/app.py"], run, []), ([], [], []), (None, [], []),
+            (["/usr/bin/python3.12", "-u", "-X", "utf8", "./evals/run.py", "run.py"], run, []),
+            (["python", "-m", "evals.run"], run, []), (["python", "-m", "pack"], ["pack/__main__.py"], []),
+            (["python", "-c", "print(1)"], [], []), (["uv", "run", "--isolated", "evals/run.py"], run, []),
+            (["uv", "run", "--with", "x", "python", "bin/eval"], ["bin/eval"], []),
+            (["bash", "bin/eval"], ["bin/eval"], []),
+            (["node", "-r", "./setup.js", "--import=./js/lib.js", "js/eval.mjs"], ["js/eval.mjs"], []),
+            (["npx", "tsx", "js/eval.mjs"], ["js/eval.mjs"], []), (["go", "run", "main.go"], ["main.go"], []),
+            (["./run.sh", "evals/run.py"], ["run.sh"], []), (["bin/eval"], ["bin/eval"], []),
+            (["env", "bin/eval"], [], []),
+            (["docker", "run", "--rm", "image", "python", "evals/run.py"], run, []),
+            (["tool", "--grader", "evals/helper.py"], [], []),
+            (["tool", "--config", "other/x.yaml"], ["other/x.yaml"], []),
+            (["tool", "eval", "--config=other/x.yaml"], ["other/x.yaml"], []), (["npm", "run", "eval"], [], []),
+            (["python", "evals/run.py", "--config", "other/x.yaml"], run, []), (["python", "gone.py"], [], []),
+            (["sh", "-c", "cd evals && python 'run.py' >out.txt; bash ../run.sh"], [*run, "run.sh"], []),
+            (["bash", "-lc", "set -e\nA=1 python3 evals/run.py\nnode js/eval.mjs | tee log"],
+             [*run, "js/eval.mjs"], []),
+            (["bash", "-c"], [], []), (["bash", "-c", "cd"], [], []),
+            (["tar", "-c", "cd evals && python run.py"], [], []), (["pytest"], [], []), (["pytest", "."], [], []),
+            (["python", "-m", "pytest", "-q", "evals/"], [], ["evals/"]),
+            (["pytest", "evals/test_a.py::test_one", "-k", "src", "js"], ["evals/test_a.py"], ["js/"]),
+            (["sh", "-c", "cd evals && py.test"], [], ["evals/"]),
+            (["deepeval", "test", "run", "evals/test_a.py", "-n", "4"], ["evals/test_a.py"], []),
+            (["uv", "run", "deepeval", "test", "run", "evals"], [], ["evals/"]),
+            (["inspect", "eval", "evals/task.py@mine"], ["evals/task.py"], []),
+            (["inspect", "eval", "evals/a@b.py"], ["evals/a@b.py"], []), (["inspect", "eval", "evals"], [], ["evals/"]),
+            (["promptfoo", "eval"], config, []), (["npx", "promptfoo@0.120.0", "eval", "--no-cache"], config, []),
+            (["sh", "-c", "cd evals && promptfoo eval"], ["evals/promptfooconfig.yml"], []),
+            (["promptfoo", "eval", "-c", "evals/promptfooconfig.yml"], ["evals/promptfooconfig.yml"], []),
+            (["promptfoo", "eval", "--config=a/promptfooconfig.ts"], ["a/promptfooconfig.ts"], [])):
+        found = action.test_files(command, there)
+        report.check(f"the test of the command {command}", [sorted(found[0]), [*found[1]]] == [sorted(files), folders],
+                     str(found))
+    beside = ["evals/run.py", "evals/helper.py", "evals/cases.csv", "evals/new.png"]
+    deep, texts = ["evals/deep/a.py"], ["evals/prompt.txt", "evals/README.MD", "evals/.gitignore", "evals/deep/b.md"]
+    paths = [*beside, *deep, *texts, "run.py", "helper.py", "evals.py", "js/eval.mjs"]
+    for command, wanted in (
+            (["python", "evals/run.py"], beside), (["python", "run.py"], ["run.py"]), (["npm", "run", "eval"], []),
+            (["pytest", "evals"], [*beside, *deep]), (["node", "js/eval.mjs"], ["js/eval.mjs"]), (None, []),
+            (["python", "evals/prompt.txt"], [*beside, "evals/prompt.txt"]),
+            (["bash", "evals/deep/b.md"], [*deep, "evals/deep/b.md"])):
+        found = action.test_parts(command, paths, {*there, *paths})
+        report.check(f"changed files that can be a part of the test of {command}", sorted(found) == sorted(wanted),
+                     str(found))
+
+
 def changed_files(report, action):
-    """Which changed files a comment names: those of check-files, and those that the command names."""
+    """Which changed files a comment names: those of check-files, and those that the command tells."""
     folder = ["evals/grader.py", "evals/deep/grader.py", "evals/prompts/judge-1.txt", "evals/run.py",
               "evals/run/__main__.py", "evals/new\nline.csv"]
     top = ["grader.py", "evals.py", "a[1].py", "with space.py", "new\nline.py"]
@@ -1545,6 +1712,7 @@ def changed_files(report, action):
             (["python", "/evals/run.py"], []), (["-m"], []), ([], []), (None, [])):
         found = action.named_by(command, paths)
         report.check(f"the files that the command {command} names", sorted(found) == wanted, str(found))
+    test_words(report, action)
     named = "which the check's command names"
     for files, said in (
             ([["a.py", True]], f"This pull request changes `a.py`, {named}: look at that change."),
@@ -1552,15 +1720,15 @@ def changed_files(report, action):
                                                "changes."),
             ([[name, False] for name in "abcde"], "`a`, `b`, `c` and 2 more changed after the baseline, outside this "
                                                   "pull request: look at those changes."), ([], "")):
-        found = action.eval_changes(files)
+        found = action.named_changes({"named": files})
         report.check(f"{len(files)} changed files in words", found == said, found)
 
     # The same from commits: the baseline's, the one that a pull request starts from, and the tested merge.
     action.TOOLS["git"], repo = shutil.which("git"), WORK/"changes"
     repo.mkdir(parents=True, exist_ok=True)
     h.sh(["git", "init", "-q", "-b", "main"], cwd=repo)
-    places = {"run": "evals/run.py", "grader": "evals/grader.py", "lock": "evals/lock.json", "cases": "evals/cases.csv",
-              "flow": ".github/workflows/x.yml", "other": "other.py", "note": "note.md"}
+    places = {"run": "evals/run.py", "judge": "judges/one.py", "prompt": "prompts/a.json", "lock": "evals/lock.json",
+              "cases": "evals/cases.csv", "flow": ".github/workflows/x.yml", "other": "other.py", "note": "note.md"}
 
     def commit(message, **files):
         for name, content in files.items():
@@ -1568,35 +1736,46 @@ def changed_files(report, action):
             (repo/places[name]).write_text(content)
         return h.commit(repo, message)
     first = commit("the baseline", **{name: "1" for name in places})
-    base = commit("on main after it", run="2", grader="2", note="2")
-    reverted = commit("a pull request that goes back", run="1", note="3")
+    base = commit("on main after it", run="2", judge="2", prompt="2", note="2")
+    reverted = commit("a pull request that goes back", run="1", prompt="1", note="3")
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
-    restored = commit("a pull request that brings the whole baseline back", run="1", grader="1", note="1")
+    restored = commit("a pull request that brings the whole baseline back", run="1", judge="1", prompt="1", note="1")
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
-    (repo/places["grader"]).unlink()
-    deleted = commit("a pull request that takes the grader away", note="4")
+    (repo/places["judge"]).unlink()
+    (repo/places["run"]).unlink()
+    deleted = commit("a pull request that takes the judge and the program away", note="4")
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
     tested = commit("a pull request", run="3", lock="2", cases="2", flow="2", other="2")
     inp = {"baseline": "branch", "lock": "evals/lock.json", "dataset": "evals/cases.csv",
-           "check_files": ["evals/gr*", "gone.py"]}
-    command = ["python", "evals/run.py", "--cases", "evals/cases.csv"]
+           "check_files": ["judges/on*", "gone.py"]}
+    command = ["python", "evals/run.py", "--cases", "evals/cases.csv", "--prompt", "prompts/a.json"]
     names, lost = ["the lock", "the test set", "another file under .github"], ["gone.py"]
-    run, grader = ["evals/run.py", True], ["evals/grader.py", False]
-    for case, candidate, baseline, changed, counting, files in (
-            ("an older baseline", tested, first, names, [], [grader, run]),
-            ("no baseline", tested, None, names, [], [run]),
-            ("a baseline whose commit is not here", tested, "f" * 40, names, [], [run]),
-            ("the baseline that it starts from", tested, base, names, [], [run]),
-            ("an older baseline, whose file it brings back", reverted, first, [], [], [grader]),
-            ("an older baseline, which it brings back whole", restored, first, [], [grader[0]], []),
-            ("a file of check-files that it takes away", deleted, base, [], [grader[0]], [])):
+
+    def files(*items):
+        """[path, whether the pull request changes it] of each: a name here, or a name after a minus for the other."""
+        return [[places[item.lstrip("-")], item[0] != "-"] for item in items]
+    for case, candidate, baseline, changed, test, named in (
+            ("an older baseline", tested, first, names, ["run", "-judge"], ["-prompt"]),
+            ("no baseline", tested, None, names, ["run"], []),
+            ("a baseline whose commit is not here", tested, "f" * 40, names, ["run"], []),
+            ("the baseline that it starts from", tested, base, names, ["run"], []),
+            ("an older baseline, whose files it brings back", reverted, first, [], ["run", "-judge"], []),
+            ("an older baseline, which it brings back whole", restored, first, [], ["run", "judge"], []),
+            ("files of the test that it takes away", deleted, base, [], ["run", "judge"], [])):
         found = action.what_changed(inp, base, candidate, {"commit": baseline}, command, repo)
         report.check(f"what a pull request changes of its check, with {case}", found == {
-            "changed": changed, "counting": counting, "eval_files": files, "lost": lost}, str(found))
-    found = action.what_changed({**inp, "check_files": ["evals/r*", "**/x.yml", "evals/*.json"]}, base, tested,
+            "changed": changed, "test": files(*test), "named": files(*named), "lost": lost}, str(found))
+    h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
+    newer = commit("on main: a new baseline file, lock and test set", lock="3", cases="3", flow="3", other="3")
+    found = action.what_changed({**inp, "baseline": "file:other.py"}, newer, commit("on top of it", note="5"),
+                                {"commit": base}, command, repo)
+    report.check("a lock and a test set that somebody else changed after the baseline can have changed the test, and a "
+                 "baseline file cannot", found == {"changed": [], "test": files("-cases", "-lock"), "named": [],
+                                                   "lost": lost}, str(found))
+    found = action.what_changed({**inp, "check_files": ["prompts", "evals", "**/x.yml", "evals/*.json"]}, base, tested,
                                 {"commit": first}, command, repo)
     report.check("a file of check-files is named once, and one that has words of its own keeps them", found == {
-        "changed": names, "counting": ["evals/run.py"], "eval_files": [], "lost": []}, str(found))
+        "changed": names, "test": files("run", "-prompt"), "named": [], "lost": []}, str(found))
     # The comment job has to fetch the baseline's commit. Only a line that warns needs it, so nothing stops without it.
     real, asked, found = action.fetch_commits, [], []
 
@@ -1605,15 +1784,15 @@ def changed_files(report, action):
         raise action.Stop(5, None, "Could not fetch.")
     try:
         for action.fetch_commits in (refused, lambda *args: asked.append(args)):
-            found.append(action.what_changed(inp, base, tested, {"commit": first}, command, repo, "a token")[
-                "eval_files"])
+            found.append(action.what_changed(inp, base, tested, {"commit": first}, command, repo, "a token")["test"])
         action.what_changed(inp, base, tested, {"commit": base}, command, repo, "a token")
         action.what_changed(inp, base, tested, {"commit": first}, command, repo)
     finally:
         action.fetch_commits = real
     report.check("a comment job that cannot fetch the baseline's commit leaves out what changed after it", found == [
-        [run], [grader, run]] and asked == [(repo, [f"{first}:refs/tallylock/baseline"], "a token", "--depth=1",
-                                             "--filter=blob:none")] * 2, f"{found} {asked}")
+        files("run"), files("run", "-judge")] and asked == [
+            (repo, [f"{first}:refs/tallylock/baseline"], "a token", "--depth=1", "--filter=blob:none")] * 2,
+        f"{found} {asked}")
     # check-files in the check's step alone. Only the text of the workflow file can show that.
     here, folder = Path.cwd(), WORK/"flow"
     (folder/".github"/"workflows").mkdir(parents=True, exist_ok=True)
@@ -1655,6 +1834,94 @@ def changed_files(report, action):
         found.append(action.plan_command(path))
     report.check("the command of the runs comes from their receipt file, and a broken one names no command",
                  [*found, action.plan_command("")] == [["a", "b.py"], [], [], [], [], []], str(found))
+
+
+def first_line_ends(report, action):
+    """What follows the answer and the colour in a first line: what the pull request does to the check or to the test,
+    and what the baseline is worth. In a job summary, "passed" and "blocked" stand before the answer."""
+    itself, may = "this pull request changes the check itself", "this pull request may change the test itself"
+    since, old = "the test itself may have changed since", "1 commit older than the base"
+    to, met = "against the baseline at aaaaaaaa", "and it was compared with the baseline at aaaaaaaa"
+    had, alone, unknown = ("which had itself got worse", "with no older one to compare it with",
+                           "whose own comparison gave no clear answer")
+    lock, mine, theirs = ["the lock"], [["a.py", True]], [["b.py", False]]
+    worse, late, first = {"state": "worse"}, {"behind": 1}, {"state": "unknown", "against": None}
+    ends = {"green": ("T: {}, so this check is green", True, True), "passed": ("T: passed, {}", True, False),
+            "red": ("T: {}, so this check is red", False, True), "blocked": ("T: blocked, {}", False, False)}
+    good, anchor = ("better", "green"), ("worse than the anchor", "red")
+
+    def told(line, word, passed, colour, more=(), changed=(), test=()):
+        at = {"kind": "branch", "commit": "a" * 40, "base": "b" * 40, "behind": 0, "run": 7, "attempt": 1,
+              "event": "push", "state": "fine", "against": "b" * 40, **dict(more)}
+        line = line.format(word)
+        found = action.headline(line, word, {"baseline": at, "changed": changed, "test": test}, passed, colour)
+        return found.removeprefix(line) if found.startswith(line) else found
+    for what, baseline, changed, test, green, passed, red in (
+            ("nothing", {}, [], [], "", "", ""),
+            ("the first baseline", {"state": "first", "against": None}, [], [], "", "", ""),
+            ("the lock", {}, lock, [], f", but {itself}", f", but {itself}", f", and {itself}"),
+            ("the lock and the test", {}, lock, mine + theirs, f", but {itself}", f", but {itself}", f", and {itself}"),
+            ("the test", {}, [], mine, f", but {may}", f", but {may}", ""),
+            ("the test, by both", {}, [], theirs + mine, f", but {may}", f", but {may}", ""),
+            ("the test, by somebody else", {}, [], theirs, f", but {since} the baseline", f", but {since} the baseline",
+             ""),
+            ("a worse baseline", worse, [], [], f", but {to}, {had}", f", {to}, {had}", f", {to}, {had}"),
+            ("one of unknown worth", {"state": "unknown"}, [], [], f", but {to}, {unknown}", f", {to}, {unknown}",
+             f", {to}, {unknown}"),
+            ("one that stands alone", first, [], [], f", but {to}, {alone}", f", {to}, {alone}", f", {to}, {alone}"),
+            ("one by hand", {"event": "workflow_dispatch"}, [], [], f", but {to}, started by hand",
+             f", {to}, started by hand", f", {to}, started by hand"),
+            ("a worse one by hand", {**worse, "attempt": 2}, [], [], f", but {to}, started by hand, {had}",
+             f", {to}, started by hand, {had}", f", {to}, started by hand, {had}"),
+            ("an older one", late, [], [], f", but with a baseline {old}", f", with a baseline {old}",
+             f", with a baseline {old}"),
+            ("an older and worse one", {**worse, **late}, [], [], f", but {to}, {had}, {old}", f", {to}, {had}, {old}",
+             f", {to}, {had}, {old}"),
+            ("the lock, a worse one", worse, lock, [], f", but {itself}, {met}, {had}", f", but {itself}, {met}, {had}",
+             f", and {itself}, {met}, {had}"),
+            ("the lock, an older one", late, lock, [], f", but {itself}, and the baseline is {old}",
+             f", but {itself}, and the baseline is {old}", f", and {itself}, and the baseline is {old}"),
+            ("the test, an older and worse one", {**worse, **late}, [], mine, f", but {may}, {met}, {had}, {old}",
+             f", but {may}, {met}, {had}, {old}", f", {to}, {had}, {old}"),
+            ("the test by somebody else, a worse one", worse, [], theirs, f", but {to}, {had}, and {since} then",
+             f", {to}, {had}, and {since} then", f", {to}, {had}"),
+            ("the test by somebody else, an older one", late, [], theirs, f", but with a baseline {old}, and {since} "
+             "then", f", with a baseline {old}, and {since} then", f", with a baseline {old}")):
+        for (word, _), colours in ((good, {"green": green, "passed": passed}), (anchor, {"red": red, "blocked": red})):
+            for colour, wanted in colours.items():
+                line, ok, said = ends[colour]
+                found = told(line, word, ok, said, baseline, changed, test)
+                report.check(f"the first line, {colour}, with {what}: {wanted or 'nothing more'}", found == wanted,
+                             found)
+    disagree = "the runs disagree with each other"
+    for line, word, passed, colour, baseline, changed, test, wanted in (
+            # A line that says "but" about the check goes on with "and". After "but 2 cases broke, and this check is
+            # green" the word is free again.
+            ("T: {}, but this check is green", "not compared", True, True, {}, lock, [], f", and {itself}"),
+            ("T: {}, but this check is green", "not compared", True, True, {}, [], mine, f", and {may}"),
+            ("T: {}, but this check is green", "not compared", True, True, {}, [], theirs,
+             f", and {since} the baseline"),
+            ("T: {}, but this check is green", disagree, True, True, worse, [], [], f", {to}, {had}"),
+            ("T: {}, but this check is green", disagree, True, True, late, [], [], f", with a baseline {old}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, {}, [], mine,
+             f", but {may}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, worse, [], [],
+             f", but {to}, {had}"),
+            ("T: passed, {}", "better overall, but 2 cases broke", True, False, {}, lock, [], f", and {itself}"),
+            ("T: passed, {}", "not compared", True, False, {}, lock, [], f", but {itself}"),
+            # Nothing was compared, so what the baseline is worth does not matter. That it is old can be the reason.
+            ("T: {}, so this check is red", "not compared", False, True, {**worse, "attempt": 2}, [], [], ""),
+            ("T: {}, but this check is green", "not compared", True, True, {**first, **late}, [], [],
+             f", with a baseline {old}"),
+            ("T: {}, and this check is red", "no answer", False, True, worse, [], [], ""),
+            # Worse than something that had itself got worse is worse.
+            *(("T: {}, so this check is red", "worse", False, True, state, [], [], "") for state in (
+                worse, first, {"state": "unknown"})),
+            ("T: {}, so this check is red", "worse", False, True, {**worse, "attempt": 2}, [], [],
+             f", {to}, started by hand")):
+        found = told(line, word, passed, colour, baseline, changed, test)
+        report.check(f"{line.format(word)[3:]}, with {baseline}, {changed} and {test}: {wanted or 'nothing more'}",
+                     found == wanted, found)
 
 
 def pieces(report, venv):
@@ -1805,11 +2072,11 @@ def pieces(report, venv):
     state.save({})
     state.path("comment.md").write_text(head + "Broken: @org/team <img src=x>\n")
     raw = {**action.POLICY_INPUTS, "baseline": "file:a`b @org\n.json"}
-    data = {"inputs": {"name": "release", "raw": raw, "check_result": "failure"}, "base": "b" * 40,
-            "verdict": "blocked",
+    data = {"inputs": {"name": "release", "raw": raw, "check_result": "failure", "baseline": "branch"},
+            "base": "b" * 40, "verdict": "blocked",
             "pull": {"head": commit, "base_ref": "refs/heads/@org/`x`<b>"}, "baseline": {"kind": "none"}, "blocks": [],
-            "changed": ["the lock"], "counting": ["@org/`y`<b>.py"], "lost": ["<b>*"],
-            "eval_files": [["evals/@org <i>.py", True], ["`z`", False]]}
+            "changed": ["the lock"], "test": [["@org/`y`<b>.py", True], ["`z`", False]], "lost": ["<b>*"],
+            "named": [["evals/@org <i>.py", True], ["`@z`", False]]}
     verdict, word, text, by_gate = action.answer_text(state, data)
     for event, attempt, words in (("push", 1, "run 110, started by a push."),
                                   ("schedule", 1, "run 110, started by the schedule."),
@@ -1873,15 +2140,16 @@ def pieces(report, venv):
                  and "not safe to show" in text, text)
     report.check("branch names, options and file names from the pull request stay inside code spans", all(
         part in text for part in ("the merge into ``@org/`x`<b>``.", "Tested on top of ``@org/`x`<b>`` at bbbbbbbb.",
-                                  "``baseline: file:a`b @org\\n.json``", "changes ``@org/`y`<b>.py``. Look",
+                                  "``baseline: file:a`b @org\\n.json``", "changes ``@org/`y`<b>.py``, which",
                                   "No file matches `<b>*` of", "changes `evals/@org <i>.py`, which",
-                                  "`` `z` `` changed after")), text)
+                                  "\n\n`` `z` `` changed after", "`` `@z` `` changed after")), text)
     verdict, word, text, _ = action.answer_text(state, {**data, "blocks": ["branch_baseline_not_found"], "changed": []})
     report.check("a reason the action adds changes the first line", text.startswith(
-        "### TallyLock: not compared, so this check is red, and this pull request may change how answers are counted\n")
-        and verdict == "blocked" and "\n\n- Fails the check: GitHub holds no baseline " in text, text)
-    whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "counting", "lost", "eval_files")}})
+        "### TallyLock: not compared, so this check is red\n") and verdict == "blocked"
+        and "\n\n- Fails the check: GitHub holds no baseline " in text, text)
+    whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "test", "lost", "named")}})
     changed_files(report, action)
+    stopped_early(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
         state.path("comment.md").write_text(head + "x" * size)
         verdict, word, text, by_gate = action.answer_text(state, data)
@@ -1900,49 +2168,7 @@ def pieces(report, venv):
     except action.Stop as stop:
         stopped = stop.code
     report.check("a job that never gets a quiet moment stops with exit 5", stopped == 5, str(stopped))
-    at = {"kind": "branch", "commit": commit, "base": other, "behind": 0, "run": 7, "attempt": 1, "event": "push",
-          "state": "fine", "against": other}
-    against, alone = "against the baseline at aaaaaaaa", {"state": "unknown", "against": None}
-    for word, more, changed, expected in (
-            ("better", {}, [], "better"), ("better", {"state": "first", "against": None}, [], "better"),
-            *((word, {"state": "worse"}, [], f"{word}, {against}, which had itself got worse")
-              for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
-                           "no clear change overall, but 2 cases broke")),
-            ("no clear change", {"state": "worse", "behind": 1}, ["the lock"], "this pull request changes the check "
-             f"itself, {against}, which had itself got worse, 1 commit older than the base"),
-            ("not compared", {"state": "worse"}, [], "not compared"),
-            ("not compared", {"state": "worse", "behind": 2}, [], "not compared, with a baseline 2 commits older than "
-             "the base"),
-            *((word, {"state": "unknown"}, [], f"{word}, {against}, whose own comparison gave no clear answer")
-              for word in ("better", "no clear change", "not enough runs", "worse than the anchor",
-                           "the baseline runs disagree with each other")),
-            ("better", alone, [], f"better, {against}, with no older one to compare it with"),
-            ("no clear change", {**alone, "attempt": 2}, [], f"no clear change, {against}, started by hand, with no "
-             "older one to compare it with"),
-            ("worse", {"state": "worse"}, [], "worse"), ("worse", {"state": "unknown"}, [], "worse"),
-            ("worse", alone, [], "worse"),
-            ("worse", {"attempt": 2, "state": "worse"}, [], f"worse, {against}, started by hand"),
-            ("better", {"event": "workflow_dispatch"}, [], f"better, {against}, started by hand"),
-            ("no clear change", {"attempt": 2, "state": "worse"}, [], f"no clear change, {against}, started by hand, "
-             "which had itself got worse"),
-            ("not compared", {**alone, "attempt": 2}, [], "not compared"),
-            *((word, {}, ["the lock"], f"{word}, and this pull request changes the check itself")
-              for word in ("a real drop, inside your tolerance", "the runs disagree with each other", "not compared",
-                           "the baseline runs disagree with each other", "not enough runs", "the cost is not known")),
-            ("no clear change", {"behind": 3}, [], "no clear change, with a baseline 3 commits older than the base"),
-            ("no clear change overall, but 1 case broke", {}, ["the lock"],
-             "this pull request changes the check itself, and 1 case broke"),
-            ("better overall, but 2 cases have no result", {}, ["the lock"],
-             "this pull request changes the check itself, and 2 cases have no result"),
-            ("better", {"state": "fine"}, ["the lock"], "this pull request changes the check itself"),
-            ("worse", {}, ["the lock"], "worse, and this pull request changes the check itself"),
-            ("worse than the anchor", {}, ["the lock"],
-             "worse than the anchor, and this pull request changes the check itself")):
-        found = "".join(action.headline(word, {**at, **more}, changed))
-        report.check(f"headline for {word}, {more}, {changed}", found == expected, found)
-        found, said = "".join(action.headline(word, {**at, **more}, [], ["a.py"] if changed else [])), expected.replace(
-            "changes the check itself", "may change how answers are counted")
-        report.check(f"and with a file of check-files in place of {changed}", found == said, found)
+    first_line_ends(report, action)
 
     # Every command has a time limit but the eval, and one that is stopped is a failure like any other.
     usual, action.OTHER_LIMIT = action.OTHER_LIMIT, 1

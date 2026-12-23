@@ -172,9 +172,10 @@ if readme.exists():
     check(all(f"\n  {event}:" in first for event in ("push", "schedule", "workflow_dispatch"))
           and bool(re.search(r"cron: '\d+ \d+ \d+ \* \*'", first)),
           "README: main records on every push, once a month, and by hand")
-    check(first.count("lock: evals/lock.json") == 2 and first.count("baseline: branch") == 2
+    check(all(jobs[name].count(f"\n          {line}\n") == 1 for name in ("check", "comment") for line in (
+        "lock: evals/lock.json", "check-files: evals/", "baseline: branch"))
           and "check-result: ${{ needs.check.result }}" in jobs["comment"],
-          "README: check and comment get the same lock and baseline, and comment gets the check's result")
+          "README: check and comment get the same lock, check-files and baseline, and comment gets the check's result")
     uses = [block for block in blocks if "\njobs:\n" in block]
     check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
           "README: every job of the two workflows has a time limit")
@@ -188,7 +189,8 @@ if readme.exists():
     check(flow.count(step) == 1 and flow.index(step) < flow.index("uses:") and gone == [
         "- run: python -m pip install -r evals/requirements.txt", "lock: evals/lock.json",
         """command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
-        "lock: evals/lock.json"] and new == [
+        "# The files of your test. Leave out what you test, such as a prompt.", "check-files: evals/",
+        "lock: evals/lock.json", "check-files: evals/"] and new == [
             node, "node-version: '24'", "- run: npm install -g promptfoo@0.128.0", "env:",
             "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
             "PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers", "lock: lock.json",

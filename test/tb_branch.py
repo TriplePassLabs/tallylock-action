@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import harness as h  # noqa: E402
 import pulls  # noqa: E402
 import services  # noqa: E402
-from pulls import BRANCH, PLAIN, gate_report, reasons  # noqa: E402
+from pulls import BRANCH, PLAIN, diff_link, gate_report, reasons  # noqa: E402
 
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("RUNNER_TEMP", "/tmp"))/"tb"
 SIX = [f"case-{number:02d}" for number in range(10, 16)]
@@ -892,11 +892,13 @@ def own(report, venv):
             "      - uses: TriplePassLabs/tallylock-action/comment@v2\n")
     event = project.pull_event(project.pull(edit=lambda: project.workflow(mine)), 401)
     result = project.check(event, {"check-files": "evals/none.py"})
-    line = result.summary.splitlines()[0]
-    ok = (result.code == 0 and line.endswith("passed, this pull request changes the check itself.")
-          and "- This pull request changes the workflow file. Look at that change first: it" in result.summary
+    line, itself = result.summary.splitlines()[0], "this pull request changes the check itself"
+    link = diff_link(pulls.WORKFLOW, "the workflow file")
+    ok = (result.code == 0 and line == f"## TallyLock release check: passed, no clear change, but {itself}."
+          and f"\n- This pull request changes {link}. Look at that change first: it" in result.summary
           and gate_report(result)["action"]["changes_check"] == ["the workflow file"])
-    report.check("a changed workflow file is named in place of no clear change", ok, f"{result!r} {line}")
+    report.check("a changed workflow file is named in the first line, with a link right under it", ok,
+                 f"{result!r} {line} {result.summary}")
     alone = "`check-files` stands only once in this workflow file. If its `comment` step belongs to this check, give it"
     report.check("check-files for the check alone: a warning on the page of the run, and the summary says it",
                  result.summary.count(f"\n- {alone} the same value.") == 1 and sum(
@@ -908,27 +910,36 @@ def own(report, venv):
     other = project.repo/".github"/"workflows"/"other.yml"
     result = project.check(project.pull_event(project.pull(edit=lambda: other.write_text("name: Other\n")), 406))
     ok = (gate_report(result)["action"]["changes_check"] == ["another file under .github"]
-          and "this pull request changes the check itself" in result.summary.splitlines()[0])
+          and itself in result.summary.splitlines()[0])
     report.check("so is any other file under .github, because that workflow could write the comment", ok, repr(result))
-    # A file of check-files, and one that the command names. Neither is a part of the check itself.
-    grader, run_eval = project.repo/"evals"/"grader.py", project.repo/"evals"/"run_eval.py"
-    counts = "this pull request may change how answers are counted"
-    result = project.check(project.pull_event(project.pull(edit=lambda: grader.write_text("# new\n")), 408),
-                           {"check-files": "evals/grader.py\ngone/*.py"})
-    found = gate_report(result)["action"]
-    ok = (result.code == 0 and result.summary.splitlines()[0] == f"## TallyLock release check: passed, {counts}."
-          and all(f"\n- {said}\n" in result.summary for said in (
-              "This pull request changes `evals/grader.py`. Look at that change first: it may change how answers are "
-              "counted.", "No file matches `gone/*.py` of the input check-files, so a change there would not show."))
-          and found["check_files"] == ["evals/grader.py"] and "changes_check" not in found)
-    report.check("a file of check-files is named in place of no clear change, and so is a line that names no file", ok,
-                 f"{result!r} {found} {result.summary}")
-    result = project.check(project.pull_event(project.pull(
-        edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n")), 409))
-    named = "This pull request changes `evals/run_eval.py`, which the check's command names: look at that change."
-    ok = (result.code == 0 and result.summary.splitlines()[0] == "## TallyLock release check: passed, no clear change."
-          and f"\n- {named}\n" in result.summary and "check_files" not in gate_report(result)["action"])
-    report.check("a file that the command names is named in the summary, and the first line stays", ok,
+    # A file of check-files, the program that the command runs, one beside it, and one that the command only names. None
+    # of them is a part of the check itself.
+    evals, judges = project.repo/"evals", project.repo/"judges"
+    run_eval, notes = evals/"run_eval.py", project.repo/"notes.txt"
+    same = "## TallyLock release check: passed, no clear change"
+    may = f"{same}, but this pull request may change the test itself."
+    for run_id, path, edit, asked in (
+            (408, "judges/grader.py", lambda: (judges.mkdir(), (judges/"grader.py").write_text("# new\n")),
+             {"check-files": "judges/grader.py\ngone/*.py"}),
+            (409, "evals/run_eval.py", lambda: run_eval.write_text(f"{run_eval.read_text()}\n"), {}),
+            (411, "evals/helper.py", lambda: (evals/"helper.py").write_text("# new\n"), {})):
+        result = project.check(project.pull_event(project.pull(edit=edit), run_id), asked)
+        found = gate_report(result)["action"]
+        lost = "\n- No file matches `gone/*.py` of the input check-files, so a change there would not show.\n"
+        ok = (result.code == 0 and result.summary.splitlines()[0] == may
+              and f"\n- This pull request changes {diff_link(path)}, which can be a part of the test. If the test got "
+              "easier there, the numbers cannot show it. Look at that change before you merge.\n" in result.summary
+              and (lost in result.summary) == bool(asked) and found["may_change_test"] == [path]
+              and "changes_check" not in found)
+        report.check(f"{path} can be a part of the test: the first line says so, and the summary links to it", ok,
+                     f"{result!r} {found} {result.summary}")
+    shell = ["sh", "-c", 'cat notes.txt; exec "$0" evals/run_eval.py --seed "$1"', "python3", "{seed}"]
+    result = project.check(project.pull_event(project.pull(edit=lambda: notes.write_text("one\n")), 410),
+                           {"command": json.dumps(shell)})
+    named = f"This pull request changes {diff_link('notes.txt')}, which the check's command names: look at that change."
+    ok = (result.code == 0 and result.summary.splitlines()[0] == f"{same}." and f"\n- {named}" in result.summary
+          and "may_change_test" not in gate_report(result)["action"])
+    report.check("another file that the command names is named in the summary, and the first line stays", ok,
                  f"{result!r} {result.summary}")
     moved = project.repo/"evals"/"lock.json"
     result = project.check(project.pull_event(project.pull(edit=lambda: moved.rename(moved.with_name("old.json"))),
@@ -1180,14 +1191,16 @@ def added(report, venv):
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(more))), 801)
     report.check("new cases and the old lock: the old cases are compared, and a warning counts the new ones",
-                 result.code == 0 and line == "## TallyLock release check: passed, no clear change."
+                 result.code == 0 and line == "## TallyLock release check: passed, no clear change, but this pull "
+                 "request may change the test itself."
                  and reasons(result).get("cases_not_locked") == "warn" and "with 30 cases each." in body
                  and "2 cases in the candidate's results are not in the lock" in body, f"{result!r} {body}")
     result, line, body = told(project.pull(edit=lock), 802)
     report.check("new cases and a new lock: the old cases are compared at once, and the new ones are counted",
                  result.code == 0 and result.outputs["pass-rate"] == "not_worse"
                  and reasons(result).get("cases_added") == "note" and "lock_changed" not in reasons(result)
-                 and line == "## TallyLock release check: passed, this pull request changes the check itself."
+                 and line == "## TallyLock release check: passed, no clear change, but this pull request changes the "
+                 "check itself."
                  and "with 30 cases each." in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
     result, line, body = told(project.pull(edit=lock, fail=SIX), 803)
     report.check("and a drop beside them is found", result.code == 3 and result.outputs["pass-rate"] == "worse"
@@ -1198,8 +1211,11 @@ def added(report, venv):
     other = project.pull(edit=lambda: note.write_text("another change\n"))
     result, line, body = told(other, 804)
     report.check("the next pull request need not wait for main's run", result.code == 0 and body.startswith(
-        "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than the base\n")
-        and "with 30 cases each." in body, f"{result!r} {body}")
+        "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than the base, and "
+        "the test itself may have changed since then\n\n`evals/lock.json` and `evals/names.json` changed after the "
+        "baseline, outside this pull request. So the two sides may not have had the same test.\n\n")
+        and "with 30 cases each." in body and "may_change_test" not in gate_report(result)["action"],
+        f"{result!r} {gate_report(result)['action']} {body}")
     state = gate_report(project.record(805))["action"]["branch_state"]
     report.check("main's first run with the new lock is compared with the one before it",
                  state == {"state": "fine", "commit": start}, str(state))
@@ -1250,14 +1266,18 @@ def removed(report, venv):
     result, line, body = told(pull, 823, accept)
     report.check("on-lock-change: accept in both jobs lets it pass, and the first line still says it", result.code == 0
                  and reasons(result).get("lock_changed") == "warn"
-                 and line == f"## TallyLock release check: passed, {changed}." and once(result, body)
+                 and line == f"## TallyLock release check: passed, {changed.replace(', and', ', but')}."
+                 and once(result, body)
                  and body.startswith(f"### TallyLock: not compared, but this check is green, {ours}\n")
                  and advice not in body and "\n\nLooser than the default: `on-lock-change: accept`.\n\n" in body,
                  f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 824, accept, {})
     report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
-        f"### TallyLock: not compared, but this check is green, {ours}\n\nThis pull request changes the lock. Look at "
-        "that change first: it decides what this check can say.\n\nThe check job passed, but the same comparison, "),
+        f"### TallyLock: not compared, but this check is green, {ours}\n\nThis pull request changes "
+        f"{diff_link('evals/lock.json', 'the lock')}. Look at that change first: it decides what this check can say."
+        f"\n\nThis pull request changes {diff_link('evals/names.json')}, which can be a part of the test. If the test "
+        "got easier there, the numbers cannot show it. Look at that change before you merge.\n\nThe check job passed, "
+        "but the same comparison, "),
         f"{result!r} {body}")
 
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.

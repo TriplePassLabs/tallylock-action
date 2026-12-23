@@ -6,7 +6,7 @@ This project tests its AI with an eval, a fixed set of cases. A check ran that e
 
 **Red: not yet.** The first line says why.
 
-**Green: the check has nothing against it.** That does not prove that the change is good. Read the first line, and review the change as always.
+**Green: this check found no loss that it is set to stop.** The first line says what it found. When it goes on with "but", read that first. Review the change as always.
 
 Red stops the merge only if this repository requires the check. If it does not, the decision is yours.
 
@@ -28,13 +28,13 @@ An AI does not answer the same way each time. The same version can pass 97 of 10
 ## What the comment cannot see
 
 - A small drop that is spread over many cases.
-- Whether the cases are good ones, and whether they cover what changed here.
-- Whether the eval itself got easier. The check runs this pull request's own code. The comment names a changed file if the check's command names it, but not the files that this file loads.
+- Whether the cases are good, and whether they cover what changed here.
+- Whether the test itself got easier. The check runs this pull request's own code. The first line says when a file changed that can be a part of the test, but not every such file is seen.
 - Whether the numbers are true. They are what the eval reported.
 
 ## Look at the runs yourself
 
-Every run is in a receipt file. The comment links to it, mostly under the line that starts with "More". Download the file while you are signed in to GitHub. Then open it on [the check page](https://triplepasslabs.com/tallylock/verify/). It shows each run and says whether the file still fits together. The page uploads nothing.
+Every run is in a receipt file. The comment says where it is, mostly under the line that starts with "More". Open the file on [the check page](https://triplepasslabs.com/tallylock/verify/). It shows each run and says whether the file still fits together. The page uploads nothing.
 
 <details><summary>Every first line, and whether it is red or green</summary>
 
@@ -62,8 +62,9 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 
 <details><summary>What else the first line can say</summary>
 
-- "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first. This stands in place of "better" and "no clear change", and next to every other answer.
-- "this pull request may change how answers are counted": it changes a file that this project listed for that, such as a grader. The comment names it.
+- "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first.
+- "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, the one that the check's command runs, a code or data file beside that one, or any in a folder that pytest gets. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
+- "the test itself may have changed since the baseline": somebody else changed such a file, the lock or the test set after the run that this pull request is compared with. So the two sides may not have had the same test.
 - "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
 - "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
 - "started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.

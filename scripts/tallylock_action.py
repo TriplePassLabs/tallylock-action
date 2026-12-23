@@ -240,8 +240,7 @@ NOTES = {
                         "nothing was compared.",
     "branch_first": "The next run of this workflow on the base branch records its first baseline.",
     "check_files_once": "`check-files` stands only once in this workflow file. If its `comment` step belongs to this "
-                        "check, give it the same value. Without it, the comment does not say when one of these files "
-                        "changes.",
+                        "check, give it the same value. Without it, the comment can miss a change of these files.",
     "artifact_refused": "The check's artifact must hold exactly one receipt file of at most 16 MiB, so nothing in it "
                         "was read.",
 }
@@ -1278,11 +1277,78 @@ def named_by(command, paths):
     return [path for path in paths if path in named]
 
 
+# How the words of a command are read. An interpreter runs the file right behind it, whatever its name. After an option,
+# a script is the program only when a known runner is there: another tool can call anything --script. LOADS are options
+# of node whose file comes before the program.
+SHELL = re.compile(r"(?:.*/)?(?:ba|z|da|k)?sh")
+INTERPRETER = re.compile(r"(?:.*/)?(?:python|pypy|node|ruby|perl|php|Rscript|(?:ba|z|da|k)?sh)[0-9.]*")
+RUNNER = re.compile(rf"{INTERPRETER.pattern}|(?:.*/)?(?:uvx?|npx|bunx?|deno|tsx|ts-node)")
+SCRIPT = re.compile(r".*\.(?:py|ipynb|[cm]?[jt]sx?|(?:ba|z)?sh|rb|pl|php|r|jl|go)", re.I)
+LOADS = ("-r", "--require", "--import", "--loader")
+# The config that promptfoo finds by itself. The tools that get files or folders with tests, and after how many words,
+# as in "deepeval test run FILE". Options of theirs whose value is no file.
+PROMPTFOO = tuple(f"promptfooconfig.{end}" for end in ("yaml", "yml", "json", "js", "cjs", "mjs", "ts", "cts", "mts"))
+SUITES = {"pytest": 1, "py.test": 1, "inspect": 2, "deepeval": 3}
+VALUES = ("-k", "-m", "-n", "-o", "-p", "-W")
+
+
+def test_files(command, there):
+    """(files, folders) that the test is made of, as far as the words of its command tell: what pytest and the like get,
+    and for any other line the program that it runs, or else its config. there: every file of the tested commit. What a
+    program or a shell script loads is not seen."""
+    command = command or []
+    lines, inside, files, folders = [command], "", [], []
+    for number, word in enumerate(command[:-1]):
+        if re.fullmatch(r"-[a-z]*c", word) and any(SHELL.fullmatch(item) for item in command[:number]):
+            lines = [re.findall(r"""[^\s"'`<>()]+""", part) for part in re.split(r"[;&|\n]+", command[number + 1])]
+
+    def place(word):
+        """The path in the repository. After "@" Inspect AI names a task, and after "::" pytest names a test."""
+        found = [posixpath.normpath(posixpath.join(inside, part)) for part in (word, re.split("@|::", word)[0])]
+        return found[0] if found[0] in there else found[1]
+    for words in lines:
+        if words[:1] == ["cd"]:
+            inside = posixpath.join(inside, *words[1:2])
+            continue
+        tools = [posixpath.basename(word).partition("@")[0] for word in words]
+        runner, pairs = any(RUNNER.fullmatch(word) for word in words), list(zip(["", *words], words))
+        configs = [place(word.removeprefix("--config=")) for before, word in pairs
+                   if before in ("-c", "--config") or word.startswith("--config=")]
+        suite = next((number + SUITES[name] for number, name in enumerate(tools) if name in SUITES), None)
+        if "promptfoo" in tools:
+            files += configs or [place(name) for name in PROMPTFOO]
+        elif suite:
+            given = [place(word) for before, word in pairs[suite:] if before not in VALUES and word[:1] != "-"]
+            given = given or [place(".")]
+            files, folders = files + given, folders + [f"{path}/" for path in given if path not in there | {"."}]
+        else:
+            scripts = []
+            for number, (before, word) in enumerate(pairs):
+                if before == "-m":
+                    scripts += [place(word.replace(".", "/") + end) for end in (".py", "/__main__.py")]
+                elif not number or INTERPRETER.fullmatch(before) or SCRIPT.fullmatch(place(word)) and (
+                        before not in LOADS and (runner or before[:1] != "-")):
+                    scripts.append(place(word))
+            files += next(([path] for path in scripts if path in there), configs)
+    return {path for path in files if path in there}, tuple(folders)
+
+
+def test_parts(command, paths, there):
+    """Those of the changed paths that can be a part of the test: its files, what lies in a folder that pytest gets, and
+    what lies beside one of its files, unless that is the top of the repository. A text (.txt, .md) and a hidden file
+    count only by their own name. More likely the first is what is tested, or a page for people."""
+    files, folders = test_files(command, there)
+    beside = {posixpath.dirname(path) for path in files} - {""}
+    return [path for path in paths if path in files or (posixpath.dirname(path) in beside or path.startswith(folders))
+            and not re.search(r"(?:^|/)\.[^/]*$|\.(?:txt|md)$", path, re.I)]
+
+
 def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
-    """What a pull request changes of its own check, for the state: changed holds fixed words. counting holds the files
-    of check-files. eval_files holds the other files that the command names, and those of check-files that somebody else
-    changed after the baseline: [path, whether this pull request changes it]. lost holds the lines of check-files that
-    name no file. token: that of the comment job, which has to fetch the baseline's commit first."""
+    """What a pull request changes of its own check, for the state: changed holds fixed words. test holds the files that
+    can be a part of the test: those of check-files, and what the command tells. named holds the other files that the
+    command names. Both also hold what somebody else changed after the baseline, a lock or a test set too: [path,
+    whether this pull request changes it]. lost holds the lines of check-files that name no file. token: that of the
+    comment job, which has to fetch the baseline's commit first."""
     own = since = git_changes(base, candidate, cwd)
     if baseline.get("commit") not in (None, base):
         try:
@@ -1292,12 +1358,13 @@ def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
         except Stop:
             pass  # Only a line that warns needs that commit, and a clone does not always have it.
     parts, patterns = own_parts(inp), inp["check_files"]
+    there = own | git_paths(["ls-tree", "-r", "--name-only", "-z", candidate], cwd)
     rest = sorted(path for path in since | own if path not in parts and not path.startswith(".github/"))
-    counting = [path for path in matching(patterns, rest) if path in own]
-    asked = {*named_by(command, rest), *matching(patterns, rest)} - {*counting, *(own - since)}
-    there = own | git_paths(["ls-tree", "-r", "--name-only", "-z", candidate], cwd) if patterns else ()
-    return {"changed": changed_here(inp, own), "counting": counting,
-            "eval_files": [[path, path in own] for path in sorted(asked)],
+    test = {*matching(patterns, rest), *test_parts(command, rest, there),
+            *(path for path in since - own if parts.get(path) in ("the lock", "the test set"))}
+    named = {*named_by(command, rest)} - test - (own - since)
+    return {"changed": changed_here(inp, own), "test": [[path, path in own] for path in sorted(test)],
+            "named": [[path, path in own] for path in sorted(named)],
             "lost": [pattern for pattern in patterns if not matching([pattern], there)]}
 
 
@@ -2150,8 +2217,7 @@ def check_gate(st):
         if inp["on_earlier_blocked"] == "block":
             blocks.append("earlier_plan_unknown_head")
     own = push_state(st, data, context) if data.get("before") else None
-    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), baseline, data.get("changed") or (), own,
-                         data.get("counting") or ())
+    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), data, own)
     canonical(data["tallylock"], raw, report_path)
     st.update(gate_code=code, gate_report=str(report_path))
     for reason in blocks:
@@ -2303,37 +2369,77 @@ def series(items):
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
 
 
-def listed(names, most=3):
-    """Names that somebody else chose, as code spans, and how many more there are."""
+def repository_page():
+    """This repository on GitHub, or nothing where run_url() knows no page either."""
+    return f"{env('GITHUB_SERVER_URL', 'https://github.com')}/{env('GITHUB_REPOSITORY')}" if run_url() else ""
+
+
+def change_link(path, pull, words=None):
+    """A file that a pull request changes, as a link to its place among the changes. GitHub names that place with the
+    SHA-256 of the path as it is after the change."""
+    words = words or safe_code(path)
+    if not pull or not pull.get("number") or not repository_page() or "\ufffd" in path:
+        return words
+    place = hashlib.sha256(path.encode("utf-8")).hexdigest()
+    return f"[{words}]({repository_page()}/pull/{pull['number']}/files#diff-{place})"
+
+
+def listed(names, pull=None, most=3):
+    """Names that somebody else chose, as code spans, and how many more there are. pull: that which changes them."""
     more = len(names) - most
-    return series([safe_code(name) for name in names[:most]] + [f"{more} more"] * (more > 0))
+    return series([change_link(name, pull) for name in names[:most]] + [f"{more} more"] * (more > 0))
 
 
 def first_looks(data):
-    """What a pull request changes of its own check, for a place right under the answer."""
-    said = []
+    """(what a pull request changes of the check itself, what can make the test easier): lines for a place under the
+    answer. A red answer says the second part later."""
+    pull, first, second = data.get("pull"), [], []
     if data.get("changed"):
-        said.append(f"This pull request changes {series(data['changed'])}. Look at that change first: it decides what "
-                    "this check can say.")
-    if data.get("counting"):
-        said.append(f"This pull request changes {listed(data['counting'])}. Look at that change first: it may change "
-                    "how answers are counted.")
+        paths = {words: path for path, words in own_parts(data["inputs"]).items()}
+        parts = [change_link(paths[words], pull, words) if words in paths else words for words in data["changed"]]
+        first.append(f"This pull request changes {series(parts)}. Look at that change first: it decides what this "
+                     "check can say.")
+    here, other = ([path for path, own in data.get("test") or () if own is wanted] for wanted in (True, False))
+    if here:
+        kind, look = ("a part", "that change") if len(here) == 1 else ("parts", "those changes")
+        second.append(f"This pull request changes {listed(here, pull)}, which can be {kind} of the test. If the test "
+                      f"got easier there, the numbers cannot show it. Look at {look} before you merge.")
+    if other:
+        second.append(f"{listed(other)} changed after the baseline, outside this pull request. So the two sides may "
+                      "not have had the same test.")
     if data.get("lost"):
-        said.append(f"No file matches {listed(data['lost'])} of the input check-files, so a change there would not "
-                    "show.")
-    return said
+        second.append(f"No file matches {listed(data['lost'])} of the input check-files, so a change there would not "
+                      "show.")
+    return first, second
 
 
-def eval_changes(files):
-    """Other files that decide what the numbers mean, as [path, whether this pull request changes it]."""
+def named_changes(data):
+    """The other changed files that the command names, such as a prompt."""
     said = []
     for wanted, text in ((True, "This pull request changes {}, which the check's command names"),
                          (False, "{} changed after the baseline, outside this pull request")):
-        names = [path for path, own in files if own is wanted]
+        names = [path for path, own in data.get("named") or () if own is wanted]
         if names:
             look = "that change" if len(names) == 1 else "those changes"
-            said.append(f"{text.format(listed(names))}: look at {look}.")
+            said.append(f"{text.format(listed(names, data.get('pull') if wanted else None))}: look at {look}.")
     return " ".join(said)
+
+
+# The gate writes this without knowing the pull request. GitHub turns the number of a commit into a link to that one
+# commit, which is not what changed since then.
+SINCE = re.compile(r"^(Next: look for the cause in )(what changed since commit) `?([0-9a-f]{8})`?(?=, or in )", re.M)
+
+
+def with_comparison(text, data):
+    """The gate's text with a link to what changed between the baseline and the newest commit of the pull request."""
+    known = {item["commit"][:8]: item["commit"] for item in (data.get("baseline"), data.get("anchor"))
+             if item and item.get("commit")}
+
+    def linked(match):
+        start, words, short = match.groups()
+        page = f"{repository_page()}/compare/{known.get(short)}...{data['pull']['head']}"
+        return f"{start}[{words} {short}]({page})" if short in known and repository_page() else match.group()
+    return SINCE.sub(linked, text)
 
 
 # What a branch baseline said of itself when it was recorded, when that was not good.
@@ -2341,29 +2447,30 @@ DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one
           "unknown": ", whose own comparison gave no clear answer"}
 
 
-def headline(word, baseline, changed, counting=()):
-    """(the answer, what limits it): the gate's answer with what it cannot know (A-2), in fixed words, commit IDs and a
-    number. The comment says between the two whether the check is red or green."""
-    more = ""
-    if changed or counting:
-        ours = ("this pull request changes the check itself" if changed else
-                "this pull request may change how answers are counted")
-        # Only better and no clear change give way to this. "better overall, but 2 cases broke" keeps its second half.
-        good = re.fullmatch(r"(?:better|no clear change)(?: overall, but (.+))?", word)
-        if good:
-            word = ours + (f", and {good.group(1)}" if good.group(1) else "")
-        else:
-            more = f", and {ours}"
-    limits, behind = "", baseline.get("behind")
+def headline(line, word, data, good, colour=False):
+    """The first line with what its answer cannot know: what this pull request does to the check or to the test, and
+    what the baseline is worth. Fixed words, commit IDs and a number. word: the gate's answer. good: the check passed.
+    colour: the line says so already. In a bad answer a changed test waits for a line further down."""
+    baseline, test = data.get("baseline") or {}, data.get("test") or []
+    link = "but" if good and not line.rpartition(", ")[2].startswith("but ") else "and"
+    ours = ("this pull request changes the check itself" if data.get("changed") else
+            "this pull request may change the test itself" if good and any(own for _, own in test) else "")
+    line += f", {link} {ours}" * bool(ours)
+    limits, old = "", f"{counted(baseline['behind'], 'commit')} older than the base" if baseline.get("behind") else ""
     if word not in ("not compared", "no answer"):
         state = baseline.get("state")
         state = "alone" if state == "unknown" and not baseline.get("against") else state
         limits = ", started by hand" * by_hand(baseline) + (DOUBTS.get(state, "") if word != "worse" else "")
+    start = ", but" if colour and link == "but" else ","
     if limits:
-        more += f", against the baseline at {baseline['commit'][:8]}{limits}"
-    if behind:
-        more += (", " if limits else ", with a baseline ") + f"{counted(behind, 'commit')} older than the base"
-    return word, more
+        line += (", and it was compared with" if ours else f"{start} against") + (
+            f" the baseline at {baseline['commit'][:8]}{limits}") + f", {old}" * bool(old)
+    elif old:
+        line += f"{', and the baseline is' if ours else f'{start} with a baseline'} {old}"
+    if good and test and not ours:
+        line += ", and the test itself may have changed since then" if limits or old else (
+            f", {link} the test itself may have changed since the baseline")
+    return line
 
 
 def run_words(item):
@@ -2382,7 +2489,7 @@ def passed_over(baseline):
             "branch directly, or take this check off the required ones for one merge."] if item else []
 
 
-def action_verdict(raw, blocks, summary, baseline, changed=(), own=None, counting=()):
+def action_verdict(raw, blocks, summary, data, own=None):
     """Write the action's own verdict into the gate report before anything uploads or stores it.
 
     B-1a and G-18 read only the verdict of a stored report, and attach reads the uploaded one, so a block the
@@ -2395,7 +2502,7 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None, countin
         raise Stop(5, None, "Could not read the gate report.") from None
     if not isinstance(report, dict) or report.get("format") not in GATE_FORMATS:
         raise Stop(5, None, "Could not read the gate report.")
-    gate = report.get("verdict")
+    gate, baseline = report.get("verdict"), data["baseline"]
     report["action"] = {"verdict": "blocked" if blocks else gate, "gate_verdict": gate, "reasons": blocks}
     if baseline["kind"] in ("branch", "branch_missing"):
         report["action"]["branch_baseline"] = {key: baseline.get(key) for key in (
@@ -2404,14 +2511,14 @@ def action_verdict(raw, blocks, summary, baseline, changed=(), own=None, countin
             report["action"]["branch_baseline"]["passed_over"] = baseline["passed_over"]
     if own:
         report["action"]["branch_state"] = own
-    if changed:
-        report["action"]["changes_check"] = list(changed)
-    if counting:
-        report["action"]["check_files"] = list(counting)
+    if data.get("changed"):
+        report["action"]["changes_check"] = data["changed"]
+    if test := [path for path, here in data.get("test") or () if here]:
+        report["action"]["may_change_test"] = test
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
     reasons = report.get("reasons") or []
     text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
-    text = HEADING.sub(lambda match: match.group(1) + "".join(headline(match.group(2), baseline, changed, counting))
+    text = HEADING.sub(lambda match: headline("".join(match.groups()), match.group(2), data, "passed" in match.group(1))
                        + ".", text, count=1)
     text = without_advice(text, blocks)
     if blocks:
@@ -2545,6 +2652,7 @@ def check_summary(st):
         if not block_codes(data, report):
             text += f"- The check stopped with exit code {int(data.get('code', 5))}. See the step log.\n"
         text += "\n"
+        data = {**data, "test": [], "named": []}  # No numbers, so an easier test hides behind none.
     notes = [NOTES[key] for key in data.get("notes", []) if key in NOTES]
     if data.get("unknown_plans"):
         effect = "blocks" if data.get("code") == 3 else "is a warning"
@@ -2564,9 +2672,7 @@ def check_summary(st):
         text = f"{first}\n\n{newer[0]}\n{rest}"
     else:
         notes += newer
-    notes += first_looks(data)
-    if data.get("eval_files"):
-        notes.append(eval_changes(data["eval_files"]))
+    notes += [line for part in first_looks(data) for line in part] + [named_changes(data)] * bool(data.get("named"))
     if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
         if report is None:
             notes.append(NOTES["pr_not_stored"])
@@ -3323,9 +3429,7 @@ def ending(word, verdict, result, link="", other=""):
         good = "better|no clear change|a real (?:drop|rise)," if verdict == "pass" else "worse|the cost is not known"
         link = "so" if agree and re.match(good, word) else "but" if verdict == "pass" or result == "success" else "and"
         other = ""
-    if word.startswith("this pull request "):
-        link, other = "and", ""
-    elif ", but " in word:
+    if ", but " in word:
         link = "and"
     return f"{link} this check " + {"success": "is green", "failure": "is red", "cancelled": "was cancelled",
                                     "skipped": "was skipped"}[result] + (other or "")
@@ -3349,18 +3453,19 @@ def answer_text(st, data):
         body, first = text.partition("\n")[2], gate_answer(text, name)
         word, *said = first if first and not data["blocks"] else ("not compared",)
         by_gate = shown_safely(text, name) and len(text.encode("utf-8")) <= GATE_TEXT_LIMIT
-        if not by_gate:
-            body = ("The details were left out, because they are too long or not safe to show in a comment. The job "
-                    "summary of the check has them.")
+        body = with_comparison(body, data) if by_gate else (
+            "The details were left out, because they are too long or not safe to show in a comment. The job summary of "
+            "the check has them.")
         body = "\n\n".join([*(f"- Fails the check: {SENTENCES[code]}" for code in data["blocks"]),
                             said_once(without_advice(body, data["blocks"]), changed).strip("\n")])
     if data.get("stopped") or data.get("blocks"):
         said = ("so",)  # Each reason that the action adds means that nothing was compared.
-    result, passed = inp["check_result"], inp["check_result"] == "success"
-    main, more = headline(word, baseline, changed, data.get("counting") or [])
-    if passed and more.startswith((", against ", ", with ")):
-        more = f", but{more[1:]}"
-    top = [f"{named(name)}: {main}, {ending(main, verdict, result, *said)}{more}", *first_looks(data)]
+    if not ran:
+        data = {**data, "test": [], "named": []}  # Without an answer, nobody can take it for more than it is.
+    result, passed, (first, second) = inp["check_result"], inp["check_result"] == "success", first_looks(data)
+    top = [headline(f"{named(name)}: {word}, {ending(word, verdict, result, *said)}", word, data, passed, True), *first]
+    if passed:
+        top += second
     if verdict == "pass" and not passed:
         verdict = "blocked"
         top.append(f"GitHub says that the check job ended as {result}, and this comparison does not show why. See the "
@@ -3385,11 +3490,16 @@ def answer_text(st, data):
     if fold:
         body, title = body[:fold.start()].rstrip("\n"), fold.group(1)
         details.insert(0, fold.group(2).strip("\n"))
+    if second and not passed:
+        # A red answer first says what is wrong and what to do next.
+        start, step, rest = body.partition("\n\nNext: ")
+        step, _, rest = rest.partition("\n\n") if step else ("", "", "")
+        body = "\n\n".join(filter(None, [start, f"Next: {step}" * bool(step), *second, rest]))
     details = [f"<details><summary>{title}</summary>", *filter(None, details), "</details>"]
     end = [f"This is for commit {pull['head'][:8]}, as it would be after the merge into {base}."]
     if ran:
         end += ["The check ran this pull request's own code, so it cannot tell whether the eval itself got easier.",
-                eval_changes(data.get("eval_files") or [])]
+                named_changes(data)]
     end.append(f"[What does this comment mean?]({HELP_PAGE})")
     parts = [*top, body, *(NOTES[key] for key in COMMENT_NOTES if key in noted),
              *(details if ran and len(details) > 2 else []),

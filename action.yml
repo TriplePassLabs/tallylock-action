@@ -43,7 +43,7 @@ inputs:
     required: false
     default: ''
   check-files:
-    description: 'Files that decide how answers are counted, such as a grader, one on each line: a path, a folder, or a pattern with * and **. When a pull request changes one, the first line says so.'
+    description: 'Files that are a part of your test, such as a grader, one on each line: a path, a folder, or a pattern with * and **. Leave out what you test, such as a prompt. When a pull request changes one, the comment says that the test may have changed.'
     required: false
     default: ''
   max-attempts:
