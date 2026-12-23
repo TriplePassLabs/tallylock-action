@@ -101,7 +101,7 @@ jobs:
 
 5. Make the job `check` a required status check for `main`, in the repository's rules. Without that, a red check does not stop a merge.
 
-No job here can write to your repository. The last run on `main` is the baseline, and the monthly run is there because GitHub deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity. If a check says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
+No job here can write to your repository. The last run on `main` is the baseline, and the monthly run is there because GitHub usually deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity. If a check says that there is no baseline, open Actions, choose this workflow and press "Run workflow" on `main`.
 
 If your eval calls a model, give the key to the check step only ([forks](#forks) get none):
 
@@ -419,7 +419,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one got worse and the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
 - When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
 - The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
-- GitHub deletes artifacts after 90 days, or sooner if you set that. With no baseline left, the check blocks with `branch_baseline_not_found` or `baseline_expired`. Run the workflow on the base branch, then run the check again.
+- GitHub usually deletes artifacts after 90 days. With no baseline left, the check blocks with `branch_baseline_not_found` or `baseline_expired`. Run the workflow on the base branch, then run the check again.
 - The first pull request that brings the workflow has nothing to compare with. It passes with a warning, but only while no branch has a baseline, and the workflow file on the base branch is missing or writes out `release`, `release:<tag>`, `file:<path>` or `none` as every `baseline`. An expression, a reusable workflow or an action from your own repository (`uses: ./...`) counts as a branch baseline, because the file does not show what it does. Otherwise a missing baseline would give a green check.
 - A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
 

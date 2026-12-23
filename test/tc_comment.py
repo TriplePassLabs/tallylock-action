@@ -119,7 +119,8 @@ def life(report, venv):
           and f"\n\nTested on top of `main` at {base[:8]}. The baseline is from run 100, started by a push. " in body
           and "Options that are not the default: `require-timestamp: false`." in body and "Earlier commits" not in body
           and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1)" in body
-          and "](https://github.invalid/owner/demo/actions/runs/200/attempts/1#artifacts)" in body
+          and "open [this run](https://github.invalid/owner/demo/actions/runs/200/attempts/1#artifacts), and take the "
+          'file from "Artifacts" at the bottom.' in body
           and "- `case-10`" in body and "cannot tell whether the eval itself got easier. [What does" in body
           and result.outputs["comment-url"].endswith(str(now[-1]["id"])))
     report.check("a worse pull request: verdict first, broken cases, baseline commit, links to receipt and run", ok,
