@@ -1235,11 +1235,11 @@ def comment_lacks_files(inp):
     job cannot know what the check got, so the check looks, in the text of the file: without comment lines, and not in
     one where an alias of YAML can stand for the inputs of a step."""
     try:
-        text = re.sub(r"^\s*#.*$", "", Path(workflow_path() or "").read_text(encoding="utf-8"), flags=re.M)
+        text = re.sub(r"^[ \t]*#.*$", "", Path(workflow_path() or "").read_text(encoding="utf-8"), flags=re.M)
     except (OSError, ValueError):
         return False
     return bool(inp["check_files"]) and "tallylock-action/comment@" in text and ": *" not in text and len(
-        re.findall(r"^\s*check-files\s*:", text, re.M)) == 1
+        re.findall(r"^[ \t]*check-files[ \t]*:", text, re.M)) == 1
 
 
 def own_parts(inp):
