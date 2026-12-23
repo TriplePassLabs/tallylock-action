@@ -1562,6 +1562,10 @@ def whole_comment(report, action, state, data):
     report.check("a baseline that was passed over: under the answer of a red check, in the fold of a green one",
                  red.split("\n\n")[1].startswith(said) and green.index("<details>") < green.index(said)
                  < green.index("</details>"), f"{red}\n{green}")
+    found = shown("not compared, but the check passes", result="success", verdict="pass", **files)[2]
+    report.check("a green one that compared nothing: no numbers can hide an easier test, so it speaks of none",
+                 found.startswith("### TallyLock: not compared, but this check is green\n\nNo file matches ")
+                 and found.endswith(f"\n\n{END.format(CODE)}") and not re.search(r"evals/|p\.txt|c\.py", found), found)
     for case, more, first, said in (
             ("nothing to compare", {"verdict": None, **files, "lost": []}, "no answer, and this check is red",
              "The check left no receipt file for this commit, so there is nothing to compare. See the check's log."),
@@ -1602,23 +1606,31 @@ def whole_comment(report, action, state, data):
                  options == ([], ["`require-immutable-baseline: false`"]), str(options))
 
 
-def stopped_early(report, action, state):
-    """The job summary of a check that has no numbers: it names a change of the check itself, and nothing that the
+def no_numbers(report, action, state):
+    """The job summary of a check that compared nothing: it names a change of the check itself, and nothing that the
     numbers cannot show. A check can also stop before it has read its inputs."""
-    page, usual = WORK/"pieces"/"page.md", os.environ.get("GITHUB_STEP_SUMMARY")
+    page, gate, usual = WORK/"pieces"/"page.md", WORK/"pieces"/"page.json", os.environ.get("GITHUB_STEP_SUMMARY")
     os.environ["GITHUB_STEP_SUMMARY"] = str(page)
     known = {"inputs": {"name": "release", "baseline": "branch", "lock": "evals/lock.json"}, "changed": ["the lock"],
              "test": [["evals/a.py", True], ["evals/b.py", False]], "named": [["c.txt", True]]}
-    for case, values, said in (("in the middle", known, 1), ("before its inputs", {}, 0)):
-        for path in (page, state.path("summary.md")):
-            path.unlink(missing_ok=True)
-        state.save({**values, "code": 5})
+    gate.write_text(json.dumps({"format": action.GATE_FORMATS[0], "verdict": "pass", "reasons": []}))
+    for case, line, values, first, rest in (
+            ("that stopped in the middle", "could not complete.", {**known, "code": 5}, 1, 0),
+            ("that stopped before its inputs", "could not complete.", {"code": 5}, 0, 0),
+            ("that had nothing to compare", "passed, not compared.", {**known, "gate_report": str(gate)}, 1, 0),
+            ("that blocked for no baseline", "blocked.", {**known, "gate_report": str(gate)}, 1, 0),
+            ("that compared", "passed, better.", {**known, "gate_report": str(gate)}, 1, 1),
+            ("that found a loss", "blocked, worse.", {**known, "gate_report": str(gate)}, 1, 1)):
+        page.unlink(missing_ok=True)
+        state.save(values)
+        state.path("summary.md").write_text(f"## TallyLock release check: {line}\n\nThe text.\n")
         action.check_summary(state)
         text = page.read_text()
-        report.check(f"the summary of a check that stopped {case}", text.startswith(
-            "## TallyLock release check: could not complete.\n") and text.count(
-                "This pull request changes the lock. Look at that change first: it") == said
-            and not re.search(r"evals/|c\.txt|the test", text), text)
+        found = [text.count(said) for said in (
+            "This pull request changes the lock. Look at that change first: it", "- This pull request changes "
+            "`evals/a.py`, which can", "\n- `evals/b.py` changed after", "- This pull request changes `c.txt`, which")]
+        report.check(f"the summary of a check {case} names what the pull request changes", text.startswith(
+            f"## TallyLock release check: {line}\n") and found == [first, rest, rest, rest], text)
     os.environ.pop("GITHUB_STEP_SUMMARY")
     if usual is not None:
         os.environ["GITHUB_STEP_SUMMARY"] = usual
@@ -1650,7 +1662,10 @@ def test_words(report, action):
             (["sh", "-c", "cd evals && python 'run.py' >out.txt; bash ../run.sh"], [*run, "run.sh"], []),
             (["bash", "-lc", "set -e\nA=1 python3 evals/run.py\nnode js/eval.mjs | tee log"],
              [*run, "js/eval.mjs"], []),
-            (["bash", "-c"], [], []), (["bash", "-c", "cd"], [], []),
+            (["bash", "-c"], [], []), (["bash", "-c", "cd"], [], []), (["bash", "run.sh", "-c", "x"], ["run.sh"], []),
+            (["bash", "-o", "pipefail", "-c", 'cd "$GITHUB_WORKSPACE" && python run.py'], ["run.py"], []),
+            (["sh", "-c", "cd js && ls; cd /w/repo; python evals/run.py; cd evals; cd ..; node js/eval.mjs"],
+             [*run, "js/eval.mjs"], []),
             (["tar", "-c", "cd evals && python run.py"], [], []), (["pytest"], [], []), (["pytest", "."], [], []),
             (["python", "-m", "pytest", "-q", "evals/"], [], ["evals/"]),
             (["pytest", "evals/test_a.py::test_one", "-k", "src", "js"], ["evals/test_a.py"], ["js/"]),
@@ -1658,6 +1673,7 @@ def test_words(report, action):
             (["deepeval", "test", "run", "evals/test_a.py", "-n", "4"], ["evals/test_a.py"], []),
             (["uv", "run", "deepeval", "test", "run", "evals"], [], ["evals/"]),
             (["inspect", "eval", "evals/task.py@mine"], ["evals/task.py"], []),
+            (["python", "-m", "inspect_ai", "eval", "evals"], [], ["evals/"]),
             (["inspect", "eval", "evals/a@b.py"], ["evals/a@b.py"], []), (["inspect", "eval", "evals"], [], ["evals/"]),
             (["promptfoo", "eval"], config, []), (["npx", "promptfoo@0.120.0", "eval", "--no-cache"], config, []),
             (["sh", "-c", "cd evals && promptfoo eval"], ["evals/promptfooconfig.yml"], []),
@@ -1898,9 +1914,8 @@ def first_line_ends(report, action):
             # A line that says "but" about the check goes on with "and". After "but 2 cases broke, and this check is
             # green" the word is free again.
             ("T: {}, but this check is green", "not compared", True, True, {}, lock, [], f", and {itself}"),
-            ("T: {}, but this check is green", "not compared", True, True, {}, [], mine, f", and {may}"),
-            ("T: {}, but this check is green", "not compared", True, True, {}, [], theirs,
-             f", and {since} the baseline"),
+            ("T: {}, but this check is green", disagree, True, True, {}, [], mine, f", and {may}"),
+            ("T: {}, but this check is green", disagree, True, True, {}, [], theirs, f", and {since} the baseline"),
             ("T: {}, but this check is green", disagree, True, True, worse, [], [], f", {to}, {had}"),
             ("T: {}, but this check is green", disagree, True, True, late, [], [], f", with a baseline {old}"),
             ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, {}, [], mine,
@@ -1909,7 +1924,11 @@ def first_line_ends(report, action):
              f", but {to}, {had}"),
             ("T: passed, {}", "better overall, but 2 cases broke", True, False, {}, lock, [], f", and {itself}"),
             ("T: passed, {}", "not compared", True, False, {}, lock, [], f", but {itself}"),
-            # Nothing was compared, so what the baseline is worth does not matter. That it is old can be the reason.
+            # Nothing was compared, so no numbers can hide an easier test, and what the baseline is worth does not
+            # matter. That it is old can be the reason.
+            ("T: {}, but this check is green", "not compared", True, True, {}, [], mine + theirs, ""),
+            ("T: {}, but this check is green", "no answer", True, True, {}, [], mine + theirs, ""),
+            ("T: passed, {}", "not compared", True, False, {}, [], theirs, ""),
             ("T: {}, so this check is red", "not compared", False, True, {**worse, "attempt": 2}, [], [], ""),
             ("T: {}, but this check is green", "not compared", True, True, {**first, **late}, [], [],
              f", with a baseline {old}"),
@@ -2149,7 +2168,7 @@ def pieces(report, venv):
         and "\n\n- Fails the check: GitHub holds no baseline " in text, text)
     whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "test", "lost", "named")}})
     changed_files(report, action)
-    stopped_early(report, action, action.State("check"))
+    no_numbers(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
         state.path("comment.md").write_text(head + "x" * size)
         verdict, word, text, by_gate = action.answer_text(state, data)

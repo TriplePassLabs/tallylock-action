@@ -1275,9 +1275,7 @@ def removed(report, venv):
     report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
         f"### TallyLock: not compared, but this check is green, {ours}\n\nThis pull request changes "
         f"{diff_link('evals/lock.json', 'the lock')}. Look at that change first: it decides what this check can say."
-        f"\n\nThis pull request changes {diff_link('evals/names.json')}, which can be a part of the test. If the test "
-        "got easier there, the numbers cannot show it. Look at that change before you merge.\n\nThe check job passed, "
-        "but the same comparison, "),
+        "\n\nThe check job passed, but the same comparison, "),
         f"{result!r} {body}")
 
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.

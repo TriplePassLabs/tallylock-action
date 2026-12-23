@@ -1288,7 +1288,7 @@ LOADS = ("-r", "--require", "--import", "--loader")
 # The config that promptfoo finds by itself. The tools that get files or folders with tests, and after how many words,
 # as in "deepeval test run FILE". Options of theirs whose value is no file.
 PROMPTFOO = tuple(f"promptfooconfig.{end}" for end in ("yaml", "yml", "json", "js", "cjs", "mjs", "ts", "cts", "mts"))
-SUITES = {"pytest": 1, "py.test": 1, "inspect": 2, "deepeval": 3}
+SUITES = {"pytest": 1, "py.test": 1, "inspect": 2, "inspect_ai": 2, "deepeval": 3}
 VALUES = ("-k", "-m", "-n", "-o", "-p", "-W")
 
 
@@ -1297,10 +1297,11 @@ def test_files(command, there):
     and for any other line the program that it runs, or else its config. there: every file of the tested commit. What a
     program or a shell script loads is not seen."""
     command = command or []
-    lines, inside, files, folders = [command], "", [], []
-    for number, word in enumerate(command[:-1]):
-        if re.fullmatch(r"-[a-z]*c", word) and any(SHELL.fullmatch(item) for item in command[:number]):
-            lines = [re.findall(r"""[^\s"'`<>()]+""", part) for part in re.split(r"[;&|\n]+", command[number + 1])]
+    lines, shell, inside, files, folders = [command], False, "", [], []
+    for word, text in zip(command, command[1:]):
+        shell = shell or bool(SHELL.fullmatch(word))
+        if shell and re.fullmatch(r"-[a-z]*c", word):
+            lines += [re.findall(r"""[^\s"'`<>()]+""", part) for part in re.split(r"[;&|\n]+", text)]
 
     def place(word):
         """The path in the repository. After "@" Inspect AI names a task, and after "::" pytest names a test."""
@@ -1308,7 +1309,8 @@ def test_files(command, there):
         return found[0] if found[0] in there else found[1]
     for words in lines:
         if words[:1] == ["cd"]:
-            inside = posixpath.join(inside, *words[1:2])
+            # A variable or a full path is most likely the top of the repository, as $GITHUB_WORKSPACE is.
+            inside = posixpath.join(inside, *words[1:2]) if not re.match(r"[$/~]", "".join(words[1:2])) else ""
             continue
         tools = [posixpath.basename(word).partition("@")[0] for word in words]
         runner, pairs = any(RUNNER.fullmatch(word) for word in words), list(zip(["", *words], words))
@@ -1320,7 +1322,8 @@ def test_files(command, there):
         elif suite:
             given = [place(word) for before, word in pairs[suite:] if before not in VALUES and word[:1] != "-"]
             given = given or [place(".")]
-            files, folders = files + given, folders + [f"{path}/" for path in given if path not in there | {"."}]
+            files += given
+            folders += [f"{path}/" for path in given if path != "." and path not in there]
         else:
             scripts = []
             for number, (before, word) in enumerate(pairs):
@@ -2451,13 +2454,14 @@ def headline(line, word, data, good, colour=False):
     """The first line with what its answer cannot know: what this pull request does to the check or to the test, and
     what the baseline is worth. Fixed words, commit IDs and a number. word: the gate's answer. good: the check passed.
     colour: the line says so already. In a bad answer a changed test waits for a line further down."""
-    baseline, test = data.get("baseline") or {}, data.get("test") or []
+    compared = word not in ("not compared", "no answer")
+    baseline, test = data.get("baseline") or {}, compared and data.get("test") or []
     link = "but" if good and not line.rpartition(", ")[2].startswith("but ") else "and"
     ours = ("this pull request changes the check itself" if data.get("changed") else
             "this pull request may change the test itself" if good and any(own for _, own in test) else "")
     line += f", {link} {ours}" * bool(ours)
     limits, old = "", f"{counted(baseline['behind'], 'commit')} older than the base" if baseline.get("behind") else ""
-    if word not in ("not compared", "no answer"):
+    if compared:
         state = baseline.get("state")
         state = "alone" if state == "unknown" and not baseline.get("against") else state
         limits = ", started by hand" * by_hand(baseline) + (DOUBTS.get(state, "") if word != "worse" else "")
@@ -2652,7 +2656,8 @@ def check_summary(st):
         if not block_codes(data, report):
             text += f"- The check stopped with exit code {int(data.get('code', 5))}. See the step log.\n"
         text += "\n"
-        data = {**data, "test": [], "named": []}  # No numbers, so an easier test hides behind none.
+    if not re.match(r"## TallyLock release check: (?:passed|blocked), (?!not compared)", text):
+        data = {**data, "test": [], "named": []}  # Nothing was compared, so an easier test hides behind no numbers.
     notes = [NOTES[key] for key in data.get("notes", []) if key in NOTES]
     if data.get("unknown_plans"):
         effect = "blocks" if data.get("code") == 3 else "is a warning"
@@ -3460,8 +3465,8 @@ def answer_text(st, data):
                             said_once(without_advice(body, data["blocks"]), changed).strip("\n")])
     if data.get("stopped") or data.get("blocks"):
         said = ("so",)  # Each reason that the action adds means that nothing was compared.
-    if not ran:
-        data = {**data, "test": [], "named": []}  # Without an answer, nobody can take it for more than it is.
+    if word in ("not compared", "no answer"):
+        data = {**data, "test": [], "named": []}  # Nothing was compared, so an easier test hides behind no numbers.
     result, passed, (first, second) = inp["check_result"], inp["check_result"] == "success", first_looks(data)
     top = [headline(f"{named(name)}: {word}, {ending(word, verdict, result, *said)}", word, data, passed, True), *first]
     if passed:
