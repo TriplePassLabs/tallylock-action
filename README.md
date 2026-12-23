@@ -155,7 +155,7 @@ If the command names what you compare, for example `--model B`, set `on-command-
 | a real drop, inside your tolerance | Noise does not explain it, and your lock's tolerance allows it | passes |
 | the runs disagree with each other | The numbers fell, but one run does not look like the next. Run it again | passes, unless `on-unclear: block` |
 | the baseline runs disagree with each other | A few very bad runs of `main` pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record `main` again](#record-main-again). The last release can have such runs too: "the anchor runs" | passes, unless `on-unclear: block` |
-| not enough runs | The check could not have seen a real loss. It does not say that something got worse | blocks |
+| not enough runs | This check might not have noticed if cases had broken outright. It does not say that something got worse | blocks |
 | the cost is not known | Some tasks have no recorded cost, or no run finished a task | blocks |
 | not compared | There was nothing to compare with, and the comment says why | blocks, except for a first adoption and with `on-lock-change: accept` |
 | no answer | The check left no receipt file. See its log | failed |
