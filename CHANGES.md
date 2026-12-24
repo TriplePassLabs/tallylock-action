@@ -18,7 +18,7 @@ What to do next:
 
 - A check that stops before it runs your eval says why in the comment: a wrong option, a missing permission, a clone without its history, an outage. When the lock file is not there, the comment has the commands that write one. A wrong option in both steps no longer leaves the pull request without a comment.
 - The log of a red check ends with the reasons, and with the last lines that a run without results printed.
-- TallyLock 0.3.8. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.7. Wherever the comment says to write a new lock, it has the commands. It names the cases that never passed, before or now. A first line that is green says how many new cases are not in the lock.
+- TallyLock 0.3.9. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.8. Wherever the comment says to write a new lock, it has the commands. It names the cases that passed none of the runs, before or now, and those that your pull request repaired. Its sentences say which runs they speak of: "passed all 5 runs before and none of the 5 runs now". A first line that is green says how many new cases are not in the lock.
 
 Also new:
 
