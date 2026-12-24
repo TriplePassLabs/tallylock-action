@@ -2463,14 +2463,12 @@ RECORD_AGAIN = "To leave that out, record the baseline again now."
 def with_renewal(text, data):
     """The gate's text, with the way to a newer baseline that a branch has. "Run workflow" is none: at one commit the
     automatic run comes first (standing). After a push the pull request needs a new test merge."""
-    baseline, event = data.get("baseline") or {}, env("GITHUB_EVENT_NAME")
+    baseline = data.get("baseline") or {}
     if baseline.get("kind") != "branch":
         return text
-    way = f"The next push to {safe_code(baseline['branch'])} records a newer baseline."
-    if event == "pull_request":
+    way = f"The next push or scheduled run on {safe_code(baseline['branch'])} records a newer baseline."
+    if env("GITHUB_EVENT_NAME") == "pull_request":
         way += " Update this pull request after it."
-    elif event not in MERGES:
-        way = "This run records a newer baseline."
     return text.replace(RECORD_AGAIN, way)
 
 

@@ -1450,7 +1450,7 @@ def first_lines(report, action):
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
-             "days before the new ones", "the next push to the base branch records a newer baseline",
+             "days before the new ones", "the next push or scheduled run on the base branch records a newer baseline",
              "github's label \"bot\""]
     missing = [part for part in parts if part not in page.lower()] + [
         word for words, lines in ((reds, red), (greens, green)) for word in words
@@ -1656,12 +1656,12 @@ def whole_comment(report, action, state, data):
     text = GATE_TEXT.replace("- `a`\n\n", f"- `a`\n\n{step.format('its code').strip()} {aged} {RECORD_AGAIN}\n\n")
     text = text.replace("5 runs before and 5 now.", f"5 runs before and 5 now. {aged} {RECORD_AGAIN}")
     for baseline, way in (
-            ({**at, "branch": "main"}, "The next push to `main` records a newer baseline. Update this pull request "
-             "after it."),
-            ({**at, "branch": "release/1.x"}, "The next push to `release/1.x` records a newer baseline. Update this "
-             "pull request after it."),
-            ({**at, "branch": "a`b"}, "The next push to ``a`b`` records a newer baseline. Update this pull request "
-             "after it."),
+            ({**at, "branch": "main"}, "The next push or scheduled run on `main` records a newer baseline. Update "
+             "this pull request after it."),
+            ({**at, "branch": "release/1.x"}, "The next push or scheduled run on `release/1.x` records a newer "
+             "baseline. Update this pull request after it."),
+            ({**at, "branch": "a`b"}, "The next push or scheduled run on ``a`b`` records a newer baseline. Update "
+             "this pull request after it."),
             ({"kind": "file", "commit": "c" * 40}, RECORD_AGAIN),
             ({"kind": "release", "commit": "c" * 40}, RECORD_AGAIN)):
         found = shown(text=text, baseline=baseline)[2]
@@ -1754,11 +1754,10 @@ def no_numbers(report, action, state):
             f"## TallyLock release check: {line}\n") and found == [first, rest, rest, rest], text)
     event = os.environ.get("GITHUB_EVENT_NAME")
     for name, kind, way in (
-            ("pull_request", "branch", "The next push to `main` records a newer baseline. Update this pull request "
-             "after it."),
-            ("merge_group", "branch", "The next push to `main` records a newer baseline."),
-            ("push", "branch", "This run records a newer baseline."),
-            ("schedule", "branch", "This run records a newer baseline."), ("push", "release", RECORD_AGAIN)):
+            ("pull_request", "branch", "The next push or scheduled run on `main` records a newer baseline. Update "
+             "this pull request after it."),
+            ("merge_group", "branch", "The next push or scheduled run on `main` records a newer baseline."),
+            ("push", "release", RECORD_AGAIN)):
         page.unlink(missing_ok=True)
         os.environ["GITHUB_EVENT_NAME"] = name
         state.save({"gate_report": str(gate), "inputs": known["inputs"], "baseline": {
