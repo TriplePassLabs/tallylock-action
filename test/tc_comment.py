@@ -2926,8 +2926,9 @@ def base_words(report, action, state, data):
     empty = {"commit": "a" * 40, "run": 120, "attempt": 1, "behind": 0, "empty": "no_results", "completed": 0,
              "runs": 5}
     dead = {**at, "commit": "b" * 40, "behind": 1, "without_results": empty}
+    repair = " Repair it and push again, or run the workflow again if it was an outage."
     text = ("### TallyLock: {}\n\nIn 5 of 5 runs, the results file was missing.\n\nNext: open the log of this check. "
-            "It says for each run what was wrong.\n\nThe rest.\n")
+            f"It says for each run what was wrong.{repair}\n\nThe rest.\n")
     start = (f"[The check of `main` at aaaaaaaa]({run}) gave no results either, so the cause may not be in this pull "
              "request.")
     end = ("your branch up to date (merge `main` into it). Running this check again would only test the old `main` "
@@ -2943,7 +2944,10 @@ def base_words(report, action, state, data):
         top, fold = shown(*none, text=text, **{"baseline": dead, "blocks": ["no_results"], **more})
         found = [line for line in top if "either, so the cause" in line]
         report.check(f"no results here and on main, with {what}: said right before the next step", found == [
-            wanted] * bool(wanted) and (not wanted or top[2] == wanted and top[3].startswith("Next: open [the log"))
+            wanted] * bool(wanted) and (not wanted or top[2] == wanted) and [
+                line.partition(" It says for each run what was wrong.")[2] for line in top if line.startswith(
+                    "Next: open [the log")] == ["" if wanted else repair] and top.index(next(filter(re.compile(
+                        "Next: ").match, top))) == 2 + bool(wanted)
             and not any("To be compared with" in line or "had not ended" in line for line in top + fold),
                      str((top, fold)))
     os.environ["GITHUB_EVENT_NAME"] = "merge_group"

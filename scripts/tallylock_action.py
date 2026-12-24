@@ -3391,6 +3391,7 @@ def check_summary(st):
     newer, word = passed_over(baseline), heading.group(1) if heading else ""
     also = also_without(data, word) if report is not None and without_own_results(word) else ""
     newer += [also or later_words({**data, "place": "summary"})] * bool(also or data.get("later"))
+    text = reworded(text, lambda words, _: REPAIR.sub("", words)) if also else text
     if newer and verdict_of(data, report) == "blocked":
         first, rest = text.split("\n", 1)
         text = "\n\n".join([first, *newer]) + f"\n{rest}"
@@ -4679,6 +4680,11 @@ def later_words(data):
             f"{again(data, there, 'When it has ended with results, ')}")
 
 
+# The gate's advice about runs without results. Where the base branch gives none either, that comes first, and to push
+# or to run this check again helps nobody.
+REPAIR = re.compile(r" Repair it and push again, or run the workflow again if it was an outage\.")
+
+
 def also_without(data, word):
     """That the base branch itself gives no results where this pull request was tested, and what to do then. For a check
     whose own runs gave none either."""
@@ -4914,6 +4920,7 @@ def answer_text(st, data):
         # A red answer first says what is wrong and what to do next, and a first one what there is.
         start, step, rest = body.partition("\n\nNext: ")
         step, _, rest = rest.partition("\n\n") if step else ("", "", "")
+        step = REPAIR.sub("", step) if also else step
         body = "\n\n".join(filter(None, [start, also, f"Next: {step}" * bool(step), *late, rest]))
     details = [f"<details><summary>{title}</summary>", *filter(None, details), "</details>"]
     end = [f"This is for commit {pull['head'][:8]}, as it would be after the merge into {base}."]

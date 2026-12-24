@@ -1815,16 +1815,19 @@ def empty(report, venv):
                                   inputs and {"score-direction": "higher"})
         runs = f"{h.SERVER}/owner/demo/actions/runs"
         log = f"{runs}/{run_id + 1}/job/{run_id + 1}0"
+        repair = "Repair it and push again, or run the workflow again if it was an outage."
         # With the lock, the run without one before it still counts as the baseline.
         also = (f"[The check of `main` at {base[:8]}]({runs}/{run_id}) gave no results either, so the cause may not "
                 "be in this pull request. If `main` is broken, it has to be repaired first. Then bring your branch up "
                 "to date (merge `main` into it). Running this check again would only test the old `main` again.")
         start = ["### TallyLock: no results from any of the 3 runs, so this check is red", f"In 3 of 3 runs, {why}",
                  *filter(None, [hint, also if inputs else ""]),
-                 f"Next: open [the log of this check]({log}). It says for each run what"]
+                 f"Next: open [the log of this check]({log}). It says for each run what was wrong." + (
+                     "" if inputs else f" {repair}")]
         report.check(f"{case} in a pull request: red, with the reason and a link to the log", result.code == 3
-                     and body.startswith("\n\n".join(start)) and why in result.summary
-                     and (also in result.summary) is bool(inputs), f"{result!r} {result.summary} {body}")
+                     and body.startswith("\n\n".join([*start, ""])) and why in result.summary
+                     and (also in result.summary) is bool(inputs) is (repair not in result.summary),
+                     f"{result!r} {result.summary} {body}")
     first = project.record(876)
     report.check("runs that count give no such warning", first.outputs["verdict"] == "recorded" and not any(
         line.startswith("::warning ") for line in h.commands(first.log)) and "do not count" not in first.summary,
