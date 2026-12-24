@@ -1430,13 +1430,14 @@ def removed(report, venv):
         report.check(f"one that {what} does not wait", result.code == 0
                      and "baseline_old_lock" not in result.summary + body, f"{result!r} {body}")
 
-    first = project.record(828)
+    # The merged workflow file still has the line for this lock.
+    first = project.record(828, inputs=one)
     report.check("main's first run with the new lock says so, and not that it is as good as the one before it",
                  first.code == 0 and gate_report(first)["action"]["branch_state"] == {"state": "first", "commit": None}
                  and f"The lock changed since this branch's baseline before it, at commit {start[:8]}, so this run was "
                  "not compared with that one. It is the first baseline since that change." in first.summary
                  and "not clearly worse" not in first.summary, f"{first!r} {first.summary[-900:]}")
-    result, line, body = told(other, 829)
+    result, line, body = told(other, 829, one)
     report.check("then the same pull request is compared", result.code == 0
                  and line == "## TallyLock release check: passed, no clear change." and "with 29 cases each." in body
                  and body.startswith("### TallyLock: no clear change, so this check is green\n"), f"{result!r} {body}")
