@@ -1488,8 +1488,8 @@ def tools(report, venv):
     result, body = answer(654, lambda: (repo/"notes.txt").write_text("on top of it\n"))
     report.check("promptfoo: and one that did not change it is told that the baseline had other checks", result.code
                  == 0 and body.startswith(
-                     "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than "
-                     "the base, and the test itself may have changed since then\n\n`promptfooconfig.yaml` changed "
+                     "### TallyLock: no clear change, so this check is green, but it was compared with an older run of "
+                     "`main`, and the test itself may have changed since then\n\n`promptfooconfig.yaml` changed "
                      "after the baseline, outside this pull request. So the two sides may not have had the same test."
                      "\n\nWarning: The dataset file that the runs recorded is not the same on both sides. "),
                  f"{result!r} {body}")
@@ -2177,11 +2177,12 @@ def under_github(report, action):
              ".github/data/b.csv": "1\n", ".github/data/c.csv": "2\n", ".github/my tools/d.py": "print()\n",
              ".github/actions/setup/action.yml": "runs:\n  steps:\n    - run: x\n",
              ".github/actions/setup/run.sh": "echo\n", ".github/workflows/eval.yml": run.format("bash .github/x.sh"),
+             ".github/actions/setup/page.md": "See .github/CODEOWNERS.\n", ".github/actions/x/action.yml": "runs:\n",
              ".github/x.sh": "echo\n", ".github/CODEOWNERS": "* @a\n", "ci/act/action.yaml": run.format(
                  "bash .github/x.sh"), ".github/workflows/other.yml": "on: push\n"}
     every = sorted(path for path in files if path.startswith(".github/"))
     a, b, c, x, setup = f"{scripts}/a.py", ".github/data/b.csv", ".github/data/c.csv", ".github/x.sh", [
-        ".github/actions/setup/action.yml", ".github/actions/setup/run.sh"]
+        f".github/actions/setup/{name}" for name in ("action.yml", "page.md", "run.sh")]
     data, script = [b, c], [a, f"{scripts}/lib/helpers.py", b, c]
     for what, text, wanted in (
             ("names nothing", run.format("python evals/run.py"), []),
@@ -2190,6 +2191,7 @@ def under_github(report, action):
             ("names it from the workspace", run.format(f'cat "$GITHUB_WORKSPACE/{b}"'), data),
             ("names a folder", f"{run.format('python a.py')}        working-directory: {scripts}/\n", script),
             ("names it in another way", run.format("cat .github//scripts/../data/./b.csv"), data),
+            ("names a folder in another way", run.format("ls .github/./data"), data),
             ("names a file whose line goes on", run.format(f"|\n          python {scripts}/a.py\\\n            --fast"),
              script), ("names a folder whose line goes on", run.format(
                  "|\n          cat .github/data/\\\n          b.csv"), data),
@@ -2207,7 +2209,7 @@ def under_github(report, action):
             ("names a file beside an action of another repository", use[:-3].replace("uses: ", "") + "{uses: "
              f"actions/setup-python@v6, with: {{cache-dependency-path: {x}}}}}\n", [x]),
             ("names two files in a list", run.format("x") + f"        env: {{A: [{x}, {b}]}}\n", [b, c, x]),
-            ("names a path with a choice", run.format("cat .github/{x,y}.sh"), every),
+            ("names a path with a choice", run.format(f"cat {scripts}/{{a,b}}.py"), every),
             ("uses an action of a repository with that name", use.format("acme/.github/actions/x@v1"), []),
             ("names a glob", run.format("cat .github/data/*.csv"), data), ("names a path with a variable", run.format(
                 f"bash {scripts}/$NAME.sh"), every), ("names a path with an expression", run.format(
@@ -2228,6 +2230,15 @@ def under_github(report, action):
     found = action.used_there([".github/CODEOWNERS"], {*texts}, lambda path: asked.append(path) or texts[path].encode())
     report.check("a check reads few files for that, and then every one belongs to it", found == [".github/CODEOWNERS"]
                  and len(asked) == action.HUB_READS, f"{found} {len(asked)}")
+    flow, names = ".github/workflows/tallylock.yml", {".github/CODEOWNERS", x, "evals/run.py"}
+    found = action.changed_here({"lock": None, "baseline": "branch"}, {flow, *names}, {flow, *names}, lambda path: {
+        flow: use.format("./ci/act"), "ci/act/action.yaml": files["ci/act/action.yaml"]}.get(path, "").encode())
+    report.check("only a file that the check uses changes it, and the others are kept for the fold", found == {
+        "changed": ["the workflow file"], "hub": [], "other_hub": [".github/CODEOWNERS", x]}, str(found))
+    found = action.changed_here({"lock": None, "baseline": "branch"}, names, {flow, *names}, lambda path: run.format(
+        f"bash {x}").encode())
+    report.check("one that it uses changes it", found == {
+        "changed": ["another file under .github"], "hub": [x], "other_hub": [".github/CODEOWNERS"]}, str(found))
     gone = [f"{scripts}/gone.py", f"{scripts}/helpers.py"]
     found = action.used_there([".github/CODEOWNERS", *gone], {".github/workflows/tallylock.yml"}, lambda _: run.format(
         f"python {gone[0]}").encode())
@@ -2240,7 +2251,7 @@ def under_github(report, action):
     link = {path: f"[`{path}`]({page}{hashlib.sha256(path.encode()).hexdigest()})" for path in every}
     inputs = {"baseline": "branch", "lock": None}
     for hub, said in (([a], link[a]), ([a, b, c], f"{link[a]}, {link[b]} and {link[c]}"),
-                      ([a, b, c, x, *setup], f"{link[a]}, {link[b]}, {link[c]} and 3 more files under .github/")):
+                      ([a, b, c, x, *setup], f"{link[a]}, {link[b]}, {link[c]} and 4 more files under .github/")):
         found = action.first_looks({"pull": pull, "inputs": inputs, "changed": ["another file under .github"],
                                     "hub": hub})[0]
         report.check(f"{len(hub)} files that the check uses are named with links", found == [
@@ -2475,18 +2486,19 @@ def base_words(report, action, state, data):
             ([7, False, False], f"{says}names another baseline."),
             ([7, False, True], f"{says}names a run as its baseline that GitHub does not have."),
             ([None, False, False], f"{says}says that it had no baseline.")):
-        top, _ = shown(green[0], "failure", other=named)
+        top, fold = shown(green[0], "failure", other=named)
         why = "GitHub says that the check job ended as failure"
         report.check(f"red, and nothing here says why, with another baseline {named}", top[0].startswith(
             "### TallyLock: no clear change, but this check is red") and top[1] == (
             f"{why}, and this comparison does not show why. Open {log}." if not named else
-            f"{why}. {sentence}{again}"), str(top))
-        top, _ = shown(red[0], "success", other=named)
+            f"{why}. {sentence}{again}") and "own report" not in str(fold), str((top, fold)))
+        top, fold = shown(red[0], "success", other=named)
         why = ("The check job passed, but the same comparison, made again outside the job that ran this pull request's "
                "code, does not. ")
         report.check(f"green, and worse here, with another baseline {named}", top[0].startswith(
             "### TallyLock: worse, but this check is green") and top[1] == why + (
-            f"{sentence}{again}" if named else "Find out why before you merge."), str(top))
+            f"{sentence}{again}" if named else "Find out why before you merge.") and "own report" not in str(fold),
+                     str((top, fold)))
         for line, result in (red, green):
             top, fold = shown(line, result, other=named)
             report.check(f"{result}, as here, with another baseline {named}: said in the fold, with nothing to do",
@@ -2678,6 +2690,9 @@ def two_times(report, action):
     look("a:good-30 b:good-60 c:good-900", "c")
     report.check("not when it searches at several times either", len(set(asked)) == len(asked) and [
         item for item in asked if "zip" in item] == ["zip 100", "zip 99", "zip 98"], str(asked))
+    look("a:dead-30 b:good-60 c:good-900", "c")
+    report.check("nor a receipt file that two of these searches find", len(set(asked)) == len(asked) and [
+        item for item in asked if "zip" in item] == ["zip 100", "zip 99", "zip 98"], str(asked))
     own["flow"] = "on: push\n"
     found = look("a:~", "none")
     report.check("a branch without any baseline, whose workflow asks for none, has no later one", found == "None"
@@ -2697,8 +2712,8 @@ def two_times(report, action):
             "created_at": at(50), "workflow_run": {"id": 901}}), ("one without a time", {"created_at": "soon"}),
                        ("a newer one of another name", {"created_at": at(50), "name": "tallylock-release-ledger"})):
         own["more"] = [{**old, **more}]
-        found = look("a:good+30 b:good-900", "b")
-        report.check(f"the time of this check's artifact, beside {what}", found == "b, ended a", found)
+        seen = [look("a:good+30 b:good-900", "nothing"), look("a:good-300 b:good-900", "nothing")]
+        report.check(f"the time of this check's artifact, beside {what}", seen == ["b, ended a", "a"], str(seen))
     own["more"] = []
     # The comment job alone runs again, days later: the artifact is that of the first attempt.
     own["began"], os.environ["GITHUB_RUN_ATTEMPT"] = [-600, 90000], "2"
@@ -3257,7 +3272,8 @@ def stopped_checks(report, action, state):
             ("a value that the file does not show", steps.replace(
                 "          lock: evals", "          repeat: ${{ x }}\n          lock: evals", 1), None),
             ("two checks of one name", steps.replace("  comment:\n", "  other:\n" + "".join(re.findall(
-                "    steps:\n.*?(?=  comment:)", steps, re.S)) + "  comment:\n"), None),
+                "    steps:\n.*?(?=  comment:)", steps, re.S)) + "  comment:\n").replace(
+                    "          lock: evals", "          repeat: 60\n          lock: evals", 1), None),
             ("a comment that has the wrong value", steps.replace("          check-result:", "          repeat: 60\n"
                                                                 "          check-result:"), None)):
         found = told(text, check_why="option")
@@ -3281,6 +3297,8 @@ def stopped_checks(report, action, state):
                 "          lock: evals", "          repeat: ${{ x }}\n          lock: evals", 1), "\n\n".join(block)),
             ("not there, and nobody knows the results file", ["none", "evals/lock.json"], STEPS.replace(
                 imported, "import: ${{ x }}"), f"{none}[write one]({about})."),
+            ("not there, and the format has a strange name", ["none", "evals/lock.json"], steps.replace(
+                imported, "import: 'x v1:a.json'"), f"{none}[write one]({about})."),
             ("not there, with two results files", ["none", "evals/lock.json"], steps.replace(
                 imported, "import: x-v1:a.json,b.json"), f"{none}[write one]({about})."),
             ("not there, and the results are elsewhere", ["none", "evals/lock.json"], steps.replace(

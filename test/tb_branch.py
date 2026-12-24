@@ -392,7 +392,7 @@ def runs(report, venv):
           and result.outputs["baseline-commit"] == two and "claim_worse" in reasons(result))
     report.check("a manual run on main is a new baseline, and says that it was compared with nothing", ok,
                  f"{refresh!r} {result!r}")
-    project.commit("better", fail=[])
+    better = project.commit("better", fail=[])
     project.forget(180)
     project.record(182, env={"FIXTURE_FAIL": json.dumps(SIX)})
     topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("x\n"))
@@ -453,8 +453,9 @@ def order(report, venv):
     result, at, line = used(160)
     report.check("a manual run at will that got worse does not take the place of the push", at
                  == (110, 1, "push", "unknown") and result.code == 3 and "claim_worse" in reasons(result)
-                 and gate_report(by_hand)["action"]["branch_state"] == {"state": "worse", "commit": tip},
-                 f"{result!r} {at} {line}")
+                 and gate_report(by_hand)["action"]["branch_state"] == {
+                     "state": "worse", "commit": tip, "broke": SIX[:5], "more": 1},
+                 f"{result!r} {at} {line} {gate_report(by_hand)['action']}")
     project.record(151, event="workflow_dispatch")
     result, at, line = used(161)
     report.check("nor does a good manual run", at[0] == 110, f"{at} {line}")
@@ -772,7 +773,7 @@ def steps(report, venv):
         project.forget(530)
         second = gate_report(project.record(number, event=event, attempt=attempt, env=two))["action"]["branch_state"]
         report.check(f"one more is, in attempt {attempt} of a {event} run: the last automatic run counts",
-                     second == {"state": "worse", "commit": start}, str(second))
+                     second == {"state": "worse", "commit": start, "broke": SIX[:2], "more": 0}, str(second))
     result = project.check(project.pull_event(project.pull(fail=SIX[:2]), 540))
     at = gate_report(result)["action"]["branch_baseline"]
     report.check("so a pull request that breaks both is blocked", result.code == 3 and at["run"] == 510
@@ -971,7 +972,7 @@ def weak(report, venv):
     project.commit("a failed case costs nothing", failed_cost=0)
     five = {"repeat": "5"}
     project.record(310, inputs=five, env={"FIXTURE_BAD_SEED": "3"})
-    lower = project.commit("a push that breaks three cases", fail=SIX[:3])
+    project.commit("a push that breaks three cases", fail=SIX[:3])
     check = project.record(311, inputs=five)
     state = gate_report(check)["action"]["branch_state"]["state"]
     report.check("a push whose baseline runs disagree with each other has no clear answer", check.outputs["verdict"]
@@ -980,7 +981,7 @@ def weak(report, venv):
     result = project.check(project.pull_event(project.pull(fail=[]), 312), five)
     line = result.summary.splitlines()[0]
     report.check("and a pull request that is better than it says so", result.code == 0 and line
-                 == f"## TallyLock release check: passed, better, against the baseline at {lower[:8]}, whose own "
+                 == "## TallyLock release check: passed, better, but it was compared with a run of `main` whose own "
                     "comparison gave no clear answer.", f"{result!r} {line}")
 
 

@@ -1434,7 +1434,7 @@ def used_there(changed, there, read):
         if text is None:
             return changed
         found = hub_names(text.decode("utf-8", "replace")) - names
-        if any(re.search(r"[${\[]", name) or name == ".github" for name in found):
+        if any(re.search(r"[${\[]", name) for name in found):
             return changed
         names |= found
         for name in sorted(found):
