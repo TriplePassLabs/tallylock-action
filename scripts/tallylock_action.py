@@ -4355,7 +4355,7 @@ def action_steps(text):
         dash, key, value = match.group(1, 3, 4) if match else ("", None, None)
         if indent == 0:
             jobs, level, job, step = key in ("jobs", "runs"), None, None, None
-        elif jobs and (level is None or indent <= level):
+        elif jobs and (level is None or indent <= level) and not line.lstrip().startswith("-"):
             level, job, step = indent, key, None
         elif jobs and (step is None or indent <= step["at"]):
             step = {"at": indent, "keys": indent + len(dash), "inside": None, "job": job, "uses": None, "with": {},

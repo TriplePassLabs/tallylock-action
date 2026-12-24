@@ -2106,9 +2106,10 @@ def two_files(report, action):
         "calls another": ("", "'acme/shared/.github/workflows/check.yml@v1'"),
         "calls none": ("steps:\n    - ", "actions/checkout@v7\n# uses: ./.github/workflows/same.yml"),
         **{name: ("steps:\n    - ", f"./tools/{name} # ours") for name in (
-            "check", "any", "setup", "outer", "loop", "deep0", "down", "gone")},
+            "check", "any", "flat", "setup", "outer", "loop", "deep0", "down", "gone")},
         "outside": ("steps:\n    - ", "./../../x")}.items()})
-    texts.update({"tools/any/action.yaml": part(ours, "${{ inputs.a }}"),
+    texts.update({"tools/any/action.yaml": part(ours, "${{ inputs.a }}"), "tools/flat/action.yml": part(
+        ours, "release").replace("\n    ", "\n  "),
                   ".github/workflows/a.yaml": job("steps:\n    - ", "actions/checkout@v7"),
                   **{f"tools/{name}/action.yml": part(*uses) for name, uses in {
                       "check": (ours, "release"), "setup": ("actions/setup-python@v6", "release"),
@@ -2138,6 +2139,7 @@ def two_files(report, action):
             ("that of a file that calls neither", [comment(5, "calls none")], [5], []),
             ("that of a file whose own action has one", [comment(5, "check")], [], ["check"]),
             ("that of a file whose own action has one of any name", [comment(5, "any")], [], ["any"]),
+            ("that of a file whose own action has its steps as far left", [comment(5, "flat")], [], ["flat"]),
             ("that of a file whose check moved away, with an own action", [comment(5, "setup")], [5], []),
             ("that of a file whose own action uses another", [comment(5, "outer")], [], ["outer"]),
             ("that of a file whose own action uses itself", [comment(5, "loop")], [5], []),
