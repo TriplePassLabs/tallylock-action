@@ -2339,6 +2339,7 @@ def two_files(report, action):
                  str(asked))
     # The check of this very file had another name before, and its old comment is there.
     asked.clear()
+    first = "      - uses: actions/checkout"
     one, both = STEPS.replace("          lock:", "          name: {}\n          lock:", 1), STEPS + STEPS[STEPS.index(
         "  check:"):].replace("          lock:", "          name: old\n          lock:")
     for what, now, left in (
@@ -2347,7 +2348,16 @@ def two_files(report, action):
             ("that name in the step of the comment only", STEPS.replace("          lock:", "          name: old\n"
                                                                         "          lock:").replace("old", "x", 1), []),
             ("a name out of an expression", one.replace("{}", "${{ matrix.eval }}"), []),
-            ("a step from elsewhere", STEPS.replace("actions/checkout", "acme/checkout"), []), ("no check", None, [5])):
+            ("no check", None, [5]), *((what, STEPS.replace(first, f"      - uses: {uses}\n{first}"), left) for (
+                what, uses, left) in (
+                ("a step from elsewhere", "astral-sh/setup-uv@v5", [5]),
+                ("one with inputs", "acme/x@v1\n        with:\n          version: 1\n          cache: 'true'", [5]),
+                ("one that gets that name", "acme/x@v1\n        with:\n          gate: old", []),
+                ("one that gets that name in a line", "acme/x@v1\n        with:\n          args: --gate old -v", []),
+                ("one that gets an expression", "acme/x@v1\n        with:\n          gate: ${{ matrix.eval }}", []),
+                ("one whose inputs nobody reads", "acme/x@v1\n        with: {gate: old}", []),
+                ("one from elsewhere that nobody reads", "actions/x@v1\n      - {uses: acme/x@v1}", []),
+                ("a workflow from elsewhere", "actions/x@v1\n  y:\n    uses: acme/x/.github/workflows/y.yml@v1", [])))):
         texts[flow("tone")] = now
         texts.pop(flow("tone")) if now is None else None
         items = [comment(5, "tone", "old"), comment(6, "tone"), comment(7, "none", "old"), comment(8, None, "old"),

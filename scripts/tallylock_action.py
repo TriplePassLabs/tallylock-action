@@ -4490,8 +4490,14 @@ def yaml_value(text):
 
 def action_steps(text):
     """[[kind, job, {input: value}], ...]: the steps of a workflow file, or of an action, that use this action. kind is
-    "" for the check and "/comment" for the comment. An input is None when its value is not known, and so is the whole
-    of them."""
+    "" for the check and "/comment" for the comment."""
+    found = [(OWN_STEP.fullmatch(uses or ""), job, inputs) for uses, job, inputs in file_steps(text)]
+    return [[own.group(1).lower(), job, inputs] for own, job, inputs in found if own]
+
+
+def file_steps(text):
+    """[[what it uses, job, {input: value}], ...]: every step of a workflow file, or of an action. An input is None when
+    its value is not known, and so is the whole of them."""
     steps, jobs, level, job, step = [], False, None, None, None
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -4523,8 +4529,7 @@ def action_steps(text):
                 step["with"] = None
             else:
                 step["with"][key], step["last"] = yaml_value(value), key
-    found = [(OWN_STEP.fullmatch(step["uses"] or ""), step) for step in steps]
-    return [[own.group(1).lower(), step["job"], step["with"]] for own, step in found if own]
+    return [[step["uses"], step["job"], step["with"]] for step in steps]
 
 
 def alike(one, two):
@@ -5133,8 +5138,12 @@ def own_kinds(path, name, read):
         steps = action_steps(text)
         said = [(kind, step_name(inputs)) for kind, _, inputs in steps]
         kinds |= {kind for kind, value in said if value == name}
-        # Each use of something elsewhere has to be a step of ours that was read.
-        if len(ELSEWHERE.findall(text)) != len(steps) or None in [value for _, value in said]:
+        # Each use of something elsewhere has to be a step of ours that was read. In this check's own file it can be one
+        # whose inputs are all known and do not hold this name, too: astral-sh/setup-uv is no check.
+        aside = [uses for uses, _, inputs in file_steps(text) if uses and path == workflow_path()
+                 and ELSEWHERE.match(f"uses: {uses}") and not OWN_STEP.fullmatch(uses)
+                 and inputs is not None and not any(value is None or name in value for value in inputs.values())]
+        if len(ELSEWHERE.findall(text)) != len(steps) + len(aside) or None in [value for _, value in said]:
             kinds.add(None)
         for used in USES_HERE.findall(text):
             queue += [used] if used.endswith((".yml", ".yaml")) else [f"{used}/action.yml", f"{used}/action.yaml"]
