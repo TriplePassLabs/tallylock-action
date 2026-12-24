@@ -29,13 +29,18 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 
 ## A run of `main` without results
 
-Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. A run with fewer than 3 finished runs of the eval, or with nothing but errors, cannot be compared with anything. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
+Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
 
-1. When another run of the same commit has results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
-2. Otherwise the nearest older run with results counts. The comment names the run that was passed over, and how much older the baseline is.
-3. When there is none at all, each pull request blocks with `baseline_no_results`, and the comment links to the run on `main`. Open it, repair what is wrong, and choose "Re-run all jobs".
+1. When another run of the same commit has usable results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
+2. Otherwise the nearest older run with usable results counts. The comment names the run that was passed over, and how much older the baseline is.
+3. When there is none at all, each pull request blocks with `branch_without_results`, and the comment links to the run on `main`. Open it, repair what is wrong, and choose "Re-run all jobs". Then run the check of the pull request again.
 
-When the repair is itself a pull request, nothing can be compared yet, so its check is red too. Set `on-no-baseline: pass` in both jobs in that pull request. It passes when its own runs gave results, and the comment names the option for as long as it is set. The push to `main` then records the first baseline. Take the option out again after the merge: with it, a check without a baseline is green.
+When a pull request is itself the repair, nothing can be compared yet, so its check is red too. There are two ways to merge it:
+
+- A person who may bypass the check merges it. The comment has the numbers of its own runs, so you see whether the repair works.
+- Nobody may bypass the check? Set `on-no-baseline: pass` in both jobs, in that pull request. It then passes when its own runs gave usable results, and the comment names the option for as long as it is set. Take the line out again right after the merge. While it stands there, every check without a baseline is green.
+
+The push to `main` then records the first baseline.
 
 ## Record `main` again
 
@@ -52,4 +57,4 @@ When main's run is fine and only old, any push to `main` renews it, even an empt
 
 ## The anchor
 
-When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](CASES.md#when-your-cases-change), and the summary says so.
+When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. A release whose eval gave no results is passed over for the one before it. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](CASES.md#when-your-cases-change), and the summary says so.

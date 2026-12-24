@@ -149,6 +149,9 @@ if readme.exists():
             if not (ROOT/target).exists() or place and place not in heads.get(target, ()):
                 lost.append((name, link))
     check(not lost, f"every link inside this repository's documents has a target ({lost})")
+    ours = [link.partition("#") for link in re.findall(r'\{OUR_PAGES\}([^"]+)"', source)]
+    check(len(ours) > 1 and all(path in pages and (not place or place in heads[path]) for path, _, place in ours),
+          f"every page that a comment links to is there ({ours})")
     # Five minutes of reading. These headings are linked from TallyLock's documents, or named in an older version's
     # files or messages, so they stay.
     words = len(text.split())

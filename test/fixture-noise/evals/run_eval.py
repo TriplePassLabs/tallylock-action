@@ -6,6 +6,7 @@ there), "weak" ([10, 6]: the first ten cases, and each of them fails in one of s
 --cases writes down as an error). evals/names.json holds the case names. No network.
 FIXTURE_FAIL, a JSON list of case names, makes more cases fail: a re-run of one commit can then give another result, as
 a flaky model does. FIXTURE_BAD_SEED names the seed of one very bad run, in which only the first nine cases can pass.
+FIXTURE_CRASH, or "crash" in the file, ends every run before it writes anything. A JSON list of seeds ends those only.
 --plain prints a score line instead of writing a DeepEval test run, and --cases writes results.jsonl, one line a case.
 """
 import argparse
@@ -27,7 +28,8 @@ def main():
     parser.add_argument("--other", action="store_true", help="changes nothing but the command")
     args = parser.parse_args()
     model = json.loads((HERE.parent/"app"/"model.json").read_text(encoding="utf-8"))
-    if model.get("crash") or os.environ.get("FIXTURE_CRASH"):
+    crash = model.get("crash") or json.loads(os.environ.get("FIXTURE_CRASH", "0"))
+    if crash and (not isinstance(crash, list) or int(args.seed) in crash):
         sys.exit("the eval crashed")
     if args.plain:
         # A little noise that depends on the seed only: 0.000, 0.002 or 0.004.

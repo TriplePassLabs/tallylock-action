@@ -143,6 +143,7 @@ jobs:
           - order asks
           - hand steps
           - far stamps empty limit
+          - dead partly sent
           - weak own forged many
           - history anchor plain
           - added removed older

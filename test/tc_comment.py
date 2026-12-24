@@ -450,8 +450,8 @@ def review(report, venv):
     report.check("no baseline that GitHub still holds: blocked, and the comment says what to do", line
                  == "### TallyLock: not compared, so this check is red"
                  and "- Fails the check: GitHub holds no baseline of the base branch" in body
-                 and "Actions, Run workflow" in body and "There is no receipt recorded by"
-                 in body and "first baseline" not in body and result.outputs["verdict"] == "blocked",
+                 and "Actions, Run workflow" in body and "There is no receipt recorded by" not in body
+                 and "first baseline" not in body and result.outputs["verdict"] == "blocked",
                  f"{result!r} {body}")
 
     disagree(report, venv)
@@ -677,9 +677,12 @@ def own_states(report, action):
                      found == {"state": state, "commit": commit}
                      and ("new_lock" in kept) == (older == "lock" and not same), f"{found} {kept}")
     action.gate_run = gate_run
-    order = [("push", 1, "fine"), ("schedule", 1, "unknown"), ("push", 2, "fine"), ("push", 1, "worse"),
-             ("workflow_dispatch", 1, "first"), ("workflow_dispatch", 1, "unknown"), ("schedule", 2, "worse")]
-    places = [action.standing({"event": event, "attempt": attempt, "state": state}) for event, attempt, state in order]
+    order = [("push", 1, "fine", None), ("schedule", 1, "unknown", None), ("push", 2, "fine", None),
+             ("push", 1, "worse", None), ("workflow_dispatch", 1, "first", None),
+             ("workflow_dispatch", 1, "unknown", None), ("schedule", 2, "worse", None),
+             ("push", 1, "fine", "few_results")]
+    places = [action.standing({"event": event, "attempt": attempt, "state": state, "empty": empty})
+              for event, attempt, state, empty in order]
     report.check("which run of a commit stands first", places == sorted(set(places)), str(places))
 
 
@@ -1786,6 +1789,69 @@ def no_numbers(report, action, state):
             os.environ[key] = value
 
 
+def no_baseline(report, action, state, data):
+    """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows that
+    it got none. The gate's own words are those of 0.3.6 and, in the second text, those of 0.3.7."""
+    gone = "There is no receipt recorded by this repository's own run on {} for this gate, so nothing was compared.\n"
+    way = "When this workflow runs on {}, that run records the baseline for the pull requests after it.\n"
+    fails, ran = "- Fails the check: Another reason.\n", "Your 16 cases ran 5 times: 98.8% passed.\n"
+    texts = ((f"{fails}- Warning: {gone.format('main')}\nMore.\n", f"{fails}\nMore.\n"),
+             (f"- Warning: {gone.format('a_b')}- Warning: More.\n", "- Warning: More.\n"),
+             (f"- Warning: `no_baseline`. {gone.format('`main`')}\nMore.\n", "\nMore.\n"),
+             (f"{ran}\n{way.format('`main`')}\nMore.\n", f"{ran}\nMore.\n"),
+             (f"- `{way.format('x').strip()}`\n",) * 2)
+    for number, (text, without) in enumerate(texts):
+        text, without = f"The first line.\n\n{text}", f"The first line.\n\n{without}".replace("\n\n\n", "\n\n")
+        found = [action.with_reason(text, {"baseline": baseline}) for baseline in (
+            {"kind": "branch_missing", "reason": "baseline_expired"}, {"kind": "branch_missing", "reason": None},
+            {"kind": "branch"}, None)]
+        report.check(f"what the gate says when it gets no baseline goes only where the action knows why ({number})",
+                     found == [without, text, text, text], str(found))
+    # The sentences for a run of the base branch that nothing can be compared with.
+    usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")}
+    os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo"})
+    page, seen = "https://github.invalid/owner/demo/actions/runs/120", []
+    for empty, done, words in (("no_results", 0, "No run gave results"),
+                               ("mostly_errors", 5, "More than half of the results were errors"),
+                               ("few_results", 2, "Only 2 of 5 runs gave results"),
+                               ("few_results", 1, "Only 1 of 5 runs gave results")):
+        item = {"commit": "d" * 40, "run": 120, "attempt": 1, "behind": 1, "empty": empty, "completed": done, "runs": 5}
+        for branch, behind, kind, rest in (
+                ("main", 2, "branch", "so the baseline is an older one, from 1 commit before it."),
+                ("a`b", 5, "branch", "so the baseline is an older one, from 4 commits before it."),
+                ("main", None, "branch_missing", "and GitHub holds no older baseline that can be used.")):
+            baseline = {"kind": kind, "branch": branch, "behind": behind, "without_results": item}
+            said = action.passed_over(baseline)
+            wanted = f"{words} in [the check of {action.safe_code(branch)} at dddddddd]({page}), {rest}"
+            seen.append(said == [wanted] or [said, wanted])
+        text = action.repair_first(baseline)
+        seen.append(text.startswith(f"Next: open [that check]({page}). ") and "on-no-baseline" not in text or text)
+    report.check("a run of the base branch without usable results: what it gave, where it is, and what counts instead",
+                 seen == [True] * 16, str(seen))
+    # The first line and its place, for a pull request that has results and for one that has none itself.
+    raw = {**action.POLICY_INPUTS, "baseline": "branch"}
+    missing = {"kind": "branch_missing", "branch": "main", "reason": "branch_without_results", "without_results": item}
+    data = {**data, "baseline": missing, "changed": [], "pull": {"head": "a" * 40, "base_ref": "refs/heads/main"}}
+    words = f"Only 1 of 5 runs gave results in [the check of `main` at dddddddd]({page}), and GitHub holds no older"
+    for blocks, notes, verdict, line, top in (
+            (["branch_without_results"], [], "blocked", "`main` has no usable results, so this check is red", True),
+            (["no_results", "branch_without_results"], [], "blocked", "not compared, so this check is red", False),
+            (["no_results"], ["branch_not_found"], "blocked", "not compared, so this check is red", False),
+            ([], ["branch_not_found"], "pass", "not compared, but this check is green", True)):
+        state.path("comment.md").write_text(GATE_TEXT.replace("{}", "not compared, but the check passes"))
+        inputs = {**data["inputs"], "raw": raw, "check_result": "failure" if verdict == "blocked" else "success"}
+        found = action.answer_text(state, {**data, "inputs": inputs, "blocks": blocks, "notes": notes,
+                                           "verdict": verdict})[2]
+        report.check(f"{blocks or 'no block'}: the first line, and what the base branch has", found.splitlines()[0]
+                     == f"### TallyLock: {line}" and words in found and (found.find(words) < found.index("<details>"))
+                     is top and ("Next: open [that check](" in found) is (top and verdict == "blocked")
+                     and (action.NOTES["branch_not_found"] in found) is bool(notes), found)
+    for key, value in usual.items():
+        os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
+
+
 def names_hold(report, action, state, data):
     """A name that holds a sentence of the gate. The action changes the gate's own words only, and every name stays as
     it is, in its code span: in the comment, in the job summary, and in the list of earlier checks."""
@@ -2400,6 +2466,7 @@ def pieces(report, venv):
         and "\n\n- Fails the check: GitHub holds no baseline " in text, text)
     whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "test", "lost", "named")}})
     names_hold(report, action, state, {**data, **{key: [] for key in ("test", "lost", "named")}})
+    no_baseline(report, action, state, {**data, **{key: [] for key in ("test", "lost", "named")}})
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):

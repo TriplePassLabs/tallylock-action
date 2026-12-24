@@ -1511,6 +1511,143 @@ def empty(report, venv):
         f"{first!r} {first.summary[-900:]}")
 
 
+EVERY_OPTION = {"on-no-baseline": "pass", "max-failed-runs": "5", "on-lock-change": "accept", "on-unclear": "warn",
+                "on-tolerance-widen": "accept", "min-detectable": "0.5", "allow-dirty": "true"}
+NO_RUN = "### TallyLock: `main` has no usable results, so this check is red"
+
+
+def dead(report, venv):
+    """An eval that dies on main. Its own run is red and no baseline, and nothing makes a pull request green that has no
+    results itself. The way back is a repaired run of main, or a person who merges the repair."""
+    project = pulls.Project(WORK, "dead", venv)
+    first = project.commit("the workflow", edit=project.workflow)
+    told, crash = told_by(project), {"FIXTURE_CRASH": "1"}
+    page = f"{h.SERVER}/owner/demo/actions/runs"
+
+    def asked(*args):
+        result, _, body = told(*args)
+        return result, body.split("\n", 1)[0], body
+    main = project.record(700, env=crash)
+    report.check("the eval dies on main: the run is red, says why, and leaves its files", main.code == 3
+                 and main.outputs["verdict"] == "blocked" and main.outputs["reasons"] == "no_results"
+                 and main.summary.startswith("## TallyLock release check: blocked") and "`no_results`" in main.summary
+                 and "No run gave results, so this commit is no baseline for pull requests." in main.summary
+                 and "it was recorded as a baseline" not in main.summary and len(project.files_of(700)) == 2,
+                 f"{main!r} {main.summary} {project.files_of(700).keys()}")
+    healthy = project.pull(prompt="b")
+    result, line, body = asked(healthy, 701)
+    where = f"No run gave results in [the check of `main` at {first[:8]}]({page}/700), and GitHub holds no older"
+    report.check("a pull request that has results: red, because main has none, with the way out and without an option",
+                 result.code == 3 and result.outputs["reasons"] == "branch_without_results" and line == NO_RUN
+                 and where in body and where in result.summary and f"Next: open [that check]({page}/700)." in body
+                 and "somebody who may bypass the check merges it." in body and "on-no-baseline" not in body,
+                 f"{result!r} {body} {result.summary}")
+    loose = {"on-no-baseline": "pass"}
+    result, line, body = asked(healthy, 702, loose)
+    report.check("with on-no-baseline: pass it is green, and the comment says what main has and names the option",
+                 result.code == 0 and line.startswith("### TallyLock: not compared, but this check is green")
+                 and where in body and "`on-no-baseline: pass`" in body and where in result.summary,
+                 f"{result!r} {body}")
+    result, line, body = asked(project.pull(crash=True), 703, EVERY_OPTION)
+    report.check("a pull request without results is red whatever the options say", result.code == 3
+                 and "no_results" in result.outputs["reasons"].split() and "so this check is red" in line
+                 and "main" not in line, f"{result!r} {line}\n{body}")
+    # The way out: main's run again.
+    main = project.again(700)
+    result, line, body = asked(healthy, 704)
+    report.check("the run on main run again, with results: that attempt is the baseline", main.outputs["verdict"]
+                 == "recorded" and result.code == 0 and "The baseline is from run 700, attempt 2" in body
+                 and "gave results" not in body, f"{main!r} {result!r} {body}")
+    # A newer commit whose eval dies, after a good one.
+    second = project.commit("an unrelated change")
+    project.record(705, env=crash)
+    result, line, body = asked(project.pull(prompt="b"), 706)
+    where = (f"No run gave results in [the check of `main` at {second[:8]}]({page}/705), so the baseline is an older "
+             "one, from 1 commit before it.")
+    report.check("a good older baseline takes the place of a run without results, and the comment says so",
+                 result.code == 0 and result.outputs["baseline-commit"] == first and where in body
+                 and where in result.summary and line.endswith(" 1 commit older than the base"),
+                 f"{result!r} {line}\n{body}")
+    # The same commit by the schedule.
+    main = project.record(707, event="schedule")
+    result, line, body = asked(project.pull(prompt="b"), 708)
+    report.check("a scheduled run of the same commit that has results counts", main.outputs["verdict"] == "recorded"
+                 and result.outputs["baseline-commit"] == second and "The baseline is from run 707" in body
+                 and "gave results" not in body, f"{main!r} {result!r} {body}")
+
+
+def partly(report, venv):
+    """An outage in the middle of main's run: 2 of 5 runs give no comparison, 3 of 5 do."""
+    project = pulls.Project(WORK, "partly", venv)
+    first = project.commit("the workflow", edit=project.workflow)
+    told, five = told_by(project), {"repeat": "5"}
+    main = project.record(710, inputs=five, env={"FIXTURE_CRASH": "[2, 3]"})
+    report.check("3 of 5 runs on main have results: recorded", main.code == 0 and main.outputs["verdict"] == "recorded"
+                 and "no baseline for pull requests" not in main.summary, f"{main!r} {main.summary}")
+    second = project.commit("an unrelated change")
+    main = project.record(711, inputs=five, env={"FIXTURE_CRASH": "[1, 2, 3]"})
+    report.check("2 of 5 runs on main have results: red, and no baseline", main.code == 3
+                 and main.outputs["reasons"] == "few_results" and main.outputs["verdict"] == "blocked"
+                 and "Only 2 of 5 runs gave results, so this commit is no baseline" in main.summary
+                 and main.summary.count("few_results") == 1, f"{main!r} {main.summary}")
+    result, _, body = told(project.pull(prompt="b"), 712, five, {})
+    report.check("a pull request after it is compared with the 3 runs before", result.code == 0
+                 and result.outputs["baseline-commit"] == first and f"Only 2 of 5 runs gave results in [the check of "
+                 f"`main` at {second[:8]}](" in body, f"{result!r} {body}")
+    two = {"max-failed-runs": "2"}
+    result, _, body = told(project.pull(prompt="b", crash=[1, 2]), 713, {**five, **two}, two)
+    report.check("the same in a pull request, with max-failed-runs: 2: 3 runs a side can be compared", result.code == 0
+                 and "`max-failed-runs: 2`" in body, f"{result!r} {body}")
+    result, _, body = told(project.pull(prompt="b", crash=[1, 2, 3]), 714, {**five, **EVERY_OPTION}, EVERY_OPTION)
+    report.check("and 2 runs with results are red, with every option set", result.code == 3
+                 and "so this check is red" in body.split("\n", 1)[0], f"{result!r} {body}")
+
+
+def sent(report, venv):
+    """A release whose eval never ran: up to v2.1.4 max-failed-runs could publish one. Nothing is compared with it, and it
+    does not count as one that passed."""
+    project = pulls.Project(WORK, "sent", venv)
+    env, previous = {"MOCK_GH_IMMUTABLE_ON_PUBLISH": "true"}, {"baseline": "release"}
+
+    def tagged(tag, run_id, crash=False, project=project, **inputs):
+        h.sh(["git", "tag", tag], cwd=project.repo)
+        h.sh(["git", "push", "-q", f"file://{project.bare}", tag], cwd=project.repo)
+        github = project.push_event(run_id, ref=f"refs/tags/{tag}")
+        check = project.check(github, {**previous, **inputs}, {**env, "FIXTURE_CRASH": "1"} if crash else env)
+        return github, check, project.store(github).outputs.get("tip", "")
+    _, first, _ = tagged("v1.0.0", 720)
+    project.release("v1.0.0", 720)
+    project.commit("a change")
+    _, result, _ = tagged("v1.1.0", 721, True, **{"max-failed-runs": "5"})
+    report.check("a release check without results is red, though max-failed-runs would let it pass", first.code == 0
+                 and result.code == 3 and "no_results" in result.outputs["reasons"].split(), f"{first!r} {result!r}")
+    project.release("v1.1.0", 721)
+    project.commit("the workflow", edit=project.workflow)
+    github, result, tip = tagged("v1.2.0", 722)
+    said = "Nothing was compared with release `v1.1.0`: its receipt file has no usable results."
+    report.check("the next release is compared with the last one that has results, and the summary says so",
+                 result.code == 0 and result.outputs["baseline-tag"] == "v1.0.0" and said in result.summary,
+                 f"{result!r} {result.summary}")
+    release = project.job("attach", 722, 1, github, env).run("attach/action.yml", project.base,
+                                                             {"store-tip": tip, **pulls.OFF})
+    report.check("and attach finds the same baseline", release.code == 0, f"{release!r} {release.log[-900:]}")
+    project.keep("releases.json", project.kept("releases.json", [])[:2])
+    project.record(723)
+    result, _, body = told_by(project)(project.pull(prompt="b"), 724)
+    report.check("in a pull request the last release that has results is the anchor", result.code == 0 and (
+        gate_report(result)["anchor"] or {}).get("tag") == "v1.0.0" and said in body and said in result.summary,
+        f"{result!r} {body}")
+    # Without any other release the next one is the first.
+    alone = pulls.Project(WORK, "alone", venv)
+    tagged("v1.0.0", 730, True, alone)
+    alone.release("v1.0.0", 730)
+    alone.commit("a change")
+    _, result, _ = tagged("v1.1.0", 731, project=alone)
+    report.check("a release after only such ones is a first adoption, and the summary says why nothing was compared",
+                 result.code == 0 and result.outputs["verdict"] == "pass" and said.replace("v1.1.0", "v1.0.0")
+                 in result.summary, f"{result!r} {result.summary}")
+
+
 def many(report, venv):
     """A small drop that is spread over ten cases: 5 runs a side cannot tell it from noise, and 50 can."""
     project = pulls.Project(WORK, "many", venv)
@@ -1603,7 +1740,8 @@ def main():
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
              "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
-             "older": older, "empty": empty, "plain": plain, "many": many, "limit": limit}
+             "older": older, "empty": empty, "dead": dead, "partly": partly, "sent": sent, "plain": plain,
+             "many": many, "limit": limit}
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)
     return report.finish()

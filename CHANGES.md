@@ -8,6 +8,12 @@ Security:
 
 - The comment and the job summary change a few fixed sentences of TallyLock, for example to say how a branch gets a newer baseline. They looked for these sentences in the whole text, names of cases included. So a pull request could bring a case whose name holds such a sentence, and a link or a mention behind it. The name then left its code span, and the bot's comment showed that link or mention as if it were our own. Now every name is taken out before a word is changed. This was in v2.1.4 only.
 
+An eval that does not run:
+
+- A check whose eval gave no results at all is always red, whatever the options say. Until now `max-failed-runs: 5` could make one green in which all 5 runs had died, and our own comment advised that option.
+- A run on `main` that nothing can be compared with ends red, says why, and is no baseline. That is a run in which fewer than 3 runs of the eval gave results. Pull requests are compared with the nearest older run that has results, and the comment names the one that was passed over. Without any such run, the comment links to the run on `main` and says what to do: [A run of `main` without results](docs/BASELINES.md#a-run-of-main-without-results).
+- A release whose eval never ran is no baseline and no anchor. The one before it is used.
+
 ## v2.1.4
 
 - TallyLock 0.3.6. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.5.

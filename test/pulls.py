@@ -175,6 +175,20 @@ class Project:
                           "head_branch": run["head_branch"], "head_sha": run["head_sha"], **(record or {})}, **values})
         self.keep("artifacts.json", items)
 
+    def release(self, tag, run_id):
+        """A published release with the files that the check of a run left, whatever that check said."""
+        h.sh(["git", "push", "-q", f"file://{self.bare}", tag], cwd=self.repo)
+        releases, files = self.kept("releases.json", []), self.files_of(run_id)
+        number, made = len(releases) + 1, f"2026-12-02T00:00:{len(releases) + 1:02d}Z"
+        folder = self.gh/"assets"/str(number)
+        folder.mkdir(parents=True)
+        for name, data in files.items():
+            (folder/name).write_bytes(data)
+        self.keep("releases.json", [*releases, {
+            "id": number, "tag_name": tag, "name": tag, "draft": False, "prerelease": False, "created_at": made,
+            "published_at": made, "immutable": True, "html_url": f"https://example.invalid/releases/tag/{tag}",
+            "assets": [{"name": name} for name in files]}])
+
     # Jobs.
 
     def job(self, label, run_id, attempt, github, env=None, venv=None):
