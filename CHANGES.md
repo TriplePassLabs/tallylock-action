@@ -16,7 +16,7 @@ An eval that does not run:
 
 The baseline:
 
-- When `main` itself was already worse than the last release, a pull request that is no worse than `main` passes. Until now every pull request was red for it. The first line ends with "but still worse than release `v1.0.1`, as `main` already was", and the comment shows the numbers of all three, the cases that broke on `main`, and a link to what changed there since that release. [The anchor](docs/BASELINES.md#the-anchor) says what this costs.
+- When `main` itself was already worse than the last release, a pull request that is no worse than `main` passes. Until now such a pull request was red. The first line ends with "but still worse than release `v1.0.1`, as `main` already was", and the comment shows the numbers of all three, the cases that broke on `main`, and a link to what changed there since that release. [The anchor](docs/BASELINES.md#the-anchor) says what this costs.
 - When the artifact of main's newest run was deleted, or that run was run again and stopped, an older baseline counts, as before. Now the comment and the job summary link to the run that has finished without a receipt file.
 
 The comment:

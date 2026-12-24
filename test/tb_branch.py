@@ -1157,6 +1157,25 @@ def anchor(report, venv):
           and reasons(result).get("anchor_claim_worse") == "block" and found["anchor"]["tag"] == "v1.0.0")
     report.check("slow drift blocks against the last release", ok, f"{result!r} {reasons(result)}")
 
+    # When main itself is worse than the release, a pull request that is no worse than main is not the cause.
+    released, told = h.sh(["git", "rev-parse", "v1.0.0"], cwd=project.repo), told_by(project)
+    worse = project.commit("six cases break on main", fail=SIX)
+    project.record(412)
+    result, line, body = told(project.pull(edit=lambda: (project.repo/"notes.txt").write_text("on top of that\n")), 413)
+    page = f"{h.SERVER}/owner/demo/compare/{released}...{worse}"
+    report.check("main was worse than the release already: a pull request that changes nothing passes, and the first "
+                 "line says so", result.code == 0 and reasons(result).get("anchor_claim_worse") == "warn"
+                 and "blocked" not in line and body.startswith(
+                     "### TallyLock: no clear change, so this check is green, but still worse than release `v1.0.0`, "
+                     "as `main` already was\n"), f"{result!r} {reasons(result)} {line} {body}")
+    report.check("the comment has the numbers of all three and links to what changed on main since the release",
+                 "`main` was already worse than release `v1.0.0` before this pull request" in body
+                 and f"[what changed on `main` since commit {released[:8]}]({page})" in body, body)
+    result, line, body = told(project.pull(fail=[*SIX, *(f"case-{number}" for number in range(20, 26))]), 414)
+    report.check("one that is worse than main is red as always", result.code == 3 and result.outputs["reasons"].split()[
+        0] == "claim_worse" and body.startswith("### TallyLock: worse, so this check is red")
+        and "already was" not in body.split("\n")[0], f"{result!r} {reasons(result)} {body}")
+
     # A new lock on main: the last release cannot be compared, and that must not block every pull request.
     project.commit("a new lock", edit=lambda: project.make_lock("noise set, second"), fail=[])
     project.record(420)
@@ -1169,7 +1188,6 @@ def anchor(report, venv):
     result = project.check(project.pull_event(topic, 422), {"anchor-baseline": "release:v1.0.0"})
     report.check("the same release named in anchor-baseline blocks", result.code == 3
                  and "anchor_lock_changed" in reasons(result), f"{result!r} {reasons(result)}")
-
 
     # Nor can the next release be compared with it. When that one is out, it is the anchor.
     accept = {"on-lock-change": "accept"}
