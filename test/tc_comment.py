@@ -1635,7 +1635,8 @@ def first_lines(report, action):
     def shown(text, verdict, result):
         """What the comment's first line says about the check when the gate's first line is this one."""
         word, *said = action.gate_answer(text, "release")
-        return word, action.ending(word, verdict, result, *said)
+        line = f"{word}, {action.ending(word, verdict, result, *said[:3])}"
+        return word, action.last_words(line, verdict, result, said).removeprefix(f"{word}, ")
     colours, other = {"pass": ("passes", "is green"), "blocked": ("fails", "is red")}, " for another reason"
     # The gate's own link word stays: it knows whether its answer is the reason. The older ones left that open.
     for words, passes, fails, old_passes, old_fails in (
@@ -2330,6 +2331,23 @@ def base_words(report, action, state, data):
         report.check(f"main got worse: {what} says since when {'under the first line' if above else 'in the fold'}",
                      top[0] == f"### TallyLock: {first}" and (top[1] == said, said in fold) == (above, not above),
                      str((top, fold)))
+    # What limits the answer comes before the gate's last words, that new cases are not in the lock.
+    lock = "2 new cases are not in the lock"
+    for what, line, result, more, wanted in (
+            ("nothing", green[0], "success", {}, f"no clear change, so this check is green, but {lock}"),
+            ("an older run", green[0], "success", {"baseline": {**at, "behind": 1}}, "no clear change, so this check is "
+             f"green, but it was compared with an older run of `main`, and {lock}"),
+            ("an older run that got worse, and a changed check", green[0], "success", {
+                "baseline": {**at, "behind": 1, "state": "worse"}, "changed": ["the lock"]}, "no clear change, so this "
+             "check is green, but this pull request changes the check itself, and `main` itself got worse earlier, and "
+             f"{lock}"), ("broken cases", "no clear change overall, but 2 cases broke, and the check passes", "success",
+                          {"baseline": {**at, "behind": 1}}, "no clear change overall, but 2 cases broke, and this "
+                          f"check is green, and it was compared with an older run of `main`, and {lock}"),
+            ("a red check", green[0], "failure", {"baseline": {**at, "behind": 1}},
+             "no clear change, but this check is red, and it was compared with an older run of `main`")):
+        top, _ = shown(f"{line}, {'and' if ', but ' in line else 'but'} {lock}", result, **more)
+        report.check(f"new cases that are not in the lock stand last in the first line, behind {what}", top[0]
+                     == f"### TallyLock: {wanted}", top[0])
     # A later run of it counts.
     run = f"{page}/actions/runs/120"
     ended = (f"[The check of `main` at dddddddd]({run}) ended after this check had looked for its baseline. {{}}")

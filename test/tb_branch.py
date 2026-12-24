@@ -1344,6 +1344,17 @@ def told_by(project):
     return told
 
 
+def lock_block(results, own):
+    """What the comment has for a new lock: two commands with the version that ran, and the paragraph behind them."""
+    version = h.requirements()[-1].stem.removeprefix("tallylock-")
+    return (f"run your eval once, write a new lock with these commands, and commit it in this pull request:\n\n```sh\n"
+            f"pipx install --force 'tallylock=={version}'\ntallylock lock new --replace --profile "
+            f"'deepeval-test-run-v1' --cases-from '{results}' --name 'noise set' --pass-rule 'PASS_RULE_FILE' --out "
+            f"'evals/lock.json'\n```\n\nPut your own {own} The second command says which cases are gone and which are "
+            "new. Look at those that are gone: after a run that stopped halfway, a new lock would lose the rest. "
+            "Without pipx, `uv tool install` works as well, or `pip install` in a virtual environment.\n\n")
+
+
 def added(report, venv):
     """The README's "When your cases change", new cases: the old ones are compared at once."""
     project = pulls.Project(WORK, "added", venv)
@@ -1358,33 +1369,34 @@ def added(report, venv):
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(more))), 801)
     page = f"{h.SERVER}/owner/demo/actions/runs/801/attempts/1"
-    command = ("tallylock lock new --replace --profile 'deepeval-test-run-v1' --cases-from '{}' --name 'noise set' "
-               "--pass-rule 'PASS_RULE_FILE' --out 'evals/lock.json'")
-    paste = ("\n\nTo count the 2 cases that are not in the lock, run your eval once, write a new lock with this "
-             "command, and commit it in this pull request:\n\n```sh\n{}\n```\n\nPut your own {}\n\n")
+    paste, last = "\n\nTo count the 2 cases that are not in the lock, {}", "2 new cases are not in the lock"
     report.check("new cases and the old lock: the old cases are compared, and a warning counts the new ones",
                  result.code == 0 and line == "## TallyLock release check: passed, no clear change, but this pull "
                  "request may change the test itself."
                  and reasons(result).get("cases_not_locked") == "warn" and "with 30 cases each." in body
                  and "2 cases in the candidate's results are not in the lock, so they were not compared. To count "
-                 "them, write a new lock." in result.summary, f"{result!r} {result.summary} {body}")
+                 "them, write a new lock." in result.summary and body.startswith("### TallyLock: no clear change, so "
+                 f"this check is green, but this pull request may change the test itself, and {last}\n"),
+                 f"{result!r} {result.summary} {body}")
     report.check("and the comment says where their names are, and how to count them", "- Warning: 2 cases in the "
                  f"results are not in the lock, so they were not compared. [The log of this check]({page}) says which."
-                 "\n" in body and "case-31" in result.log and "case-32" in result.log and paste.format(command.format(
-                     "RESULTS_FILE"), "values in place of `RESULTS_FILE` and `PASS_RULE_FILE`.") in body,
+                 "\n" in body and "case-31" in result.log and "case-32" in result.log and paste.format(lock_block(
+                     "RESULTS_FILE", "values in place of `RESULTS_FILE` and `PASS_RULE_FILE`.")) in body,
                  f"{result.log[-1500:]} {body}")
     result, line, body = told(project.pull(edit=lambda: (names.write_text(json.dumps(more)), project.workflow(
         both_steps(f"import: {h.IMPORT}")))), 807)
     report.check("with a workflow file that shows both steps the command names the results file too", result.code == 0
-                 and paste.format(command.format(h.IMPORT.split(":")[1]), "value in place of `PASS_RULE_FILE`.")
-                 in body, f"{result!r} {body}")
+                 and paste.format(lock_block(h.IMPORT.split(":")[1], "value in place of `PASS_RULE_FILE`.")) in body
+                 and body.startswith("### TallyLock: no clear change, so this check is green, but this pull request "
+                                     f"changes the check itself, and {last}\n"), f"{result!r} {body}")
     result, line, body = told(project.pull(edit=lock), 802)
     report.check("new cases and a new lock: the old cases are compared at once, and the new ones are counted",
                  result.code == 0 and result.outputs["pass-rate"] == "not_worse"
                  and reasons(result).get("cases_added") == "note" and "lock_changed" not in reasons(result)
                  and line == "## TallyLock release check: passed, no clear change, but this pull request changes the "
                  "check itself."
-                 and "with 30 cases each." in body, f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
+                 and "with 30 cases each." in body and last not in body and "lock new" not in body,
+                 f"{result!r} {reasons(result)} {result.summary[:900]} {body}")
     result, line, body = told(project.pull(edit=lock, fail=SIX), 803)
     report.check("and a drop beside them is found", result.code == 3 and result.outputs["pass-rate"] == "worse"
                  and body.startswith("### TallyLock: worse, so this check is red, and this pull request changes the "
@@ -1420,13 +1432,16 @@ def removed(report, venv):
         project.make_lock()
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(before[:-6]))), 821)
-    ask = ("Were they taken out of the eval? Then write a new lock, but first check whether anything else got worse: a "
-           "new lock would hide it.")
     report.check("cases that the lock names and the results do not hold count as not passed, and are told from cases "
                  "that failed", result.code == 3 and result.outputs["pass-rate"] == "worse" and all(
                      text.count(f"6 cases have no result {when}. {ask}") == text.count(
-                         f"- `case-30`: no result {when}\n") == 1 for text, when in (
-                             (result.summary.replace("\\", ""), "in any candidate run"), (body, "now"))),
+                         f"- `case-30`: no result {when}\n") == 1 for text, when, ask in (
+                             (result.summary.replace("\\", ""), "in any candidate run", "Were they taken out of the "
+                              "eval? Then write a new lock, but first check whether anything else got worse: a new "
+                              "lock would hide it."),
+                             (body, "now", "Did you take them out on purpose? Then look first whether anything else "
+                              "got worse, because a new lock would hide that. After that, " + lock_block(
+                                  "RESULTS_FILE", "values in place of `RESULTS_FILE` and `PASS_RULE_FILE`.")))),
                  f"{result!r} {result.summary[:900]} {body}")
     ours = "and this pull request changes the check itself"
     changed = f"not compared, {ours}"

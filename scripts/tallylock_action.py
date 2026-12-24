@@ -4229,7 +4229,7 @@ def gate_answer(text, name):
     that line always has the name, and does not say whether the answer is the reason."""
     new = rf"{re.escape(named(name))}: ({ANSWER}?), (so|but|and) the check (?:passes|fails)( for another reason)?" + (
         r"(, (?:but|and) still worse than (?:the anchor|the older release|release [^\n]+?), as [^\n]+? already was)?"
-        r"(, (?:but|and) [0-9]+ new cases? (?:is|are) not in the lock)?\n")
+        r"(?:, (?:but|and) ([0-9]+ new cases? (?:is|are) not in the lock))?\n")
     old = rf"{re.escape(f'### TallyLock ({name})')}: ({ANSWER}?), check (?:passed|blocked)()()()()\n"
     found = re.match(new, text) or re.match(old, text)
     return found and found.groups()
@@ -4450,20 +4450,25 @@ def other_options(data):
 ENDED = {"success": "is green", "failure": "is red", "cancelled": "was cancelled", "skipped": "was skipped"}
 
 
-def ending(word, verdict, result, link="", other="", more="", uncounted=""):
+def ending(word, verdict, result, link="", other="", more=""):
     """What the first line says about the check. Only GitHub knows how its job ended, so this job's own answer is not
     enough to say it. "so": the answer is the reason. "but": it is not, or the two do not agree. "and" is always true.
-    link, other, more and uncounted: what tallylock gate wrote there itself. It counts when the check ended as this job
-    says."""
+    link, other and more: what tallylock gate wrote there itself. It counts when the check ended as this job says."""
     agree = (verdict, result) in (("pass", "success"), ("blocked", "failure"))
     if not (agree and link):
         good = "better|no clear change|a real (?:drop|rise)," if verdict == "pass" else "worse|the cost is not known"
         link = "so" if agree and re.match(good, word) else "but" if verdict == "pass" or result == "success" else "and"
-        other = more = uncounted = ""
+        other = more = ""
     if ", but " in word:
         link = "and"
-    return f"{link} this check {ENDED[result]}" + (other or "") + (more or "") + (
-        uncounted if uncounted and result == "success" else "")
+    return f"{link} this check {ENDED[result]}" + (other or "") + (more or "")
+
+
+def last_words(line, verdict, result, said):
+    """The first line with the last words of the gate's own: that new cases are not in the lock. They stay the last, and
+    they count when the check passed and this job says so too."""
+    found = said[3] if len(said) == 4 and (verdict, result) == ("pass", "success") else None
+    return f"{line}, {'and' if ', but ' in line else 'but'} {found}" if found else line
 
 
 def repair_first(baseline):
@@ -4710,9 +4715,10 @@ def answer_text(st, data):
     result, passed = inp["check_result"], inp["check_result"] == "success"
     first, second = first_looks(data, "below " if passed and by_gate else "")
     shown, alone = f"{base} has no usable results" if repair else word, repair or gone or bool(NO_NUMBERS.match(word))
-    line = f"{named(name)}: {shown}, {ending(word, verdict, result, *said)}" if not gone else (
+    line = f"{named(name)}: {shown}, {ending(word, verdict, result, *said[:3])}" if not gone else (
         f"{named(name)}: this check {ENDED[result]}, but its comparison cannot be shown here")
     top = [line] if alone else [*headline(line, word, seen, passed), *first, *(second if passed else [])]
+    top[0] = last_words(top[0], verdict, result, said)
     apart = other_options(data) if ran else ""
     if verdict == "pass" and not passed:
         verdict = "blocked"
