@@ -1056,17 +1056,16 @@ def readme(report, venv):
     # "When your cases change": its commands as they are written, and what it quotes.
     part = cases.split("## When your cases change\n")[1].split("\n## ")[0]
     commands = [shlex.split(line) for line in re.search(r"```sh\n(.*?)```", part, re.S).group(1).splitlines()]
-    report.check("the section on changed cases deletes the old lock and gives the options of the first one",
-                 commands == [["rm", "evals/lock.json"], ["python", "evals/run_eval.py"], shlex.split(lock_command)],
-                 str(commands))
+    first = shlex.split(lock_command)
+    report.check("the section on changed cases writes over the old lock, with the options of the first one", commands
+                 == [["python", "evals/run_eval.py"], [*first[:3], "--replace", *first[3:]]], str(commands))
     names = project.repo/"evals"/"names.json"
     before = json.loads(names.read_text())
 
     def renew(now):
         names.write_text(json.dumps(now))
-        h.sh(commands[0], cwd=project.repo)
-        h.sh(["python3", *commands[1][1:], "--seed", "2", "--cases"], cwd=project.repo)
-        h.sh([venv/"bin"/"tallylock", *commands[2][1:]], cwd=project.repo)
+        h.sh(["python3", *commands[0][1:], "--seed", "2", "--cases"], cwd=project.repo)
+        h.sh([venv/"bin"/"tallylock", *commands[1][1:]], cwd=project.repo)
     for run_id, case, now, code, said, more in (
             (620, "added", [*before, "case-31"], 0, "but this pull request changes the check itself",
              "with 30 cases each"),
@@ -1097,15 +1096,20 @@ def readme(report, venv):
     report.check("a reader with another key changes one name in it, and is told so", step.count("OPENAI_API_KEY") == 1
                  and "          KEY: ${{ secrets.OPENAI_API_KEY }}\n" in step and "with the name of your key" in part,
                  part)
-    for run_id, case, values, word in ((630, "writes no results", {"crash": True}, "not enough runs"),
-                                       (631, "calls every case failed", {"fail": before}, "worse")):
+    why = "This pull request comes from a fork, and GitHub gives such a run no secrets unless the repository allows it."
+    for run_id, case, values, word, told in (
+            (630, "writes no results", {"crash": True}, "no results from any of the 5 runs", True),
+            (631, "calls every case failed", {"fail": before}, "worse", False),
+            (632, "calls every case an error", {"no_answer": before}, "every case ended in an error in all 5 runs",
+             True)):
         event = project.pull_event(project.pull(**values), run_id, fork=True)
         result, answer = project.check(event, inputs), project.comment(event, given["/comment"])
         report.check(f"a fork's eval that {case}: both job summaries say what the section says", f'"{word}"' in part
                      and result.code == 3 and result.summary.startswith(
-                         f"## TallyLock release check: blocked, {word}.") and answer.code == 0
-                     and f"### TallyLock: {word}, so this check is red\n" in answer.summary
-                     and "comes from a fork" in answer.summary, f"{result!r} {result.summary[:900]} {answer.summary}")
+                         f"## TallyLock release check: blocked, {word.replace('5 runs', '5 candidate runs')}.")
+                     and answer.code == 0 and f"### TallyLock: {word}, so this check is red\n" in answer.summary
+                     and (why in answer.summary) is told and "comes from a fork" in answer.summary,
+                     f"{result!r} {result.summary[:900]} {answer.summary}")
 
     # How many runs a small set needs, when no case is flaky.
     said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "
@@ -1463,14 +1467,18 @@ def first_lines(report, action):
     page = document("COMMENT.md")
     red = page.split("\nThe check is red:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
     green = page.split("\nThe check is green:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
-    reds, greens = [*worse, others[0], *others[2:4], "no answer"], [*good[:3], *others[4:6]]
+    reds = [*worse, others[0], *others[2:4], "no answer", "no results from any of the 5 runs",
+            "only 2 of the 5 runs gave results", "most results are errors (48 of 80)", "`main` has no usable results"]
+    greens = [*good[:3], *others[4:6], "nothing to compare with yet"]
     parts = ["this pull request changes the check itself", "this pull request may change the test itself",
              "the test itself may have changed since the baseline", *(doubt[2:] for doubt in action.DOUBTS.values()),
              "started by hand", "commits older than the base",
              "but this check is red for another reason", "but this check is green", "looser than the default",
              "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
-             "days before the new ones", "that runs this check records a newer baseline", "github's label \"bot\""]
+             "days before the new ones", "that runs this check records a newer baseline", "github's label \"bot\"",
+             "every case ended in an error", "no case passed or failed", "\"5 runs before\"",
+             "but still worse than release `v1.0.1`, as `main` already was", "and this comment step did not"]
     missing = [part for part in parts if part not in page.lower()] + [
         word for words, lines in ((reds, red), (greens, green)) for word in words
         if sum(line.startswith((f"- **{word}**:", f"- **{word}** (")) for line in lines) != 1]
@@ -1724,7 +1732,8 @@ def whole_comment(report, action, state, data):
                  found == RED + END.format(CODE), found)
     for case, more, first, said in (
             ("nothing to compare", {"verdict": None, **files, "lost": []}, "no answer, and this check is red",
-             "The check left no receipt file for this commit, so there is nothing to compare. See the check's log."),
+             "The check left no receipt file for this commit, so there is nothing to compare. Open [the log of this "
+             "check](https://github.com/owner/demo/actions/runs/500/attempts/1)."),
             ("a comment job that failed", {"code": 5, **files, "lost": []}, "no answer, and this check is red",
              "The comment job could not decide. See its log."),
             ("a comment job that failed before it knew the base commit", {"code": 5, "base": None, "baseline": None},

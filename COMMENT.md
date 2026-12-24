@@ -8,16 +8,17 @@ This project tests its AI with an eval, a fixed set of cases. A check ran that e
 
 **Green: this check found no loss that it is set to stop.** The first line says what it found. When it goes on with "but", read that first. Review the change as always.
 
-Red stops the merge only if this repository requires the check. If it does not, the decision is yours.
+Red stops the merge only if this repository requires the check. Otherwise the decision is yours.
 
 ## What to do next
 
-- **worse**: the results got worse by more than chance explains. If single cases broke, the comment names them. Find the cause in what changed, and push a fix.
+- **worse**: the results got worse by more than chance explains. The comment names the cases that broke. Find the cause in what changed, and push a fix.
 - **no clear change**: nothing stands out. A small drop can still hide, and the comment says how small. Merge if you can live with that.
-- **better**: something improved by more than chance explains, and no average got worse by more than this project allows. Single cases can still break. The first line then says so, and the comment names them.
+- **better**: something improved by more than chance explains. Single cases can still break, and the first line then says so.
+- **no results**, **only 2 of the 5 runs gave results**, **most results are errors** or **no answer**: the eval or a job stopped early, or the eval got no answers. Open the log that the comment names. Repair what is wrong there and push again. After an outage, run the check again.
 - **not enough runs**: the check was too weak to tell. That does not mean that something got worse. Whoever looks after the check can raise the number of runs, or add cases.
-- **not compared**: there was nothing to compare with, or the set of cases itself changed. The comment says which, and what to do.
-- **no answer**: a job stopped before it had a result. Open the log that the comment names, then run it again.
+- **not compared**: there was nothing to compare with, or the set of cases itself changed. The comment says what to do.
+- **nothing to compare with yet**: the check is new here. The comment says how the cases did.
 
 With the usual setup, every new commit runs the check again, and the comment changes in place. It keeps count of earlier red answers.
 
@@ -28,13 +29,13 @@ An AI does not answer the same way each time. The same version can pass 97 of 10
 ## What the comment cannot see
 
 - A small drop that is spread over many cases.
-- Whether the cases are good, and whether they cover what changed here.
-- Whether the test itself got easier. The check runs this pull request's own code. The first line says when a file changed that can be a part of the test, but not every such file is seen.
+- Whether the cases are good and cover what changed here.
+- Whether the test itself got easier. The first line says when a file changed that can be a part of the test, but not every such file is seen.
 - Whether the numbers are true. They are what the eval reported.
 
 ## Look at the runs yourself
 
-Every run is in a receipt file. The comment says where it is, mostly under the line that starts with "More". Open the file on [the check page](https://triplepasslabs.com/tallylock/verify/). It shows each run and says whether the file still fits together. The page uploads nothing.
+Every run is in a receipt file, and the comment says where. Open it on [the check page](https://triplepasslabs.com/tallylock/verify/), which shows each run and uploads nothing.
 
 <details><summary>Every first line, and whether it is red or green</summary>
 
@@ -43,13 +44,18 @@ The check is red:
 - **worse**: noise does not explain the loss. The comment lists the cases that broke, or else those that passed less often.
 - **worse than the anchor**: no worse than the base branch, but worse than the last release. Small steps have added up.
 - **it may be worse** (or "than the anchor"): it looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`).
+- **no results from any of the 5 runs**: the eval ended without results every time. The comment says what was wrong, and no option lets this pass. "5 runs before" are those of the base branch.
+- **only 2 of the 5 runs gave results**: the others failed, and an answer needs at least 3 runs on each side.
+- **most results are errors (48 of 80)**: the eval ran, but it got no answer or no score for more than half of all results. No option lets this pass. "Missing" means that the eval left cases out. The line can also say "every case ended in an error" or "no case passed or failed".
+- **`main` has no usable results**: the pull request has results, but the base branch has none to compare them with. Its last run ended like one of the three above. The comment says what to do.
 - **not enough runs**: this check might not have noticed if cases had broken outright. An option can let it pass.
 - **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.
-- **not compared**: there was nothing to compare with, and the comment says why. It is green where the check is new, and with `on-lock-change: accept`.
+- **not compared**: there was nothing to compare with, and the comment says why. It is green when an option allows that, such as `on-lock-change` or `on-no-baseline`, and in a first check with a TallyLock before 0.3.7.
 - **no answer**: the check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open. It is green when only the comment has no answer.
 
 The check is green:
 
+- **nothing to compare with yet**: a first check. When the workflow runs on the base branch, that run records the baseline for the pull requests after it.
 - **no clear change**: no loss beyond noise. If the numbers went down a little, the comment says so.
 - **better**: something got better by more than noise explains, and no average got worse by more than this project allows.
 - **better** or **no clear change** "overall, but 3 cases broke": the average did not fall, but these cases passed in every run before and fail in every run now. "No result" or "only errors": no run now has an answer for them.
@@ -71,22 +77,24 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 - "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
 - "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
 - "started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
-- "3 commits older than the base": the newer commits of the base branch have no recorded runs yet.
+- "3 commits older than the base": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared. In the second case the comment says so.
+- "but still worse than release `v1.0.1`, as `main` already was": the base branch had got worse than the last release before this pull request came. So that is no reason to stop this one. The comment names the cases that broke there, and links to what changed there since that release. Somebody should look for the cause, because every later pull request is compared with the lower level.
 - A word in brackets, as in "TallyLock (safety)", is the name of the check. A project can have more than one.
 
 </details>
 
-<details><summary>Three more lines of the comment</summary>
+<details><summary>Four more lines of the comment</summary>
 
 - "The baseline's runs were timestamped 45 days before the new ones": in that time something outside the code may have changed, such as the model behind an API. So a loss need not come from this pull request. The next push to the base branch that runs this check records a newer baseline. Update the pull request after that, with "Update branch" or a new commit. Then both sides are from about the same time. A scheduled run on the same commit can be enough too: run this check again after it. But when that run got worse itself, the older one can stay the baseline.
 - "No file matches `evals/judge.py` of the input check-files": this project's list of test files names something that is not there, perhaps because it has a new name. A change of the right file may not show then, so somebody should correct that list.
 - "This pull request changes `prompts/new.json`, which the check's command names: look at that change": the file stands in the command that starts the eval. It can be what is tested, such as a prompt, or something that decides the numbers, such as a list of cases.
+- "The check ran with `max-failed-runs: 1`, and this comment step did not": the two steps of the workflow have different options, so their answers can differ. Give both the same ones.
 
 </details>
 
 <details><summary>How the comment keeps count</summary>
 
-There is one comment for each check, and every new answer replaces the last one. It answers only for the commit that it names. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One more line counts the answers for earlier commits. So neither a new run nor a new commit hides a red answer. If somebody else edits the comment, it says so from then on.
+There is one comment for each check, and every new answer replaces the last one. It answers only for the commit that it names. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One more line counts all earlier checks of the pull request, and how many of them were red. So neither a new run nor a new commit hides a red answer. If somebody else edits the comment, it says so from then on.
 
 A line "Looser than the default" lists options that let more through than usual. [The list of inputs](docs/INPUTS.md#inputs-of-the-check) explains each of them.
 

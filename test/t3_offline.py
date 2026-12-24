@@ -117,6 +117,10 @@ def main():
     result = job("classic-record", tag="v0.2.0", inputs=classic)
     report.check("classic plan in record mode", result.code == 0 and result.outputs.get("verdict") == "recorded",
                  repr(result))
+    result = job("classic-dead", tag="v0.2.0", inputs={**classic, "command": '["python3", "-c", "raise SystemExit(1)"]'})
+    kept = [path.name for path in (WORK/"artifacts-classic-dead"/"tallylock-release").glob("*")]
+    report.check("record mode without results: exit 3, and both files are kept as evidence", result.code == 3
+                 and result.outputs.get("reasons") == "no_results" and len(kept) == 2, f"{result!r} {kept}")
 
     result = job("classic-gate", tag="v0.2.0", inputs={**classic, "mode": "gate"})
     ok = (result.code == 2 and result.outputs.get("verdict") == "error"

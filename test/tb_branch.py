@@ -1519,7 +1519,8 @@ def empty(report, venv):
 
 
 EVERY_OPTION = {"on-no-baseline": "pass", "max-failed-runs": "5", "on-lock-change": "accept", "on-unclear": "warn",
-                "on-tolerance-widen": "accept", "min-detectable": "0.5", "allow-dirty": "true"}
+                "on-tolerance-widen": "accept", "min-detectable": "0.5", "allow-dirty": "true",
+                "allow-unknown": "pass_rate,cost,interventions"}
 NO_RUN = "### TallyLock: `main` has no usable results, so this check is red"
 
 

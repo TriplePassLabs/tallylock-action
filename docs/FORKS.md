@@ -4,7 +4,7 @@ A pull request from a fork gets a read-only token and no secrets. An eval that n
 
 ## When your eval needs a key
 
-Such an eval cannot run in a pull request from a fork. The check is red, and its job summary says "not enough runs", or "worse" when your eval counts a case without an answer as failed. Put this step before the check, with the name of your key, and it says the real reason:
+Such an eval cannot run in a pull request from a fork. The check is red, and the comment job's summary says why: "no results from any of the 5 runs", or "every case ended in an error in all 5 runs", and that the pull request comes from a fork. But an eval that counts a case without an answer as failed gives "worse", and that is not true. So put this step before the check, with the name of your key. It stops at once and says the real reason:
 
 ```yaml
       - name: Stop when there is no key
@@ -32,4 +32,4 @@ A fork can change the workflow file in its own pull request, and then the check 
 
 ## Dependabot
 
-Dependabot's runs get no Actions secrets either. Add the key as a Dependabot secret, or push the change yourself the same way.
+A run that Dependabot started gets no Actions secrets either, only the ones that are set for Dependabot. Add the key there (Settings, "Secrets and variables", "Dependabot"), or push the change yourself the same way.

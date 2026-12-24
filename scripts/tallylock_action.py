@@ -2790,11 +2790,12 @@ def action_verdict(raw, blocks, summary, data, own=None):
             code = held[int(match.group(1))].strip("`")
             if code not in warned:
                 return match.group()
-            raised[code] = re.sub(HELD, lambda item: held[int(item.group(1))], match.group(2))
+            raised.setdefault(code, []).append(re.sub(HELD, lambda item: held[int(item.group(1))], match.group(2)))
             return ""
         text = reworded(text, lambda words, held: re.sub(r"\n{3,}", "\n\n", WARNED.sub(
             lambda match: cut(match, held), words)))
-        lines = "".join(f"- Blocked: `{code}`. {raised.get(code) or SENTENCES[code]}\n" for code in blocks)
+        lines = "".join(f"- Blocked: `{code}`. {said}\n" for code in blocks for said in raised.get(code) or [
+            SENTENCES[code]])
         if gate != "blocked":
             text = PASS_HEADING.sub(lambda _: f"{BLOCKED_HEADING}\n\n{lines}".rstrip(), text, count=1)
         elif text:
@@ -3909,7 +3910,8 @@ def answer_text(st, data):
     elif verdict is None or data.get("code"):
         verdict, word = "error", "no answer"
         body = "The comment job could not decide. See its log." if data.get("code") else (
-            "The check left no receipt file for this commit, so there is nothing to compare. See the check's log.")
+            "The check left no receipt file for this commit, so there is nothing to compare. Open "
+            f"{linked('the log of this check', data.get('log') or run_url())}.")
     else:
         ran, text = True, path.read_text(encoding="utf-8")
         body, first = text.partition("\n")[2], gate_answer(text, name)
