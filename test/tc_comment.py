@@ -1216,7 +1216,9 @@ def newcomer(report, venv):
     given["lock"] = "lock.json"
     project.commit("the lock at the top", edit=lambda: (repo/"evals"/"lock.json").rename(repo/"lock.json"))
     first = project.record(644, inputs=given)
-    event = project.pull_event(project.pull(edit=lambda: (repo/"evals"/"names.txt").write_text("case-01\n")), 645)
+    names = (repo/"evals"/"names.txt").read_text().splitlines(keepends=True)
+    event = project.pull_event(project.pull(edit=lambda: (repo/"evals"/"names.txt").write_text(
+        "".join(name for name in names if name.strip() not in SIX))), 645)
     result = project.check(event, given)
     project.comment(event, {"lock": given["lock"]})
     body = visible(project.comments()[-1]["body"])
