@@ -2906,18 +2906,19 @@ def base_words(report, action, state, data):
         for line in ("The lock changed since the baseline (1 case is gone), so nothing was compared.",
                      "The candidate has a lock and the baseline has none, so nothing was compared.",
                      "The baseline has a lock and the candidate has none, so nothing was compared."):
-            for later in (["ended", "d" * 40, 120], ["going", "d" * 40, 120], ["newest", "d" * 40, 120], None):
+            for later, rest in itertools.product((["ended", "d" * 40, 120], ["going", "d" * 40, 120], [
+                    "newest", "d" * 40, 120], None), (accepts, "")):
                 top, _ = shown("not compared, so the check fails", "failure", blocks=["baseline_old_lock"], later=later,
-                               text=GATE_TEXT.replace("The pass rate fell.", f"- {label}{line}{accepts}"))
+                               text=GATE_TEXT.replace("The pass rate fell.", f"- {label}{line}{rest}"))
                 said = label.replace("Warning", "Fails the check") if later else label
                 report.check(f"an old lock on main, {label}{line[:18]}, with {(later or ['no later run'])[0]}: what "
                              "fails the check stands there once", top.count(old) == (not later) and
                              top.count(f"- {said}{line}") == 1 and accepts not in "".join(top), str(top))
     for what, line in (("another release", "The lock changed since release `v1.0.0`, so nothing was compared with it."),
                        ("the anchor's line of an older version", "`anchor_lock_changed`. The lock changed since the "
-                        "baseline, so nothing was compared."), ("a case with that name",
-                                                                "`x`\n- `The lock changed since the baseline, so "
-                                                                "nothing was compared.`"), ("none", "More.")):
+                        "baseline (its name), so nothing was compared."), (
+                            "a case with that name", "`x`\n- `Warning: The lock changed since the baseline (its name), "
+                                                     "so nothing was compared.`"), ("none", "More.")):
         top, _ = shown("not compared, so the check fails", "failure", blocks=["baseline_old_lock"], later=[
             "ended", "d" * 40, 120], text=GATE_TEXT.replace("The pass rate fell.", f"- Warning: {line}"))
         report.check(f"an old lock on main and no line of the gate about it, but {what}: the long sentence stays",
