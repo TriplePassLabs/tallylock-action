@@ -454,7 +454,7 @@ def order(report, venv):
     report.check("a manual run at will that got worse does not take the place of the push", at
                  == (110, 1, "push", "unknown") and result.code == 3 and "claim_worse" in reasons(result)
                  and gate_report(by_hand)["action"]["branch_state"] == {
-                     "state": "worse", "commit": tip, "broke": SIX[:5], "more": 1},
+                     "state": "worse", "commit": tip, "broke": SIX, "more": 0},
                  f"{result!r} {at} {line} {gate_report(by_hand)['action']}")
     project.record(151, event="workflow_dispatch")
     result, at, line = used(161)
@@ -803,8 +803,17 @@ def race(report, venv):
         else:
             report.check(f"{what}the check stops when it cannot be read", result.code == 5 and not run
                          and "Could not download a receipt file from a release." in result.log, shown)
+    # Somebody deletes that run during an eval. The release is there from the first look, and nothing is compared.
     project.keep("faults.json", [])
-    project.forget(1421)
+    project.commit("a commit without a run")
+    project.keep("later.json", {"path": "actions/runs/1427", "asked": 2, "runs": {}, "artifacts": []})
+    result = project.check(project.pull_event(project.pull(prompt="b"), 1427))
+    found = gate_report(result)
+    report.check("main's only run is deleted during the eval: nothing is compared, not the release either",
+                 result.code == 3 and result.outputs["reasons"] == "branch_baseline_not_found"
+                 and found["anchor"] is None and found["context"]["anchor_tag"] is None
+                 and any("Look again" in name for name, _ in result.steps),
+                 f"{result!r} {found['anchor']} {found['context']}")
     result = project.check(project.pull_event(change, 1426), named)
     report.check("no run of main at all: the summary says that the named release was not compared", result.code == 3
                  and result.outputs["reasons"] == "branch_baseline_not_found" and alone in result.summary,

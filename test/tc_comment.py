@@ -499,7 +499,7 @@ def review(report, venv):
                  "sides may not have had the same test.", body)
     kept = json.loads(project.files_of(520)["tallylock-release-gate.json"])["action"]["branch_state"]
     report.check("what broke with that push is in its report, and the comment names five of the six cases and links to "
-                 "the commit", kept == {"state": "worse", "commit": first, "broke": SIX[:5], "more": 1} and parts[3]
+                 "the commit", kept == {"state": "worse", "commit": first, "broke": SIX, "more": 0} and parts[3]
                  == f"`main` got worse with [{worse[:8]}](https://github.invalid/owner/demo/commit/{worse}): "
                  f"{', '.join(f'`{name}`' for name in SIX[:5])} and 1 more case broke there.", f"{kept} {body}")
     # As many cases break as are mended: the gate's longer first line stays whole, in the comment and the summary.
@@ -750,7 +750,7 @@ def own_states(report, action):
                      found == {"state": state, "commit": commit}
                      and ("new_lock" in kept) == (older == "lock" and not same), f"{found} {kept}")
     # The names of what broke there, for the comments after it.
-    names = [f"case-{number}" for number in range(9)]
+    names = [f"case-{number}" for number in range(50)]
 
     def report_of(count=2, sure=True, worse=("pass_rate",), code="claim_worse", none=0, **side):
         return {"claims": {claim: "worse" if claim in worse else "not_worse" for claim in action.CLAIMS},
@@ -763,7 +763,8 @@ def own_states(report, action):
     for what, older, same, wanted in (
             ("two cases", report_of(), None, two_names),
             ("five cases", report_of(5), None, {"broke": names[:5], "more": 0}),
-            ("nine cases", report_of(9), None, {"broke": names[:5], "more": 4}),
+            ("nine cases", report_of(9), None, {"broke": names[:9], "more": 0}),
+            ("sixty cases, of which the gate names fifty", report_of(60), None, {"broke": names[:50], "more": 10}),
             ("cases that chance can explain", report_of(sure=False), None, {}),
             ("two cases, and errors", report_of(errors=1, missing=0), None, {}),
             ("two cases, and results that are missing", report_of(errors=0, missing=1), None, {}),
@@ -785,16 +786,25 @@ def own_states(report, action):
                                        "candidate": one}, {})
     report.check("one that did not leaves none", found == {"state": "fine", "commit": one}, str(found))
     # What broke in an earlier run stays, as long as it passes in no run of the newest one either.
-    three, was, long = "c" * 40, "d" * 40, [f"long-{number}" for number in range(5)]
-    for what, before, never, wanted in (
-            ("what the run before broke", {"state": "worse", "against": was, "broke": ["a", "b", "c"]}, [
+    three, was, long = "c" * 40, "d" * 40, [f"long-{number}" for number in range(50)]
+    for what, before, never, wanted, *more in (
+            ("what the run before broke", {"state": "worse", "against": was, "broke": ["a", "b", "c"], "more": 0}, [
                 "x", "c", "a"], [[one, was, ["a", "c"]]]),
+            ("more broke than a report names", {"state": "worse", "against": was, "broke": ["a", "b"], "more": 1}, [
+                "a"], [[one, was, ["a"]]], True),
+            ("there were more before that", {"since": [[three, was, ["a", "b"]]], "since_more": True}, ["b"], [
+                [three, was, ["b"]]], True),
+            ("more of this run got worse than its report names", {"broke": ["a"], "more": 1, "since": [
+                [three, was, ["b"]]]}, ["b"], [[three, was, ["b"]]]),
+            ("more never passed than a report names", {"since": [[three, was, ["a", "b"]]]}, [*long[:49], "a"], [
+                [three, was, ["a"]]], True, 1),
+            ("none of those that a report names", {"since": [[three, was, ["a", "b"]]]}, long, [], False, 1),
             ("what it kept itself", {"since": [[three, was, ["a", "b"]]]}, ["b"], [[three, was, ["b"]]]),
             ("both, the newer first", {"state": "worse", "against": three, "broke": ["c"], "since": [
                 [three, was, ["a", "b"]]]}, ["a", "b", "c"], [[one, three, ["c"]], [three, was, ["a", "b"]]]),
-            ("five names in all", {"state": "worse", "against": three, "broke": long[:4], "since": [
+            ("fifty names in all", {"state": "worse", "against": three, "broke": long[:49], "since": [
                 [three, was, ["a", "b"]], [was, two, ["d"]]]}, [*long, "a", "b", "d"], [
-                    [one, three, long[:4]], [three, was, ["a"]]]),
+                    [one, three, long[:49]], [three, was, ["a"]]]),
             ("all pass again", {"state": "worse", "against": was, "broke": ["a"], "since": [[three, was, ["b"]]]}, [
                 "x"], []),
             ("a report without such names", {"state": "worse", "against": was, "broke": ["a"]}, None, []),
@@ -802,12 +812,13 @@ def own_states(report, action):
             ("a run that was worse than another one of its commit", {"state": "worse", "against": one, "broke": ["a"]},
              ["a"], []),
             ("a run that broke nothing by name", {"state": "worse", "against": was}, ["a"], [])):
-        says = {**fine, **({"never_passed": {"count": len(never), "cases": never}} if never is not None else {})}
+        says = {**fine, **({"never_passed": {"cases": never, "left_out": len(more[1:])}} if never is not None else {})}
         found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": [
             {"kind": "branch", "commit": one, "state": "fine", "against": None, "says": says, **before}, None],
             "tallylock": "", "receipt": "", "candidate": two}, {})
         report.check(f"what broke earlier and still does not pass: {what}", found == {
-            "state": "fine", "commit": one, **({"since": wanted} if wanted else {})}, str(found))
+            "state": "fine", "commit": one, **({"since": wanted} if wanted else {}), **(
+                {"since_more": True} if more and more[0] else {})}, str(found))
     same = {"kind": "branch", "commit": two, "state": "fine", "says": {**fine, "never_passed": {"cases": ["a"]}},
             "since": [[three, was, ["a"]]]}
     found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": [
@@ -817,20 +828,25 @@ def own_states(report, action):
     action.gate_run = gate_run
     # They come back from an artifact, so only what has that form is taken.
     entry = ["c" * 40, "d" * 64, ["a", "b"]]
-    for since, right in (([entry], True), ([entry] * 5, True), ([entry] * 6, False), ("x", False), ({}, False), (
+    for since, right in (([entry], True), ([entry] * 25, True), ([entry] * 26, False), ("x", False), ({}, False), (
             [entry[:2]], False), ([[*entry, 1]], False), ([["c" * 39, *entry[1:]]], False), (
                 [[int("1" * 40), *entry[1:]]], False), ([[entry[0], None, entry[2]]], False), (
-                    [[*entry[:2], []]], False), ([[*entry[:2], list("abcdef")]], False), ([[*entry[:2], [1]]], False), (
-                        [[*entry[:2], "ab"]], False), ([entry, None], False)):
+                    [[*entry[:2], []]], False), ([[*entry[:2], ["a"] * 50]], True), (
+                        [[*entry[:2], ["a"] * 51]], False), (
+                        [[*entry[:2], [1]]], False), ([[*entry[:2], "ab"]], False), ([entry, None], False), (
+                            [[*entry[:2], ["é" * 64]]], True), ([[*entry[:2], ["é" * 64 + "x"]]], False), (
+                                [[*entry[:2], ["\ud800"]]], False), ([[*entry[:2], [""]]], False)):
         found = action.said_broken({"since": since, "only_cost": True})
         report.check(f"what broke earlier, as a report has it: {json.dumps(since)[:80]}", found == {
             "only_cost": True, **({"since": since} if right else {})}, str(found))
-    good = {"broke": ["a", "b"], "more": 3, "only_cost": True, "test_changed": True}
+    marks = {"only_cost": True, "test_changed": True, "since_more": True}
+    good = {"broke": ["a", "b"], "more": 3, **marks}
     for said, wanted in ((good, good), ({}, {}), ({"broke": ["a"], "more": 0}, {"broke": ["a"], "more": 0}), *(
-            ({**good, **bad}, {"only_cost": True, "test_changed": True}) for bad in (
-                {"broke": []}, {"broke": list("abcdef")}, {"broke": "ab"}, {"broke": ["a", 1]}, {"broke": None},
+            ({**good, **bad}, marks) for bad in (
+                {"broke": []}, {"broke": ["a"] * 51}, {"broke": "ab"}, {"broke": ["a", 1]}, {"broke": None},
+                {"broke": ["a" * 129]}, {"broke": ["a", ""]}, {"broke": ["\udfff"]},
                 {"more": -1}, {"more": True}, {"more": "3"}, {"more": 10 ** 6}, {"more": None})), *(
-            ({key: bad}, {}) for key in ("only_cost", "test_changed") for bad in (1, "yes", False, None))):
+            ({key: bad}, {}) for key in marks for bad in (1, "yes", False, None))):
         found = action.said_broken(said)
         report.check(f"what broke, as a report has it: {json.dumps(said)}", found == wanted, str(found))
     order = [("push", 1, "fine", None), ("schedule", 1, "unknown", None), ("push", 2, "fine", None),
@@ -853,6 +869,7 @@ def stays_broken(report, venv):
     link = f"[{worse[:8]}](https://github.invalid/owner/demo/commit/{worse})"
     good, two = "### TallyLock: no clear change, so this check is green", (
         "`case-10` and `case-11` broke there and still do not pass")
+    old = None
     for run_id, message, model, left, wanted in (
             (562, "one of them is repaired", {"fail": SIX[:2]}, SIX[:2], two),
             (564, "something else is merged", {"flaky": ["case-20"]}, SIX[:2], two),
@@ -862,7 +879,8 @@ def stays_broken(report, venv):
         project.commit(message, **model)
         project.record(run_id)
         kept = json.loads(project.files_of(run_id)["tallylock-release-gate.json"])["action"]["branch_state"]
-        event = project.pull_event(project.pull(prompt=message), run_id + 1)
+        topic = project.pull(prompt=message)
+        event = project.pull_event(topic, run_id + 1)
         check, result = project.check(event), project.comment(event)
         parts = visible(project.comments()[-1]["body"]).split("\n\n")
         report.check(f"main broke three cases, and then {message}: its run keeps {left}, and the comment says it",
@@ -871,6 +889,14 @@ def stays_broken(report, venv):
                              f"{good}, but `main` itself got worse earlier", f"`main` got worse with {link}: {wanted}."]
                          if left else parts[0] == good and "broke there" not in "".join(parts)),
                      f"{kept} {check!r} {result!r} {parts}")
+        old = topic if left else old
+    project.head(old)
+    event = project.pull_event(old, 572)
+    project.check(event), project.comment(event)
+    body = visible(project.comments()[-1]["body"])
+    report.check("a pull request on top of a commit in which one is broken is sent to the newest one", "still does not "
+                 "pass" in body and "To be compared with [the newest `main`](https://github.invalid/owner/demo/actions/"
+                 "runs/568), bring your branch up to date (merge `main` into it)." in body, body)
 
 
 def disagree(report, venv):
@@ -2210,15 +2236,21 @@ def two_files(report, action):
         "calls": ("", "./.github/workflows/same.yml"), "calls one without it": ("", "./.github/workflows/a.yaml"),
         "calls another": ("", "'acme/shared/.github/workflows/check.yml@v1'"),
         "calls none": ("steps:\n    - ", "actions/checkout@v7\n# uses: ./.github/workflows/same.yml"),
+        "from elsewhere": ("steps:\n    - ", '"acme/shared/check@v1"'),
+        "of GitHub": ("steps:\n    - ", "Actions/checkout@v7\n    - uses: github/codeql-action/init@v4\n    - uses: "
+                      f"docker://alpine:3.21\n    - uses: {ours}\n      with:\n        name: x\n    - uses: "
+                      "\"TriplePassLabs/tallylock-action/comment@v2\"\n      with:\n        name: x"),
+        "both": ("steps:\n    - ", f"acme/x@v1\n    - uses: {ours}\n      with:\n        name: release"),
+        "on one line": ("steps:\n    - ", f"actions/checkout@v7\n    - {{uses: {ours}, with: {{name: release}}}}"),
         **{name: ("steps:\n    - ", f"./tools/{name} # ours") for name in (
-            "check", "any", "flat", "setup", "outer", "loop", "deep0", "down", "gone")},
+            "check", "any", "flat", "setup", "outer", "loop", "deep0", "down", "gone", "inner")},
         "outside": ("steps:\n    - ", "./../../x")}.items()})
     texts.update({"tools/any/action.yaml": part(ours, "${{ inputs.a }}"), "tools/flat/action.yml": part(
         ours, "release").replace("\n    ", "\n  "),
                   ".github/workflows/a.yaml": job("steps:\n    - ", "actions/checkout@v7"),
                   **{f"tools/{name}/action.yml": part(*uses) for name, uses in {
                       "check": (ours, "release"), "setup": ("actions/setup-python@v6", "release"),
-                      "outer": ("./tools/check/", "x"), "loop": ("./tools/loop", "x"),
+                      "outer": ("./tools/check/", "x"), "loop": ("./tools/loop", "x"), "inner": ("acme/x@v1", "x"),
                       **{f"deep{number}": (f"./tools/deep{number + 1}", "x") for number in range(99)}}.items()}})
     action.content_at = there
 
@@ -2252,23 +2284,28 @@ def two_files(report, action):
             ("ours and that of another file", [comment(5, "same"), comment(6, "tone")], [6], ["same"]),
             ("that of a file that is gone", [comment(5, "none")], [5], []),
             ("that of a file whose check has another name now", [comment(5, "other name")], [5], []),
-            ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [],
-             ["a name out of an expression"]),
-            ("that of a file that cannot be read now", [comment(5, "down")], [], ["down"]),
+            ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [], []),
+            ("that of a file that cannot be read now", [comment(5, "down")], [], []),
             ("that of a file that calls a workflow with one", [comment(5, "calls")], [], ["calls"]),
             ("that of a file that calls one without it", [comment(5, "calls one without it")], [5], []),
-            ("that of a file that calls one elsewhere", [comment(5, "calls another")], [], ["calls another"]),
+            ("that of a file that calls one elsewhere", [comment(5, "calls another")], [], []),
+            ("that of a file with an action from elsewhere", [comment(5, "from elsewhere")], [], []),
+            ("ours, and that of a file with an action from elsewhere", [
+                comment(5, "from elsewhere"), comment(6, "tone")], [6], []),
+            ("that of a file whose own action has one from elsewhere", [comment(5, "inner")], [], []),
+            ("that of a file with the check and an action from elsewhere", [comment(5, "both")], [], ["both"]),
+            ("that of a file with GitHub's own actions", [comment(5, "of GitHub")], [5], []),
+            ("that of a file with a step that is not read", [comment(5, "on one line")], [], []),
             ("that of a file that calls neither", [comment(5, "calls none")], [5], []),
             ("that of a file whose own action has one", [comment(5, "check")], [], ["check"]),
-            ("that of a file whose own action has one of any name", [comment(5, "any")], [], ["any"]),
+            ("that of a file whose own action has one of any name", [comment(5, "any")], [], []),
             ("that of a file whose own action has its steps as far left", [comment(5, "flat")], [], ["flat"]),
             ("that of a file whose check moved away, with an own action", [comment(5, "setup")], [5], []),
             ("that of a file whose own action uses another", [comment(5, "outer")], [], ["outer"]),
             ("that of a file whose own action uses itself", [comment(5, "loop")], [5], []),
-            ("that of a file whose own actions never end", [comment(5, "deep0")], [], ["deep0"]),
-            ("that of a file whose own action cannot be read now", [comment(5, "down")], [], ["down"]),
+            ("that of a file whose own actions never end", [comment(5, "deep0")], [], []),
             ("that of a file whose own action is not there", [comment(5, "gone")], [5], []),
-            ("that of a file that names an action outside", [comment(5, "outside")], [], ["outside"]),
+            ("that of a file that names an action outside", [comment(5, "outside")], [], []),
             ("one of another check, and one of a person", [comment(5, None, "x"), comment(6, None, login="me")], [],
              [])):
         found = action.own_comments([items], "release", "")
@@ -2286,8 +2323,60 @@ def two_files(report, action):
         wanted = text if not start else text.replace("\n\nThis is for", f"\n\n{start}\n\nThis is for")
         report.check(f"the comment names {len(others)} other workflow files, before its last paragraph",
                      found == wanted, found)
+    late_list(report, action, comment, answer)
+    taken_by_two(report, action, comment, answer)
     action.workflow_path, action.content_at = real
     nobody_writes(report, action, comment, answer)
+
+
+def late_list(report, action, comment, answer):
+    """GitHub's list can miss a comment for a moment that was just written. It is not written again, nor deleted."""
+    real, old = (action.comment_call, action.edited_by_other), comment(5, "none")
+    pull, calls = {"number": 7, "head": answer[2], "base_ref": "refs/heads/main"}, []
+    own = {"id": 9, "user": {"login": BOT, "type": "Bot"}}
+
+    def call(_1, _2, method, path, *_, body=None):
+        calls.append(method)
+        if method == "POST":
+            return {**own, "body": body}
+        return {"head": {"sha": answer[2]}, "base": {"ref": "main"}} if path == "pulls/7" else [[old]]
+    action.comment_call, action.edited_by_other = call, lambda *_: False
+    kept, action.workflow_path = action.workflow_path, lambda: ".github/workflows/tone.yml"
+    taken = action.own_comments
+    action.own_comments = lambda pages, *more: taken([[item for item in page if item["id"] != 5 or calls.count(
+        "POST")] for page in pages], *more)
+    found = action.post_once(None, "", "release", pull, answer, "text\n", None)
+    action.comment_call, action.edited_by_other = real
+    action.own_comments, action.workflow_path = taken, kept
+    report.check("a new comment that is not in the list yet stays, though one that nobody writes is there", found and (
+        found[0], found[1]["id"], [item["id"] for item in found[2]]) == ("posted", 9, [5]) and "DELETE" not in calls
+                 and calls.count("POST") == 1, f"{found} {calls}")
+
+
+def taken_by_two(report, action, comment, answer):
+    """The checks of two files take over the same comment at the same time, and the other one writes last. So this one
+    starts over, and gets a comment of its own."""
+    real = action.comment_call, action.edited_by_other, action.workflow_path
+    pull, there, calls = {"number": 7, "head": answer[2], "base_ref": "refs/heads/main"}, {5: comment(5, "none")}, []
+
+    def call(_1, _2, method, path, *_, body=None):
+        calls.append(f"{method} {path.split('/')[-1]}" if method != "GET" else method)
+        if method == "PATCH":
+            mine, there[5] = {**there[5], "body": body}, comment(5, "same")
+            return mine
+        if method == "POST":
+            there[9] = {**comment(9, "tone"), "body": body}
+            return there[9]
+        return {"head": {"sha": answer[2]}, "base": {"ref": "main"}} if path == "pulls/7" else (
+            there[5] if path == "issues/comments/5" else [[*there.values()]])
+    action.comment_call, action.edited_by_other = call, lambda *_: False
+    action.workflow_path = lambda: ".github/workflows/tone.yml"
+    found = [action.post_once(None, "", "release", pull, answer, "text\n\nend\n", None) for _ in "12"]
+    action.comment_call, action.edited_by_other, action.workflow_path = real
+    report.check("another check takes over the same comment at the same time: each has one of its own then",
+                 found[0] is None and found[1] == ("posted", there[9], []) and there[5] == comment(5, "same")
+                 and [name for name in calls if name != "GET"] == ["PATCH 5", "POST comments"]
+                 and "`same.yml` and `tone.yml`" in there[9]["body"], f"{found} {calls}")
 
 
 def nobody_writes(report, action, comment, answer):
@@ -4050,7 +4139,8 @@ def no_results(report, action, state, data):
         theirs = end.replace("main", "other").replace("v1.0.1", "v9")
         text = GATE_TEXT.replace("{}", f"{word}, {link} the check passes, {theirs}")
         ours = f"### TallyLock: {word}, {link} this check is green, {end}"
-        plain = {"verdict": "pass", "anchor": {"tag": tag, "commit": "e" * 40}, "changed": [], "test": []}
+        plain = {"verdict": "pass", "anchor": {"tag": tag, "commit": "e" * 40}, "changed": [], "test": [], "baseline": {
+            **main, "since": [["d" * 40, "e" * 40, ["a"], True]]}}
         found = [shown(text, result, **{**plain, "changed": changed})[1][0] for result, changed in (
             ("success", []), ("success", ["the lock"]), ("failure", []))]
         old = "it was compared with an older run of `main`"
@@ -4478,8 +4568,10 @@ def first_line_ends(report, action):
              f"{between}: `x`, `y` and `z` broke there."),
             ("many cases", {"broke": list("abcde"), "more": 3},
              f"{between}: `a`, `b`, `c`, `d`, `e` and 3 more cases broke there."),
-            ("one case more", {"direct": True, "broke": list("abcde"), "more": 1},
+            ("one case more", {"direct": True, "broke": list("abcdef"), "more": 0},
              f"{with_}: `a`, `b`, `c`, `d`, `e` and 1 more case broke there."),
+            ("more than a report names", {"direct": True, "broke": list("abcdefg"), "more": 10},
+             f"{with_}: `a`, `b`, `c`, `d`, `e` and 12 more cases broke there."),
             ("a name made to do harm", {"direct": True, "broke": ["`@x\n[a](b)"], "more": 0},
              f"{with_}: ``  `@x\\n[a](b) `` broke there.".replace("``  `", "`` `")),
             ("no names", {"direct": True}, f"{with_}."), ("another run of the same commit", {"against": "a" * 40}, ""),
@@ -4506,6 +4598,12 @@ def first_line_ends(report, action):
             ("five names in all", {**own, "since": [["c" * 40, "d" * 40, list("abcd"), True]]},
              f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass."),
             ("six", {**own, "since": [["c" * 40, "d" * 40, list("abcde"), True]]}, f"{with_}: `x` broke there."),
+            ("eight, and nothing newer", {"state": "fine", "since": [["c" * 40, "d" * 40, list("abcdefgh"), True], [
+                "c" * 40, "d" * 40, ["x"], True]]},
+             f"{still}`a`, `b`, `c`, `d`, `e` and 3 more cases broke there and still do not pass."),
+            ("fifty, and maybe more", {"state": "fine", "since_more": True, "since": [
+                ["c" * 40, "d" * 40, ["a"] * 5 + ["b"] * 45, True]]},
+             f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass."),
             ("two times", {"state": "fine", "since": [
                 ["c" * 40, "d" * 40, [name], True] for name in ("a", "`b\n")]},
              f"{still}`a` broke there and still does not pass. {still}`` `b\\n `` broke there and still does not "

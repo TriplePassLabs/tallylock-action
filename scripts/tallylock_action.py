@@ -1965,16 +1965,24 @@ def read_baseline(st, policy, name, tallylock, data, run, number):
 
 def said_broken(said):
     """What own_words() and still_broken() left in a report, as far as it has the form that they give it."""
-    def named(names):
-        return isinstance(names, list) and 0 < len(names) <= NAMED and all(isinstance(name, str) for name in names)
-
     def kept(item):
-        return isinstance(item, list) and len(item) == 3 and named(item[2]) and all(
+        return isinstance(item, list) and len(item) == 3 and case_names(item[2]) and all(
             isinstance(commit, str) and COMMIT_RE.fullmatch(commit) for commit in item[:2])
     names, more, since = said.get("broke"), said.get("more"), said.get("since")
-    return {**({"broke": names, "more": more} if named(names) and type(more) is int and 0 <= more < 10 ** 6 else {}),
-            **({"since": since} if isinstance(since, list) and len(since) <= NAMED and all(map(kept, since)) else {}),
-            **{key: True for key in ("only_cost", "test_changed") if said.get(key) is True}}
+    return {**({"broke": names, "more": more} if case_names(names) and type(more) is int and (
+                0 <= more < 10 ** 6) else {}),
+            **({"since": since} if isinstance(since, list) and all(map(kept, since)) and sum(
+                len(item[2]) for item in since) <= KEPT else {}),
+            **{key: True for key in ("only_cost", "test_changed", "since_more") if said.get(key) is True}}
+
+
+def case_names(names):
+    """Whether this is a list of names of cases, each as long as a lock allows."""
+    try:
+        return isinstance(names, list) and 0 < len(names) <= KEPT and all(
+            isinstance(name, str) and 0 < len(name.encode("utf-8")) <= 128 for name in names)
+    except UnicodeEncodeError:
+        return False
 
 
 def artifact_files(data, name):
@@ -2587,7 +2595,7 @@ def push_state(st, data, context):
     another run of the same commit. This goes into its gate report and never blocks."""
     inp, (older, same) = data["inputs"], data["before"]
 
-    broke, since = {}, []
+    broke, kept = {}, {}
 
     def against(before):
         """fine, worse, unknown, or None when there is nothing to compare with."""
@@ -2602,7 +2610,7 @@ def push_state(st, data, context):
             state = own_state(report)
             broke[before["commit"]] = own_words(report) if state == "worse" else {}
             if before is older:
-                since.extend(still_broken(older, report))
+                kept.update(still_broken(older, report))
             return state
         except (ValueError, KeyError, TypeError, AttributeError):
             return "unknown"
@@ -2624,33 +2632,34 @@ def push_state(st, data, context):
         st.update(own=[state, commit])
     if found == [None, None] and older and older["kind"] == "branch":
         st.update(new_lock=older["commit"])
-    return {"state": state, "commit": commit, **(broke.get(commit, {}) if state == "worse" else {}),
-            **({"since": since} if since else {})}
+    return {"state": state, "commit": commit, **(broke.get(commit, {}) if state == "worse" else {}), **kept}
 
 
 def still_broken(before, report):
-    """What broke on the base branch in an earlier run and passes in no run of this one either: [[the commit that it
-    broke with, the one that this was compared with, the names of the cases], ...], the newest first, with a few names
-    in all. before: the baseline before this run. Its report says what broke there and what it kept itself, and the
-    comparison with it, since 0.3.8, which cases passed on neither side."""
-    never, found, room = (report.get("never_passed") or {}).get("cases") or [], [], NAMED
+    """What broke on the base branch in an earlier run and passes in no run of this one either. since: [[the commit that
+    it broke with, the one that this was compared with, the names of the cases], ...], the newest first, with 50 names
+    in all. since_more: there can be more of them. before: the baseline before this run. Its report says what broke
+    there and what it kept itself, and the comparison with it, since 0.3.8, which cases passed on neither side."""
+    never, found, room = report.get("never_passed") or {}, [], KEPT
     own = [[before["commit"], before["against"], before["broke"]]] if before.get("state") == "worse" and before.get(
         "broke") and before["against"] not in (None, before["commit"]) else []
     for commit, earlier, names in own + before.get("since", []):
-        names = [name for name in names if name in never][:room]
+        names = [name for name in names if name in never.get("cases", [])][:room]
         room -= len(names)
         found += [[commit, earlier, names]] * bool(names)
-    return found
+    more = never.get("left_out") or own and before.get("more") or before.get("since_more")
+    return {"since": found, **({"since_more": True} if more else {})} if found else {}
 
 
-# How many of the cases that broke on the base branch a comment names, and the warnings that its test changed there.
-NAMED = 5
+# How many of the cases that broke on the base branch a comment names, how many a report holds, as many as one of
+# tallylock gate, and the warnings that its test changed there.
+NAMED, KEPT = 5, 50
 TEST_CHANGED = ("dataset_changed", "metrics_changed", "cases_added")
 
 
 def own_words(report):
     """What later comments can say of a run on the base branch that got worse: whether only the cost rose, whether its
-    test changed too, and else the names of a few cases that broke beyond chance, and how many more there are. Without
+    test changed too, and else the names of the cases that broke beyond chance, and how many more there are. Without
     names when some results were errors or were missing, because then an outage can be the cause."""
     compare = report.get("compare") or {}
     side, rate = (compare.get("error_results") or {}).get("candidate") or {}, compare.get("pass_rate") or {}
@@ -2660,7 +2669,7 @@ def own_words(report):
     if any(item["code"] in TEST_CHANGED for item in report["reasons"]):
         said["test_changed"] = True
     elif broken.get("significant") and not (side.get("errors") or side.get("missing") or rate.get("no_result")):
-        said.update(broke=broken["cases"][:NAMED], more=max(broken["count"] - NAMED, 0))
+        said.update(broke=broken["cases"][:KEPT], more=max(broken["count"] - KEPT, 0))
     return said
 
 
@@ -3038,15 +3047,22 @@ def limits_of(data, word):
 def got_worse(baseline):
     """Since when the base branch is worse than before, and which cases broke there, or nothing when no other commit is
     known. The run that made the baseline says so itself (own_words), and what broke earlier and still does not pass
-    (still_broken). That stands behind its own news only when both have few names together."""
+    (still_broken). That stands behind newer news only when all of it has few names together."""
     names = len(baseline.get("broke") or []) if baseline.get("state") == "worse" else 0
-    said, name = [worse_now(baseline)], safe_code(baseline.get("branch") or "")
+    said, name = [worse_now(baseline)] if worse_now(baseline) else [], safe_code(baseline.get("branch") or "")
     for commit, before, cases, direct in baseline.get("since") or []:
         names += len(cases)
-        if names <= NAMED:
-            said.append(f"{name} got worse {since_when(commit, before, direct)}: {series([*map(safe_code, cases)])} "
-                        f"broke there and still {'does' if len(cases) == 1 else 'do'} not pass.")
-    return " ".join(filter(None, said))
+        if not said or names <= NAMED:
+            said.append(f"{name} got worse {since_when(commit, before, direct)}: "
+                        f"{few_of(cases, least='at least ' * bool(baseline.get('since_more')))} broke there and still "
+                        f"{'does' if len(cases) == 1 else 'do'} not pass.")
+    return " ".join(said)
+
+
+def few_of(cases, more=0, least=""):
+    """The names of a few of these cases, and how many more there are."""
+    more += max(len(cases) - NAMED, 0)
+    return series([*map(safe_code, cases[:NAMED])] + [least + counted(more, "more case")] * bool(more))
 
 
 def since_when(commit, before, direct):
@@ -3066,8 +3082,7 @@ def worse_now(baseline):
         f"{name} got worse {where}")
     if baseline.get("test_changed"):
         return f"{said}, and its test changed there too."
-    more = [counted(baseline["more"], "more case")] if names and baseline.get("more") else []
-    return said + (f": {series([safe_code(item) for item in names] + more)} broke there" if names else "") + "."
+    return said + (f": {few_of(names, baseline.get('more', 0))} broke there" if names else "") + "."
 
 
 def run_words(item):
@@ -4187,8 +4202,8 @@ def lost(runs, said):
 def later_run(st, inp, token, tallylock, commits, base, branch, runs, now, found):
     """[what to say of a later run of the base branch, its commit, its run], or None. newest: this change has to be
     tested on top of it first. ended: a new run of this check is compared with it. going: so it is when that run has
-    ended. The newest commit comes first, because it covers the others. Nothing is looked up where the baseline is a
-    good one of the very commit, or where the branch has none yet."""
+    ended. The newest commit comes first, because it covers the others. Nothing is looked up where the baseline is of
+    the very commit and nothing is broken in it, or where the branch has none yet."""
     ended = not isinstance(now, Stop) and now["kind"] == "branch" and now["made"] > found.get("made", "")
     if not ended and (found["kind"] == "branch" and not found["behind"] and found["state"] != "worse"
                       and not found.get("since") or found["kind"] != "branch" and not found["reason"]):
@@ -5003,20 +5018,21 @@ def own_comments(pages, name, token):
     name), the oldest comment first. A comment is written by github-actions[bot], a login no person can have, and starts
     with exactly the marker of this gate. It belongs to the workflow file that it names. Without one of this file, one
     without a file is ours, because it is from an older version. Without that too it is the oldest of a file that has no
-    such check any more at the tested commit: the file or its check has another name now. When such a comment says
-    already that it is out of date, only its own file takes it again."""
+    such check any more at the tested commit, for certain: the file or its check has another name now. When such a
+    comment says already that it is out of date, only its own file takes it again."""
     items = sorted((item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)
                     and type(item.get("id")) is int and isinstance(item.get("body"), str)
                     and isinstance(item.get("user"), dict) and item["user"].get("login") == BOT_NAME
                     and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
                    key=lambda item: item["id"])
     files, mine = {item["id"]: owner_of(item["body"]) for item in items}, workflow_path()
-    others = {path for path in {*files.values()} - {None, mine} if has_check(path, name, token)}
+    known = {path: has_check(path, name, token) for path in {*files.values()} - {None, mine}}
+    others = sorted(path for path, has in known.items() if has)
     own = [item for item in items if files[item["id"]] == mine] or [
         item for item in items if files[item["id"]] is None]
-    left = [item for item in items if files[item["id"]] not in {None, mine, *others}
+    left = [item for item in items if known.get(files[item["id"]]) is False
             and item["body"].replace("\r", "").split("\n")[3:4] != [out_of_date(name)]]
-    return (own, left, sorted(others)) if own else (left[:1], left[1:], sorted(others))
+    return (own, left, others) if own else (left[:1], left[1:], others)
 
 
 def out_of_date(name):
@@ -5046,31 +5062,34 @@ def retire(st, token, name, left):
             comment_call(st, token, "PATCH", path, body=body)
 
 
-# A job that calls a workflow of another repository. That can hold any step.
-CALLS = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#]+/\.github/workflows/""")
+# An action or a workflow of another repository. It can hold any step, but GitHub's own hold none of ours.
+ELSEWHERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./|docker://|(?:actions|github)/)[^\s"'#,{}]""", re.I)
 
 
 def has_check(path, name, token):
     """Whether a workflow file has a check of this name at the tested commit, itself or in an action or a workflow of
-    this repository that it uses, or may have one."""
-    queue, seen = [path], set()
+    this repository that it uses. None: that is not certain."""
+    queue, seen, certain = [path], set(), True
     while queue:
         path = posixpath.normpath(queue.pop(0))
         if path in seen:
             continue
         seen.add(path)
         if path.startswith("..") or len(seen) > HUB_READS:
-            return True
+            return None
         try:
             text = (content_at(path, env("GITHUB_SHA"), token, False) or b"").decode("utf-8", "replace")
         except Stop:
-            return True
+            return None
         text = COMMENT_LINE.sub("", text)
-        if {name, None} & {*check_names(text.encode())} or CALLS.search(text):
+        names = check_names(text.encode())
+        if name in names:
             return True
+        # Each use of something elsewhere has to be a step of ours that was read.
+        certain = certain and None not in names and len(ELSEWHERE.findall(text)) == len(action_steps(text))
         for used in USES_HERE.findall(text):
             queue += [used] if used.endswith((".yml", ".yaml")) else [f"{used}/action.yml", f"{used}/action.yaml"]
-    return False
+    return False if certain else None
 
 
 def post_once(st, token, name, pull, answer, text, listed):
@@ -5114,7 +5133,10 @@ def post_once(st, token, name, pull, answer, text, listed):
         return None
     # The list may not have the one just written yet.
     found, left, _ = own_comments([[written], *pages], name, token)
-    after = {item["id"]: item for item in found}
+    after = {item["id"]: item for item in found if owner_of(item["body"]) in (None, workflow_path())}
+    if not after:
+        # The check of another file has taken over the same comment in between. So this one starts over.
+        return None
     oldest = after[min(after)]
     if oldest["id"] != written["id"]:
         # Another job of this pull request created one at the same time: keep the older, and add this answer to it.
