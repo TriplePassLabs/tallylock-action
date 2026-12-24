@@ -85,7 +85,8 @@ def branch(report, venv):
     first = project.pull(edit=project.workflow)
     result = project.check(project.pull_event(first, 100))
     ok = (result.code == 0 and reasons(result).get("no_baseline") == "warn"
-          and "There is no receipt recorded by" in result.summary and "records its first baseline" in result.summary
+          and "There is no receipt recorded by" in result.summary and "When this workflow runs on the base branch, "
+          "that run records the baseline for the pull requests after it." in result.summary
           and "release of any kind" not in result.summary and result.outputs["baseline-commit"] == "")
     report.check("the pull request that adds the check passes with a warning that names the base branch", ok,
                  f"{result!r} {result.summary[:900]}")
@@ -116,7 +117,8 @@ def branch(report, venv):
                  and "two receipt files" not in result.summary + json.dumps(gate_report(result)), result.summary[:900])
     result = project.check(project.pull_event(early, 104), {"on-no-baseline": "pass"})
     report.check("on-no-baseline: pass lets it through with a note", result.code == 0
-                 and "on-no-baseline is pass, so nothing was compared" in result.summary, repr(result))
+                 and "With on-no-baseline: pass that does not block, here or in any later check." in result.summary,
+                 f"{result!r} {result.summary}")
     other = project.check(project.pull_event(early, 105), {"name": "speed"})
     report.check("another gate name is no way around that: blocked, and the reason says how to add a gate", other.code
                  == 3 and other.outputs["reasons"] == "branch_baseline_not_found"
@@ -1489,9 +1491,9 @@ def empty(report, venv):
     project.commit("the workflow", edit=project.workflow)
     told, score = told_by(project), {**NO_LOCK, "score-direction": "higher"}
     for run_id, case, inputs, crash, why, hint, note in (
-            (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False, "the command gave no score.",
-             "Let your eval print the score on a line of its own, for example `tallylock: score=0.74`.",
-             "print it on a line of its own"),
+            (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False,
+             "the command gave no score that TallyLock can read.", "Let your eval print its score on a line of its own, "
+             "for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own"),
             (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing, was older than "
              "the run, or could not be read.", "", "wrote the file that import names"),
             (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True, "the command ended with "
@@ -1601,6 +1603,8 @@ def partly(report, venv):
                  and "Only 2 of 5 runs gave results, so this commit is no baseline" in main.summary
                  and main.summary.count("few_results") == 1 and "\n\n- Blocked: `few_results`. Only 2 of the 5 "
                  "candidate runs gave results, and an answer needs" in main.summary, f"{main!r} {main.summary}")
+    found = [item["severity"] for item in gate_report(main)["reasons"] if item["code"] == "few_results"]
+    report.check("and the report has that reason once, as one that blocks", found == ["block"], str(found))
     result, _, body = told(project.pull(prompt="b"), 712, five, {})
     report.check("a pull request after it is compared with the 3 runs before", result.code == 0
                  and result.outputs["baseline-commit"] == first and f"Only 2 of 5 runs gave results in [the check of "
@@ -1642,6 +1646,10 @@ def sent(report, venv):
     release = project.job("attach", 722, 1, github, env).run("attach/action.yml", project.base,
                                                              {"store-tip": tip, **pulls.OFF})
     report.check("and attach finds the same baseline", release.code == 0, f"{release!r} {release.log[-900:]}")
+    result = project.check(github, {"baseline": "release:v1.1.0"}, env)
+    report.check("a release that somebody names is not passed over: nothing can be compared with it, and that blocks",
+                 result.code == 3 and result.outputs["baseline-tag"] == "v1.1.0"
+                 and "baseline_no_results" in result.outputs["reasons"].split(), f"{result!r} {result.summary[:900]}")
     project.keep("releases.json", project.kept("releases.json", [])[:2])
     project.record(723)
     result, _, body = told_by(project)(project.pull(prompt="b"), 724)

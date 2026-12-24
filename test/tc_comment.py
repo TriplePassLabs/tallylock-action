@@ -99,10 +99,12 @@ def life(report, venv):
     project.check(event)
     result = project.comment(event)
     text = project.comments()[0]["body"] if project.comments() else ""
-    ok = (result.code == 0 and visible(text).splitlines()[0] == "### TallyLock: not compared, but this check is green"
-          and "There is no receipt recorded by" in text and "own run on main for this gate" in text
-          and "records its first baseline" in text and "release of any kind" not in text)
-    report.check("no baseline yet: the comment says what is missing", ok, f"{result!r} {text}")
+    first = ["### TallyLock: nothing to compare with yet, so this check is green", "Your 30 cases ran 3 times: ",
+             "When this workflow runs on `main`, that run records the baseline for the pull requests after it."]
+    shown = visible(text).split("\n\n")
+    ok = (result.code == 0 and [*map(str.startswith, shown[:3], first)] == [True] * 3
+          and "no receipt" not in text and "release of any kind" not in text)
+    report.check("no baseline yet: how the cases did, and which run makes one", ok, f"{result!r} {text}")
     (project.gh/"comments.json").unlink()
 
     project.record(100)
@@ -239,7 +241,7 @@ def life(report, venv):
     result = project.comment(event)
     body = project.comments()[-1]["body"]
     ok = all(f"\n- run 250, attempt {number}: {word}" in body for number, word in (
-        (1, "no answer"), (2, "**failed**\n"), (3, "no answer"))) and body.count("no answer") == 3
+        (1, "no answer"), (2, "**failed**\n"), (3, "no answer"))) and body.count(": no answer") == 3
     report.check("attempts of this run that left nothing in the comment are listed too", ok, f"{result!r} {body}")
 
     # A person with write access edits the comment: the bot's next edit hides that on GitHub, so the comment says it.
@@ -1751,6 +1753,24 @@ def whole_comment(report, action, state, data):
         found = shown(text, result=result, verdict=verdict)
         report.check(f"the check job's {result} and this answer do not agree: the comment says so under the answer",
                      found[0] == "blocked" and found[2].split("\n\n")[1] == said, found[2])
+    # The two steps of the workflow file have different options.
+    usual, os.environ["GITHUB_JOB"] = os.environ.get("GITHUB_JOB"), "comment"
+    steps = action.action_steps(STEPS.replace(CHECK_WITH, f"          max-failed-runs: 1\n{CHECK_WITH}"))
+    apart = "The check ran with `max-failed-runs: 1`, and this comment step did not. Add the line there too."
+    for text, verdict, result, at, said in (
+            ("better, so the check passes", "pass", "failure", 1, "GitHub says that the check job ended as failure, "
+             f"and this comparison does not show why. {apart}"),
+            ("worse, so the check fails", "blocked", "success", 1, "The check job passed, but the same comparison, "
+             f"made again outside the job that ran this pull request's code, does not. {apart}"),
+            ("better, so the check passes", "pass", "success", -2, apart),
+            ("worse, so the check fails", "blocked", "failure", -2, apart)):
+        found = shown(text, result=result, verdict=verdict, steps=steps)[2]
+        report.check(f"the check and the comment have different options, {verdict} here and {result} there: said once",
+                     found.split("\n\n")[at] == said and found.count(apart) == 1, found)
+    if usual is None:
+        del os.environ["GITHUB_JOB"]
+    else:
+        os.environ["GITHUB_JOB"] = usual
     # Which options make a check looser. One that is added must find its place here too.
     kinds = (("baseline", "none", True), ("baseline", "release:v1", False), ("baseline-prereleases", "true", False),
              ("on-no-baseline", "pass", True), ("on-no-baseline", "block", False), ("allow-unknown", "cost", True),
@@ -1896,6 +1916,15 @@ def own_reasons(report, action, state):
     for name, value in real.items():
         setattr(action, name, value)
     report.check("attach makes no release whose eval never ran", seen == ["passed", 3], str(seen))
+    # A release counts when something can be compared with it. Too few runs are for the gate to say.
+    real, seen = action.file_facts, []
+    for why in (None, "few_results", "no_results", "mostly_errors"):
+        action.file_facts = lambda *_, why=why: ({}, True, why)
+        state.update(empty_releases=[])
+        seen.append([action.usable_release(state, "", "", {}, "v1"), state.load()["empty_releases"]])
+    action.file_facts = real
+    report.check("a release without usable results is no baseline and is named, one with few runs is one", seen == [
+        [True, []], [True, []], [False, ["v1"]], [False, ["v1"]]], str(seen))
     # The releases that nothing was compared with.
     found = [action.empty_releases({"empty_releases": tags}) for tags in (
         [], ["v1"], ["v1", "v`2"], ["a", "b", "c", "d"])]
@@ -2085,6 +2114,8 @@ def workflow_file(report, action, data):
             ("the name of a step first", swap(f"{dash}{ours}", f"      - name: Check\n        uses: {ours}"), True),
             ("the action under another owner", swap("TriplePassLabs/", "acme/"), True),
             ("a list right under its key", swap("\n      ", "\n    "), True),
+            ("a value of the check that goes on in the next line", swap(
+                CHECK_WITH, f"          allow-unknown: cost,\n            interventions\n{CHECK_WITH}"), True),
             ("a value over several lines beside the inputs", swap(
                 CHECK_WITH, f"          check-files: |\n            name: tone\n            evals/**\n{CHECK_WITH}"),
              True),
@@ -2105,6 +2136,11 @@ def workflow_file(report, action, data):
             ("inputs on one line", swap(COMMENT_WITH, f"          {{x: y}}\n{COMMENT_WITH}"), False),
             ("a step on one line", swap(whole, f"      - {{uses: {ours}v2, with: {{lock: x}}}}"), False),
             ("two checks of one name", swap(whole, f"{whole}\n{whole}"), False),
+            ("another check whose inputs are not known", swap(whole, f"{whole}\n{dash}{ours}v2\n        with: *all"),
+             False),
+            ("inputs that do not stand under each other", swap(CHECK_WITH, f"         repeat: 5\n{CHECK_WITH}"),
+             False),
+            ("two comments of one name", STEPS + "      - uses: " + STEPS.split("      - uses: ")[-1], False),
             ("no comment", STEPS.split("  comment:")[0], False), ("no check", swap(ours, "x/y@"), False),
             ("the comment in another job", swap("  comment:", "  other:"), False),
             ("another baseline than this step got", swap(
@@ -2117,7 +2153,7 @@ def workflow_file(report, action, data):
     action.requirements_file = lambda _: ("0.3.7", "")
     theirs = "The check ran with {}, and this comment step did not.".format
     mine = "This comment step has {}, and the check did not.".format
-    accept, one, two = "on-lock-change: accept", "max-failed-runs: 1", "max-failed-runs: 2"
+    gates, accept, one, two = two, "on-lock-change: accept", "max-failed-runs: 1", "max-failed-runs: 2"
     for check, comment, said in (
             ("", "", ""), ("on-lock-change: block", "", ""), ("min-detectable: 0.10", "min-detectable: 0.1", ""),
             ("require-timestamp: 'false'", "", ""), ("max-failed-runs: ${{ vars.X }}", "", ""),
@@ -2125,6 +2161,7 @@ def workflow_file(report, action, data):
             (f"{two}\n{accept}", "", f"{theirs(f'`{accept}` and `{two}`')} Add these lines there too."),
             ("", one, f"{mine(f'`{one}`')} {both}"), (two, one, f"{theirs(f'`{two}`')} {mine(f'`{one}`')} {both}"),
             # Not a value that the check takes, or not one of a plain form.
+            ("allow-unknown: cost,\n  interventions", "", ""),
             ("on-lock-change: yes [x](//evil.example)", "", ""), (f"{accept}:9e72e5c3", "", ""),
             ("min-detectable: 7", "", ""), ("baseline: file:[x](//evil.example)", "", ""),
             ("baseline: file:/x", "", f"{theirs('`baseline: file:/x`')} {mine('`baseline: branch`')} {both}")):
@@ -2139,17 +2176,30 @@ def workflow_file(report, action, data):
                      found == said, found)
     action.requirements_file = shipped
     # The sentence of the gate that asks for a line, with the place.
-    advice, accept = "If the change is meant, accept this lock and no other. For that,", f"{accept}\n"
-    fence, instead = f"```yaml\non-lock-change: accept:{digest}\n```", "put this line, in place of an old one,"
-    for case, text, given, start in (
-            ("a file that is read", STEPS, {}, f"add this line under `with:` {here}"),
-            ("a file that is not", "", {}, f"add this line under `with:` {unknown}"),
-            ("a line that is there already", swap(COMMENT_WITH, f"          {accept}{COMMENT_WITH}"),
-             {"on-lock-change": "accept"}, f"{instead} under `with:` {here}"),
-            ("a line that only the check has", swap(CHECK_WITH, f"          {accept}{CHECK_WITH}"), {},
-             f"{instead} under `with:` {here}")):
-        rest = f"\n\n{fence}\n\nMore. add this line: `add this line:`\n"
-        found = action.with_place(f"{advice} add this line:{rest}", told(text, **given))
+    advice, fence = "If the change of the lock is meant, accept this lock and no other. For that,", (
+        f"```yaml\non-lock-change: accept:{digest}\n```")
+    add, change = "add this line", "change the line with `on-lock-change` to this one"
+    instead = f"put this line, in place of an old one, under `with:` {here}"
+    both = f"change the line with `on-lock-change` {here} to this one"
+
+    def having(text, check="", comment=""):
+        for line, behind in ((check, CHECK_WITH), (comment, COMMENT_WITH)):
+            text = text.replace(behind, f"          {line}\n{behind}" if line else behind)
+        return text
+    block, one_lock_only = "on-lock-change: block", {"on-lock-change": "accept"}
+    for case, text, given, said, start in (
+            ("a file that is read", STEPS, {}, add, f"add this line under `with:` {here}"),
+            ("a file that is not", "", {}, add, f"add this line under `with:` {unknown}"),
+            ("a file that is not, and this step has a value", "", one_lock_only, change,
+             f"change the line with `on-lock-change` {unknown} to this one"),
+            ("a line that is there already", having(STEPS, accept, accept), one_lock_only, change, both),
+            ("the default is written out in both", having(STEPS, block, block), {}, add, both),
+            ("a line that only the check has", having(STEPS, accept), {}, add, instead),
+            ("a line that only the comment has", having(STEPS, "", accept), one_lock_only, change, instead),
+            ("two gates, and the lines are there", having(gates, accept, accept), one_lock_only, change,
+             both.replace("in the jobs", "of the gate `release` in the jobs"))):
+        rest = f"\n\n{fence}\n\nMore. {said}: `{said.replace('`', '')}:`\n"
+        found = action.with_place(f"{advice} {said}:{rest}", told(text, **given))
         report.check(f"where a line goes: {case}", found == f"{advice} {start}:{rest}", found)
     for key, value in usual.items():
         os.environ.pop(key, None)
@@ -2207,6 +2257,32 @@ When this workflow runs on `main`, that run records the baseline for the pull re
 The candidate: plan 3602af60 at commit c0c0c0c0.
 
 </details>
+"""
+
+
+LOCKED = """### TallyLock: not compared, so the check fails
+
+- Fails the check: The lock changed since the baseline \\(1 case is gone\\), so nothing was compared. That can hide a \
+drop, so a person has to decide.
+
+Case that is gone since the baseline (1):
+
+- `accept`
+
+{}
+
+```yaml
+on-lock-change: accept:92c05f36da08062d92f0cf7d43958041d24dd5c37dacbc2224b2fd371cbc0e85
+```
+
+The line can stay in the file: it accepts this lock only, also later. Or let somebody who may bypass the check merge \
+it. The next run of the base branch then records the new baseline.
+
+To let 2 failed runs pass, add this line:
+
+```yaml
+max-failed-runs: 2
+```
 """
 
 
@@ -2853,6 +2929,15 @@ def pieces(report, venv):
                          == text[cut and "another" not in lead],
                          action.without_advice(text[1], ["baseline_old_lock"]) == text[1],
                          action.without_advice(text[0], ["lock_changed"]) == text[0]])
+    for case, says, accept in (("another lock", "", "this lock and no other"),
+                               ("another lock than the accepted one", "The option on-lock-change accepts another lock "
+                                "than this one. ", "this lock and no other"),
+                               ("no lock", "", "that there is no lock any more")):
+        found = action.without_advice(LOCKED.format(f"{says}If the change of the lock is meant, accept {accept}. For "
+                                                    "that, add this line:"), ["baseline_old_lock"])
+        report.check(f"the lines that accept a lock are left out too: {case}. Those of another option stay", found
+                     == LOCKED.split(" That can hide")[0] + "\n\nCase that is gone since the baseline (1):\n\n- `accept"
+                     "`\n\nTo let 2 " + LOCKED.split("To let 2 ")[1], found)
     report.check("the advice after another lock, a first one and one that is gone is left out where it does not help",
                  len(seen) == 25 and all(all(item[2:]) for item in seen), str([item for item in seen if not all(
                      item[2:])]))
@@ -2920,8 +3005,8 @@ def pieces(report, venv):
     asks_services(report, action)
     report.check("only the reasons of the gate that never block have no sentence here", left == {
         "baseline_damaged_timestamp", "cases_added", "cases_broken", "cases_not_locked", "dataset_changed",
-        "drop_within_tolerance", "errors", "metrics_changed", "policy_changed", "runs_disagree", "same_plan",
-        "setup_differs", "tolerance_narrowed", "tool_disagrees"}, str(sorted(left)))
+        "drop_within_tolerance", "errors", "metrics_changed", "metrics_unknown", "policy_changed", "runs_disagree",
+        "same_plan", "setup_differs", "tolerance_narrowed", "tool_disagrees"}, str(sorted(left)))
     # N2 of review r3: a workflow file asks for branch baselines unless every value in it is another one for certain.
     for words, answer in (
             ("baseline: branch", True), ("baseline : branch", True), ('"baseline": branch', True), ("baseline:", True),

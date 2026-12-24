@@ -2478,13 +2478,18 @@ LOCK_LINE = re.compile(rf"^(- (?:Blocked|Fails the check|Warning): (?:{HELD}\. )
                        r"candidate has none), so nothing was compared\.) [^\n]*$", re.M)
 
 
+# What its comment says since 0.3.7 to accept that lock, below the names of the cases.
+LOCK_ADVICE = re.compile(r"^(?:The option on-lock-change [^\n]*?\. )?If the change of the lock is meant, [^\n]*:\n\n"
+                         + HELD + r"\n\nThe line can stay in the file: [^\n]*\n\n?", re.M)
+
+
 def without_advice(text, blocks):
     """baseline_old_lock is for a pull request that does not change the lock, and it says something else to do."""
     def cut(match, held):
         code = match.group(2)
         return match.group(1) if code is None or held[int(code)] == "`lock_changed`" else match.group()
     return text if "baseline_old_lock" not in blocks else reworded(
-        text, lambda words, held: LOCK_LINE.sub(lambda match: cut(match, held), words))
+        text, lambda words, held: LOCK_ADVICE.sub("", LOCK_LINE.sub(lambda match: cut(match, held), words)))
 
 
 # tallylock gate's warning that the two sides recorded different test set files. It cannot know who changed the file.
@@ -2656,7 +2661,7 @@ NO_NUMBERS = re.compile(r"no results|no run|no case passed|every case ended|most
 
 def compared(word):
     """Whether the gate's answer comes from numbers. Without any, an easier test has none to hide behind."""
-    return not (NO_NUMBERS.match(word) or re.match("(?:recorded, )?not compared|not enough runs|no answer", word))
+    return not (NO_NUMBERS.match(word) or re.match("(?:recorded, )?not compared|no answer", word))
 
 
 def without_own_results(word):
@@ -3822,29 +3827,31 @@ def own_steps(data):
 
 
 def option_place(data):
-    """Where an option of this gate goes, for a person who edits the workflow file."""
+    """Where the options of this gate stand, for a person who edits the workflow file."""
     found = own_steps(data)
     if not found:
-        return "under `with:` in the step of this check and in the step of its comment"
+        return "in the step of this check and in the step of its comment"
     gates = {inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in data["steps"] if not kind}
-    return (f"under `with:`{f' of the gate `' + data['inputs']['name'] + '`' if len(gates) > 1 else ''} in the jobs "
-            f"`{found[0][1]}` and `{found[1][1]}` of {safe_code(workflow_path())}")
+    return (f"{f'of the gate `' + data['inputs']['name'] + '` ' if len(gates) > 1 else ''}in the jobs `{found[0][1]}` "
+            f"and `{found[1][1]}` of {safe_code(workflow_path())}")
 
 
-# What the gate says in front of a line for the workflow file, since 0.3.7. It does not know the file.
-ADD_LINE = re.compile(r"\badd this line:(?=\n\n" + HELD + r"\n)")
+# What the gate says in front of a line for the workflow file, since 0.3.7. It does not know the file. It knows only
+# whether this step has a value for that option.
+ADD_LINE = re.compile(r"\b(?:add this line|change the line with " + HELD + r" to this one):(?=\n\n" + HELD + r"\n)")
 
 
 def with_place(text, data):
-    """The gate's text with the place of each option that it advises."""
-    found, raw = own_steps(data), data["inputs"]["raw"]
+    """The gate's text with the place of each option that it advises. A second line with the same name would be an
+    error in the file, also beside one that only writes out the default."""
+    found = own_steps(data)
 
     def placed(match, held):
-        name = re.match(r"`+yaml\n([a-z-]+): ", held[int(match.group(1))])
-        here = [raw, found[0][2]] if found else [raw]
-        there = name and any(step.get(name.group(1), POLICY_INPUTS.get(name.group(1))) != POLICY_INPUTS.get(
-            name.group(1)) for step in here)
-        return f"{'put this line, in place of an old one,' if there else 'add this line'} {option_place(data)}:"
+        place, name = option_place(data), re.match(r"`+yaml\n([a-z-]+): ", held[int(match.group(2))])
+        there = [bool(name) and name.group(1) in step[2] for step in found] if found else [bool(match.group(1))]
+        if name and all(there):
+            return f"change the line with `{name.group(1)}` {place} to this one:"
+        return f"{'put this line, in place of an old one,' if any(there) else 'add this line'} under `with:` {place}:"
     return reworded(text, lambda words, held: ADD_LINE.sub(lambda match: placed(match, held), words))
 
 
@@ -4182,7 +4189,8 @@ def comment_post(st):
     if "pull" not in data or data.get("posted") not in (None, "again"):
         return
     pull, name = data["pull"], data["inputs"]["name"]
-    if st.path("comment.md").is_file() and LOG.search(st.path("comment.md").read_text(encoding="utf-8")):
+    text = st.path("comment.md").read_text(encoding="utf-8") if st.path("comment.md").is_file() else ""
+    if LOG.search(text) or not text:
         data["log"] = check_log(env("TL_TOKEN"))
     verdict, word, text, by_gate = answer_text(st, data)
     st.path("answer.md").write_text(text, encoding="utf-8")
