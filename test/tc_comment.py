@@ -1148,7 +1148,8 @@ def trouble(report, venv):
     faults()
 
     # Another job of this pull request creates its comment between our list and our create.
-    rival = f"{MARKER}\n<!-- tallylock-action answers: dropped=0.0 edited=0; 390.1 {topic.head} blocked worse -->\nx"
+    rival = (f"{MARKER}\n<!-- tallylock-action answers: dropped=0.0 edited=0; 390.1 {topic.head} blocked worse -->\n"
+             "<!-- tallylock-action bases: workflow .github%2Fworkflows%2Ftallylock.yml -->\nx")
     (project.gh/"comments.json").unlink(missing_ok=True)
     (project.gh/"race.json").write_text(json.dumps(rival))
     result = project.comment(event, label="race")
