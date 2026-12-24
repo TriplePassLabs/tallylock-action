@@ -984,7 +984,8 @@ def weak(report, venv):
 def own(report, venv):
     """A pull request that changes the check itself (finding 3 of review r1)."""
     project = pulls.Project(WORK, "own", venv)
-    base = project.commit("the workflow", edit=project.workflow)
+    base = project.commit("the workflow", edit=lambda: project.workflow(pulls.ASKS.replace(
+        "    steps:\n", "    steps:\n      - uses: ./.github/actions/mine\n")))
     project.record(400)
     mine = ("name: Mine\njobs:\n  check:\n    with:\n      check-files: evals/none.py\n  comment:\n    steps:\n"
             "      - uses: TriplePassLabs/tallylock-action/comment@v2\n")
@@ -1007,9 +1008,20 @@ def own(report, venv):
                  repr(result))
     other = project.repo/".github"/"workflows"/"other.yml"
     result = project.check(project.pull_event(project.pull(edit=lambda: other.write_text("name: Other\n")), 406))
-    ok = (gate_report(result)["action"]["changes_check"] == ["another file under .github"]
-          and itself in result.summary.splitlines()[0])
-    report.check("so is any other file under .github, because that workflow could write the comment", ok, repr(result))
+    ok = ("changes_check" not in gate_report(result)["action"] and itself not in result.summary and
+          f"\n- This pull request also changes {diff_link('.github/workflows/other.yml')}, which this check's workflow "
+          "file does not name. A workflow can write comments and delete artifacts, so look at that change too.\n"
+          in result.summary)
+    report.check("another workflow file is no part of the check, and is named with a reason", ok, f"{result!r} "
+                 f"{result.summary}")
+    path = ".github/actions/mine/action.yml"
+    result = project.check(project.pull_event(project.pull(edit=lambda: (
+        (project.repo/path).parent.mkdir(parents=True), (project.repo/path).write_text("name: Mine\n"))), 412))
+    found = gate_report(result)["action"]
+    ok = (found["changes_check"] == ["another file under .github"] and found["changes_check_files"] == [path]
+          and itself in result.summary.splitlines()[0]
+          and f"\n- This pull request changes {diff_link(path)}. Look at that change first: it" in result.summary)
+    report.check("an action that the workflow file uses is a part of it", ok, f"{result!r} {found} {result.summary}")
     # A file of check-files, the program that the command runs, one beside it, and one that the command only names. None
     # of them is a part of the check itself.
     evals, judges = project.repo/"evals", project.repo/"judges"

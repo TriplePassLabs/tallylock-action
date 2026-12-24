@@ -1376,12 +1376,60 @@ def own_parts(inp):
         ("the baseline file", baseline)) if path}
 
 
-def changed_here(inp, paths):
-    """The parts of the check itself among the paths a pull request changes, in fixed words. Every other file under
-    .github counts too: another workflow of the pull request could write as the same bot."""
-    changed = [words for path, words in own_parts(inp).items() if path in paths]
-    more = any(path.startswith(".github/") and path != workflow_path() for path in paths)
-    return changed + ["another file under .github"] * more
+# A path under .github/ in a workflow file, an action or a script, up to a blank, a quote or a sign of a shell. A step
+# that uses something of this repository, and a line that uses something of another one.
+HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),]*)?""")
+USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#]+)""")
+USES_THERE = re.compile(r"""^.*\buses["']?\s*:\s*["']?(?!\./)[^\s"'#]+@.*$""", re.M)
+# How many files a check reads to see what its workflow uses.
+HUB_READS = 12
+
+
+def hub_names(text):
+    """The paths in this repository that the text of a workflow file, an action or a script uses: any under .github/
+    that it names, and actions elsewhere. Nothing of a comment line, of another repository or of the filters of on:."""
+    text = re.sub(r"""(?m)^(["']?)on\1:.*\n(?:[ \t#].*\n|\n)*""", "", f"{text}\n")
+    text = re.sub(r"(?m)^\s*#.*$", "", USES_THERE.sub("", text))
+    return {name.rstrip("/") for name in [*HUB_PATH.findall(text), *USES_HERE.findall(text)]}
+
+
+def used_there(changed, there, read):
+    """The changed files under .github/ that this check uses: those that its workflow file names, or a file that it
+    names in turn. A folder counts whole, and an action is one. A name with an expression or a variable in it, or a file
+    that cannot be read, can stand for every one."""
+    names, queue, seen = set(), [workflow_path()], set()
+    while queue:
+        path = queue.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        text = read(path) if path and len(seen) <= HUB_READS else None
+        if text is None:
+            return changed
+        found = hub_names(text.decode("utf-8", "replace")) - names
+        if any(re.search(r"[${}\[]", name) or name == ".github" for name in found):
+            return changed
+        names |= found
+        for name in sorted(found):
+            actions = [f"{name}/{end}" for end in ("action.yml", "action.yaml") if f"{name}/{end}" in there]
+            queue += actions or ([name] if name in there else sorted(matching([name], there)))
+    return [path for path in changed if path in matching(names, changed)]
+
+
+# The fixed words for such a file. The comment has its name.
+IN_HUB = "another file under .github"
+
+
+def changed_here(inp, paths, there, read):
+    """What a pull request changes of the check itself: changed holds fixed words. hub holds the files under .github/
+    that count too, because this check uses them, and other_hub the rest of those. A workflow among these cannot change
+    this check, but it could write a comment as the same bot."""
+    parts = own_parts(inp)
+    changed = [words for path, words in parts.items() if path in paths]
+    hub = sorted(path for path in paths if path.startswith(".github/") and path not in parts)
+    used = used_there(hub, there, read) if hub else []
+    return {"changed": changed + [IN_HUB] * bool(used), "hub": used,
+            "other_hub": [path for path in hub if path not in used]}
 
 
 def plan_command(path):
@@ -1478,12 +1526,13 @@ def test_parts(command, paths, there):
             and not re.search(r"(?:^|/)\.[^/]*$|\.(?:txt|md)$", path, re.I)]
 
 
-def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
-    """What a pull request changes of its own check, for the state: changed holds fixed words. test holds the files that
+def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None, read=None):
+    """What a pull request changes of its own check, for the state: see changed_here(). test holds the files that
     can be a part of the test: those of check-files, and what the command tells. named holds the other files that the
     command names. Both also hold what somebody else changed after the baseline, a lock or a test set too: [path,
     whether this pull request changes it]. lost holds the lines of check-files that name no file. unseen: nothing here
-    shows a file of the test. token: that of the comment job, which has to fetch the baseline's commit first."""
+    shows a file of the test. token: that of the comment job, which has to fetch the baseline's commit first. read: a
+    file of the candidate, where no clone has it."""
     own = since = git_changes(base, candidate, cwd)
     if baseline.get("commit") not in (None, base):
         try:
@@ -1498,7 +1547,8 @@ def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
     test = {*matching(patterns, rest), *test_parts(command, rest, there),
             *(path for path in since - own if parts.get(path) in ("the lock", "the test set"))}
     named = {*named_by(command, rest)} - test - (own - since)
-    return {"changed": changed_here(inp, own), "test": [[path, path in own] for path in sorted(test)],
+    return {**changed_here(inp, own, there, read or (lambda path: content_at(path, candidate, None, True))),
+            "test": [[path, path in own] for path in sorted(test)],
             "named": [[path, path in own] for path in sorted(named)],
             "lost": [pattern for pattern in patterns if not matching([pattern], there)],
             "unseen": not (patterns or any(test_files(command, there)) or named_by(command, there))}
@@ -2717,8 +2767,11 @@ def first_looks(data, where=""):
     answer. A red answer says the second part later. where: "below " when the numbers come after these lines."""
     pull, first, second = data.get("pull"), [], []
     if data.get("changed"):
-        paths = {words: path for path, words in own_parts(data["inputs"]).items()}
-        parts = [change_link(paths[words], pull, words) if words in paths else words for words in data["changed"]]
+        paths, hub = {words: path for path, words in own_parts(data["inputs"]).items()}, data.get("hub") or []
+        parts = [change_link(paths[words], pull, words) if words in paths else words for words in data["changed"]
+                 if words != IN_HUB]
+        parts += [change_link(path, pull) for path in hub[:3]] + [
+            f"{counted(len(hub) - 3, 'more file')} under .github/"] * (len(hub) > 3)
         first.append(f"This pull request changes {series(parts)}. Look at that change first: it decides what this "
                      "check can say.")
     here, other = ([path for path, own in data.get("test") or () if own is wanted] for wanted in (True, False))
@@ -2733,6 +2786,19 @@ def first_looks(data, where=""):
         second.append(f"No file matches {listed(data['lost'])} of the input check-files, so a change there would not "
                       "show.")
     return first, second
+
+
+def other_hub(data):
+    """The changed files under .github/ that this check does not use, as at most two sentences."""
+    said, paths = [], data.get("other_hub") or []
+    for flows in (True, False):
+        names = [path for path in paths if path.startswith(".github/workflows/") is flows]
+        look = "that change" if len(names) == 1 else "those changes"
+        if names:
+            why = f" A workflow can write comments and delete artifacts, so look at {look} too." if flows else ""
+            said.append(f"This pull request also changes {listed(names, data.get('pull'))}, which this check's "
+                        f"workflow file does not name.{why}")
+    return said
 
 
 def named_changes(data):
@@ -2965,6 +3031,7 @@ def action_verdict(raw, blocks, summary, data, own=None):
         report["action"]["branch_state"] = own
     if data.get("changed"):
         report["action"]["changes_check"] = data["changed"]
+        report["action"].update({"changes_check_files": data["hub"]} if data.get("hub") else {})
     if test := [path for path, here in data.get("test") or () if here]:
         report["action"]["may_change_test"] = test
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
@@ -3155,6 +3222,7 @@ def check_summary(st):
     else:
         notes += newer
     notes += [line for part in first_looks(data) for line in part] + [named_changes(data)] * bool(data.get("named"))
+    notes += other_hub(data)
     if env("GITHUB_EVENT_NAME") in MERGES and "pr_not_stored" not in data.get("notes", []):
         if report is None:
             notes.append(NOTES["pr_not_stored"])
@@ -3720,9 +3788,18 @@ def comment_resolve(st):
     trees = st.path("trees")
     git_init(trees)
     fetch_commits(trees, [f"{candidate}:{TESTED_REF}", f"{base}:{BASE_REF}"], token, "--depth=1", "--filter=blob:none")
-    command = plan_command(artifact_receipt(st, inp["name"]) or "")
+    command, texts = plan_command(artifact_receipt(st, inp["name"]) or ""), {}
+
+    def read(path):
+        """A file of the tested commit, asked for once. None: it cannot be read."""
+        if path not in texts:
+            try:
+                texts[path] = content_at(path, candidate, token, False)
+            except Stop:
+                texts[path] = None
+        return texts[path]
     st.update(base=base, earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token),
-              **what_changed(inp, base, candidate, {}, command, trees))
+              **what_changed(inp, base, candidate, {}, command, trees, read=read))
     try:
         if inp["baseline"] == "branch":
             found, more = as_checked(st, inp, token, data["tallylock"], commits, base, pull["base_ref"])
@@ -3736,7 +3813,7 @@ def comment_resolve(st):
     if baseline.get("against"):
         baseline["direct"] = commit_of(f"{baseline['commit']}^1", cwd=folder) == baseline["against"]
     st.update(baseline=baseline, anchor=anchor, **more, steps=workflow_steps(candidate, token),
-              **what_changed(inp, base, candidate, baseline, command, trees, token))
+              **what_changed(inp, base, candidate, baseline, command, trees, token, read))
 
 
 # A time as GitHub's API writes it, so that two of them compare as texts.
@@ -4399,7 +4476,8 @@ def answer_text(st, data):
     loose, others = chosen_options(inp["raw"])
     if others:
         facts.append(f"Options that are not the default: {', '.join(others)}.")
-    details = [" ".join(facts), *(NOTES[key] for key in FOLD_NOTES if key in noted), *empty_releases(data)]
+    details = [" ".join(facts), *(NOTES[key] for key in FOLD_NOTES if key in noted), *empty_releases(data),
+               *other_hub(data)]
     (top if (verdict == "blocked" or baseline.get("kind") == "branch_missing") and not own else details).extend(
         passed_over(baseline))
     (top if compared(word) and word != "worse" else details).append(got_worse(baseline))

@@ -3,6 +3,7 @@
 Usage: python3 test/tc_comment.py [WORK_DIR]
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -330,9 +331,11 @@ def review(report, venv):
     other = project.repo/".github"/"actions"/"mine"/"action.yml"
     topic = project.pull(edit=lambda: (other.parent.mkdir(parents=True), other.write_text("name: Mine\n")))
     result, line, body = shown(topic, 503)
-    report.check("so is any other file under .github", line == "### TallyLock: no clear change, so this check is "
-                 f"green, but {itself}" and "This pull request changes another file under .github." in body,
-                 f"{result!r} {body}")
+    fold = body.partition("<details>")[2]
+    report.check("a file under .github that this workflow does not use is named in the fold", line == "### TallyLock: "
+                 "no clear change, so this check is green" and "\n\nThis pull request also changes "
+                 f"{diff_link('.github/actions/mine/action.yml')}, which this check's workflow file does not name.\n\n"
+                 in fold, f"{result!r} {body}")
 
     # Files that can be a part of the test: those of check-files, and what the command tells. The comment job reads the
     # command in the receipt, because it has no such input.
@@ -1675,7 +1678,8 @@ def whole_comment(report, action, state, data):
                  found.startswith(RED.replace("- `a`\n\n", "\n\n".join(["- `a`", *lines, ""]))), found)
     step = "Next: look for the cause in {}, or in something outside the code.\n\n"
     text = GATE_TEXT.replace("- `a`\n\n", f"- `a`\n\n{step}| The table |\n\n")
-    plain_step, more = "what changed since commit cccccccc", {"changed": ["the lock", "another file under .github"]}
+    plain_step, more = "what changed since commit cccccccc", {"changed": ["the lock", "another file under .github"],
+                                                              "hub": [".github/x.sh"]}
     found = shown(text=text.replace("{}, or", f"{plain_step}, or"), **files)[2]
     report.check("and with one, right after that step", found.startswith(RED.replace("- `a`\n\n", "\n\n".join([
         "- `a`", step.format(plain_step).strip(), *lines, "| The table |", ""]))), found)
@@ -1692,8 +1696,9 @@ def whole_comment(report, action, state, data):
         since = f"what changed since commit {words}"
         since = f"[{since.replace('`', '')}]({link})" if link else since
         wanted = ["### TallyLock: worse, so this check is red, and this pull request changes the check itself",
-                  f"This pull request changes {diff_link('evals/lock.json', 'the lock')} and another file under "
-                  ".github. Look at that change first: it decides what this check can say.", "The pass rate fell.",
+                  f"This pull request changes {diff_link('evals/lock.json', 'the lock')} and "
+                  f"{diff_link('.github/x.sh')}. Look at that change first: it decides what this check can say.",
+                  "The pass rate fell.",
                   "- `a`", step.format(since).strip(), easier.format(diff_link("evals/run_eval.py")), *after,
                   "| The table |"]
         report.check(f"links: to each changed file, and to what changed since {words} when that is the baseline or the "
@@ -1877,6 +1882,77 @@ def no_numbers(report, action, state):
         os.environ.pop(key)
         if value is not None:
             os.environ[key] = value
+
+
+def under_github(report, action):
+    """Which files under .github/ belong to this check: those that its workflow file names, or a file that it names."""
+    real = action.workflow_path
+    action.workflow_path = lambda: ".github/workflows/tallylock.yml"
+    run, scripts = "jobs:\n  check:\n    steps:\n      - run: {}\n", ".github/scripts"
+    use = "jobs:\n  check:\n    steps:\n      - uses: {}\n"
+    files = {f"{scripts}/a.sh": "set -e\n. .github/scripts/lib/b.sh\n", f"{scripts}/lib/b.sh": "echo\n",
+             f"{scripts}/c.py": "print()\n", ".github/actions/setup/action.yml": "runs:\n  steps:\n    - run: x\n",
+             ".github/actions/setup/run.sh": "echo\n", ".github/workflows/eval.yml": run.format("bash .github/x.sh"),
+             ".github/x.sh": "echo\n", ".github/CODEOWNERS": "* @a\n", "ci/act/action.yaml": run.format(
+                 "bash .github/x.sh"), ".github/workflows/other.yml": "on: push\n"}
+    every = sorted(path for path in files if path.startswith(".github/"))
+    a, b, c, setup, x = (f"{scripts}/a.sh", f"{scripts}/lib/b.sh", f"{scripts}/c.py", [
+        ".github/actions/setup/action.yml", ".github/actions/setup/run.sh"], ".github/x.sh")
+    for what, text, wanted in (
+            ("names nothing", run.format("python evals/run.py"), []),
+            ("names a script, which names another", run.format(f"bash {a}"), [a, b]),
+            ("names it from the workspace", run.format(f'bash "$GITHUB_WORKSPACE/{c}"'), [c]),
+            ("names a folder", f"{run.format('bash a.sh')}        working-directory: {scripts}/\n", [a, c, b]),
+            ("uses an action", use.format("./.github/actions/setup"), setup),
+            ("uses an action elsewhere, which names a script", use.format("./ci/act"), [x]),
+            ("calls a workflow, which names a script", "jobs:\n  check:\n    uses: './.github/workflows/eval.yml'\n",
+             [".github/workflows/eval.yml", x]),
+            ("names a glob", run.format(f"cat {scripts}/*.sh"), [a, b]), ("names a path with a variable", run.format(
+                f"bash {scripts}/$NAME.sh"), every), ("names a path with an expression", run.format(
+                    f"bash {scripts}/${{{{ matrix.name }}}}.sh"), every),
+            ("names all of .github", run.format("cp -r .github out"), every),
+            ("uses a workflow of another repository",
+             "jobs:\n  check:\n    uses: owner/a/.github/workflows/eval.yml@v1\n", []),
+            ("names one only in a comment", f"# see {a}\n{run.format('make')}", []),
+            ("names some only as a filter", f"on:\n  push:\n    paths:\n      - '.github/**'\n\n      - {a}\n"
+             f"{run.format('make')}", []), ("speaks of a page", run.format("curl https://a.github.io/.github-x"), []),
+            ("cannot be read", None, every)):
+        texts = {**files, ".github/workflows/tallylock.yml": text}
+        found = action.used_there(every, {*texts}, lambda path: texts[path] and texts[path].encode())
+        report.check(f"a workflow file that {what}: these files under .github belong to the check", found == [
+            path for path in every if path in wanted], str(found))
+    many = {f"{scripts}/{number}.sh": "echo\n" for number in range(20)}
+    texts, asked = {**many, ".github/workflows/tallylock.yml": run.format(f"cp -r {scripts} out")}, []
+    found = action.used_there([".github/CODEOWNERS"], {*texts}, lambda path: asked.append(path) or texts[path].encode())
+    report.check("a check reads few files for that, and then every one belongs to it", found == [".github/CODEOWNERS"]
+                 and len(asked) == action.HUB_READS, f"{found} {len(asked)}")
+    found = action.used_there([f"{scripts}/gone.sh"], {".github/workflows/tallylock.yml"}, lambda _: run.format(
+        f"bash {scripts}/gone.sh").encode())
+    report.check("a file that is taken away and is still named belongs to it", found == [f"{scripts}/gone.sh"],
+                 str(found))
+    action.workflow_path = real
+    # The words, with links.
+    pull = {"number": 7}
+    page = "https://github.com/owner/demo/pull/7/files#diff-"
+    link = {path: f"[`{path}`]({page}{hashlib.sha256(path.encode()).hexdigest()})" for path in every}
+    inputs = {"baseline": "branch", "lock": None}
+    for hub, said in (([a], link[a]), ([a, b, c], f"{link[a]}, {link[b]} and {link[c]}"),
+                      ([a, b, c, x, *setup], f"{link[a]}, {link[b]}, {link[c]} and 3 more files under .github/")):
+        found = action.first_looks({"pull": pull, "inputs": inputs, "changed": ["another file under .github"],
+                                    "hub": hub})[0]
+        report.check(f"{len(hub)} files that the check uses are named with links", found == [
+            f"This pull request changes {said}. Look at that change first: it decides what this check can say."],
+                     str(found))
+    flow, owners, other = ".github/workflows/other.yml", ".github/CODEOWNERS", ".github/workflows/eval.yml"
+    end = "which this check's workflow file does not name."
+    why = "A workflow can write comments and delete artifacts, so look at"
+    for names, said in (([], []), ([owners], [f"This pull request also changes {link[owners]}, {end}"]), (
+            [owners, flow], [f"This pull request also changes {link[flow]}, {end} {why} that change too.",
+                             f"This pull request also changes {link[owners]}, {end}"]),
+            ([other, flow], [f"This pull request also changes {link[other]} and {link[flow]}, {end} {why} those "
+                             "changes too."])):
+        found = action.other_hub({"pull": pull, "other_hub": names})
+        report.check(f"{len(names)} other files under .github are named in the fold", found == said, str(found))
 
 
 def last_look(report, action):
@@ -3135,15 +3211,17 @@ def changed_files(report, action):
             ("files of the test that it takes away", deleted, base, [], ["run", "judge"], [])):
         found = action.what_changed(inp, base, candidate, {"commit": baseline}, command, repo)
         report.check(f"what a pull request changes of its check, with {case}", found == {
-            "changed": changed, "test": files(*test), "named": files(*named), "lost": lost, "unseen": False},
+            "changed": changed, "hub": [places["flow"]] * bool(changed), "other_hub": [], "test": files(*test),
+            "named": files(*named), "lost": lost, "unseen": False},
             str(found))
     h.sh(["git", "checkout", "-q", "--detach", base], cwd=repo)
     newer = commit("on main: a new baseline file, lock and test set", lock="3", cases="3", flow="3", other="3")
     found = action.what_changed({**inp, "baseline": "file:other.py"}, newer, commit("on top of it", note="5"),
                                 {"commit": base}, command, repo)
     report.check("a lock and a test set that somebody else changed after the baseline can have changed the test, and a "
-                 "baseline file cannot", found == {"changed": [], "test": files("-cases", "-lock"), "named": [],
-                                                   "lost": lost, "unseen": False}, str(found))
+                 "baseline file cannot", found == {
+                     "changed": [], "hub": [], "other_hub": [], "test": files("-cases", "-lock"), "named": [],
+                     "lost": lost, "unseen": False}, str(found))
     # A command that shows no file, and one that shows something: a file, a folder, or a file of its own words only.
     for words, patterns, unseen in (
             (["npm", "run", "eval"], [], True), (["pytest"], [], True), ([], [], True),
@@ -3156,7 +3234,8 @@ def changed_files(report, action):
     found = action.what_changed({**inp, "check_files": ["prompts", "evals", "**/x.yml", "evals/*.json"]}, base, tested,
                                 {"commit": first}, command, repo)
     report.check("a file of check-files is named once, and one that has words of its own keeps them", found == {
-        "changed": names, "test": files("run", "-prompt"), "named": [], "lost": [], "unseen": False}, str(found))
+        "changed": names, "hub": [places["flow"]], "other_hub": [], "test": files("run", "-prompt"),
+        "named": [], "lost": [], "unseen": False}, str(found))
     # The comment job has to fetch the baseline's commit. Only a line that warns needs it, so nothing stops without it.
     real, asked, found = action.fetch_commits, [], []
 
@@ -3514,6 +3593,7 @@ def pieces(report, venv):
     base_walk(report, action)
     two_times(report, action)
     last_look(report, action)
+    under_github(report, action)
     base_words(report, action, state, data)
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
