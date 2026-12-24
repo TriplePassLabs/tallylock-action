@@ -18,11 +18,11 @@ What to do next:
 
 - A check that stops before it runs your eval says why in the comment: a wrong option, a missing permission, a clone without its history, an outage. When the lock file is not there, the comment has the commands that write one. A wrong option in both steps no longer leaves the pull request without a comment.
 - The log of a red check ends with the reasons, and with the last lines that a run without results printed.
-- TallyLock 0.3.9. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.8. Wherever the comment says to write a new lock, it has the commands. It names the cases that passed none of the runs, before or now, and those that your pull request repaired. Its sentences say which runs they speak of: "passed all 5 runs before and none of the 5 runs now". A first line that is green says how many new cases are not in the lock.
+- TallyLock 0.3.9. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.8. Wherever the comment says to write a new lock, it has the commands. It names the cases that passed none of the runs, before or now, and those that passed none before and all of them now. Its sentences say which runs they speak of: "passed all 5 runs before and none of the 5 runs now". A first line that is green says how many new cases are not in the lock.
 
 Also new:
 
-- Two workflow files whose checks have the same name each get a comment of their own, and both say that the names are the same. Until now one replaced the other's. When one of the checks gets a name of its own, its old comment says that it is out of date, and still counts its earlier checks.
+- Two workflow files whose checks have the same name each get a comment of their own, and the later one says that the names are the same. When the pull request adds or changes one of the two files, both say so from the start. Until now one replaced the other's. When a check gets another name, its old comment says that it is out of date, and still counts its earlier checks.
 - "This pull request changes the check itself" stands only for files that the check uses. Every other changed file under `.github/` is named and linked in the fold.
 - At most two remarks stand behind the answer in the first line. The others are sentences below it.
 - When the download of a release's receipt breaks off, the next try works. Until now a part of the file was in its way, so all three tries failed.

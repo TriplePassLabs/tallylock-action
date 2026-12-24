@@ -1432,8 +1432,11 @@ HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),\\{}\[
 USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#,{}]+)""")
 USES_THERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#,{}]+@[^\s"'#,{}]*""")
 COMMENT_LINE = re.compile(r"^\s*#.*$", re.M)
-# What starts a workflow: its on:, with every line below it. A list can stand as far left as the word above it.
-STARTS = re.compile(r"""^(["']?)on\1:.*\n(?:[ \t#-].*\n|\n)*""", re.M)
+# What starts a workflow: its on:, with every line below it. A list can stand as far left as the word above it. And
+# pull_request there, behind on: or first in its line: no word of a comment, and no branch of that name.
+STARTS = re.compile(r"""^\ufeff?(["']?)on\1[ \t]*:.*\n(?:[ \t#-].*\n|\n)*""", re.M)
+ON_PULLS = re.compile(r"""^(?:\ufeff?["']?on["']?[ \t]*:[^#\n]*?|[ \t\[{"',\w-]*?)\bpull_request"""
+                      r"""["']?[ \t]*(?:[:,\]}#]|$)""", re.M)
 # How many files are read to see what a workflow uses, and how many workflows to find another check of the same name.
 HUB_READS = 12
 
@@ -1870,8 +1873,12 @@ def without_file(runs, name, chain, behind, token, checkout):
 
 def check_names(text):
     """The names of the checks in a workflow file, None for one that is not known."""
-    return [inputs and inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in action_steps(
-        (text or b"").decode("utf-8", "replace")) if not kind]
+    return [step_name(inputs) for kind, _, inputs in action_steps((text or b"").decode("utf-8", "replace")) if not kind]
+
+
+def step_name(inputs):
+    """The name that a step of ours works under, from its inputs in a workflow file. None: the file does not show it."""
+    return None if inputs is None else inputs.get("name", CHECK_INPUTS["name"])
 
 
 def standing(baseline):
@@ -4074,6 +4081,12 @@ def comment_resolve(st):
               **what_changed(inp, base, candidate, baseline, command, trees, token, read))
 
 
+def on_pulls(text):
+    """Whether a workflow file starts on pull requests by itself."""
+    starts = STARTS.search(f"{text}\n")
+    return bool(starts and ON_PULLS.search(starts.group()))
+
+
 def namesakes(name, base, candidate, cwd, read):
     """The other workflow files that check pull requests under this name and write a comment, when this pull request
     adds or changes one of them, or this check's own file. So each of the comments says so at once. The check of a
@@ -4083,8 +4096,7 @@ def namesakes(name, base, candidate, cwd, read):
              if FLOW_FILE.fullmatch(path) and path != mine and (mine in changed or path in changed)}
 
     def answers(path):
-        starts = STARTS.search((read(path) or b"").decode("utf-8", "replace") + "\n")
-        return starts and re.search(r"\bpull_request\b", COMMENT_LINE.sub("", starts.group())) and (
+        return on_pulls((read(path) or b"").decode("utf-8", "replace")) and (
             {"", "/comment"} <= own_kinds(path, name, read))
     return [path for path in sorted(files, key=lambda path: (path not in changed, path))[:HUB_READS] if answers(path)]
 
@@ -4915,6 +4927,9 @@ def marker(name):
     return f"<!-- tallylock-action comment: {name} -->"
 
 
+MARKER_RE = re.compile(marker("([a-z0-9][a-z0-9-]{0,31})"))
+
+
 def first_line(body):
     return body.split("\n", 1)[0].rstrip("\r")
 
@@ -5035,48 +5050,61 @@ def comment_call(st, token, method, path, *flags, body=None):
 def own_comments(pages, name, token):
     """(our comments, those that nobody writes any more, the other workflow files whose check writes comments of this
     name), the oldest comment first. A comment is written by github-actions[bot], a login no person can have, and starts
-    with exactly the marker of this gate. It belongs to the workflow file that it names. Without one of this file, one
+    with exactly the marker of its gate. It belongs to the workflow file that it names. Without one of this file, one
     without a file is ours, because it is from an older version. Without that too it is the oldest of a file that has no
     such check any more at the tested commit, for certain: the file or its check has another name now. When such a
-    comment says already that it is out of date, only its own file takes it again."""
-    items = sorted((item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)
+    comment says already that it is out of date, only its own file takes it again. A comment of this file with a name
+    that its checks had before is one that nobody writes any more."""
+    every = sorted((item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)
                     and type(item.get("id")) is int and isinstance(item.get("body"), str)
                     and isinstance(item.get("user"), dict) and item["user"].get("login") == BOT_NAME
-                    and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
+                    and item["user"].get("type") == "Bot" and MARKER_RE.fullmatch(first_line(item["body"]))),
                    key=lambda item: item["id"])
-    files, mine = {item["id"]: owner_of(item["body"]) for item in items}, workflow_path()
-    known = {path: own_kinds(path, name, lambda path: content_at(path, env("GITHUB_SHA"), token, False))
-             for path in {*files.values()} - {None, mine}}
-    others = sorted(path for path, kinds in known.items() if "" in kinds)
-    own = [item for item in items if files[item["id"]] == mine] or [
-        item for item in items if files[item["id"]] is None]
-    left = [item for item in items if not known.get(files[item["id"]], {None}) & {"", "/comment", None}
-            and item["body"].replace("\r", "").split("\n")[3:4] != [out_of_date(name)]]
-    return (own, left, others) if own else (left[:1], left[1:], others)
+    whose, mine = {item["id"]: (owner_of(item["body"]), name_of(item["body"])) for item in every}, workflow_path()
+    # This name in another file, and another name in this one.
+    kinds = {(path, word): own_kinds(path, word, lambda path: content_at(path, env("GITHUB_SHA"), token, False))
+             for path, word in {*whose.values()} if path and (path == mine) != (word == name)}
+    left = [item for item in every if not kinds.get(whose[item["id"]], {None}) & {"", "/comment", None}
+            and not out_of_date(item["body"])]
+    ours = [item for item in every if whose[item["id"]] == (mine, name)] or [
+        item for item in every if whose[item["id"]] == (None, name)] or [
+        item for item in left if whose[item["id"]][1] == name][:1]
+    return ours, [item for item in left if item not in ours], sorted(
+        path for (path, word), found in kinds.items() if word == name and "" in found)
 
 
-def out_of_date(name):
+def name_of(body):
+    """The name of the check that a comment belongs to."""
+    return MARKER_RE.fullmatch(first_line(body)).group(1)
+
+
+def outdated(name):
     """The first line of a comment that nobody writes any more."""
     return f"{named(name)}: this comment is out of date"
 
 
-def retired(name, body, edited):
+def out_of_date(body):
+    """Whether a comment says that already."""
+    return body.replace("\r", "").split("\n")[3:4] == [outdated(name_of(body))]
+
+
+def retired(body, edited):
     """The new text of such a comment, so that nobody reads its old answer. The answers that it holds stay in its hidden
     lines, and their colours in sight: a new name for a check hides no red one."""
     first, second, third = body.replace("\r", "").split("\n")[:3]
-    state, file = read_answers(body), posixpath.basename(owner_of(body))
+    state, file, name = read_answers(body), posixpath.basename(owner_of(body)), name_of(body)
     if edited:
         second = second.replace(" edited=0", " edited=1", 1)
-    text = (f"{first}\n{second}\n{third}\n{out_of_date(name)}\n\n{safe_code(file)} has no check with the name "
+    text = (f"{first}\n{second}\n{third}\n{outdated(name)}\n\n{safe_code(file)} has no check with the name "
             f"{safe_code(name)} any more. The newest answers stand in the other comments.\n")
     return text + other_answers([item[3] for item in state["answers"]], state["dropped"], edited or state["edited"])
 
 
-def retire(st, token, name, left):
+def retire(st, token, left):
     """Write that text into these comments. One that changed since they were listed waits for the next check, and so
     does one that cannot be written now: the answer of this check is posted already."""
     for item in left:
-        body = retired(name, item["body"], edited_by_other(token, item))
+        body = retired(item["body"], edited_by_other(token, item))
         path = f"issues/comments/{item['id']}"
         if (comment_call(st, token, "GET", path) or {}).get("body") == item["body"]:
             comment_call(st, token, "PATCH", path, body=body)
@@ -5103,7 +5131,7 @@ def own_kinds(path, name, read):
         except Stop:
             return {*kinds, None}
         steps = action_steps(text)
-        said = [(kind, inputs and inputs.get("name", CHECK_INPUTS["name"])) for kind, _, inputs in steps]
+        said = [(kind, step_name(inputs)) for kind, _, inputs in steps]
         kinds |= {kind for kind, value in said if value == name}
         # Each use of something elsewhere has to be a step of ours that was read.
         if len(ELSEWHERE.findall(text)) != len(steps) or None in [value for _, value in said]:
@@ -5234,7 +5262,7 @@ def comment_post(st):
             good = isinstance(url, str) and re.fullmatch(r"https://[A-Za-z0-9._/#-]{1,500}", url)
             st.update(posted=done[0], url=url if good else "")
             if done[0] == "posted":
-                retire(st, env("TL_TOKEN"), name, done[2])
+                retire(st, env("TL_TOKEN"), done[2])
             return
         if wait is not None:
             time.sleep(wait)

@@ -349,6 +349,14 @@ def life(report, venv):
                  and "/runs/284/attempts/1)" in later[5] and "### TallyLock (tone): " in later[6], f"{later[4:]}")
     topic = project.pull(edit=lambda: (project.workflow(STEPS), flow.write_text(STEPS)))
     later = answered(topic, (286, "tallylock.yml", "release"))
+    # The only workflow file gives its check another name.
+    project.keep("comments.json", planted)
+    old = answered(project.pull(edit=lambda: project.workflow(STEPS)), (287, "tallylock.yml", "release"))[-1]
+    now = answered(project.pull(edit=lambda: project.workflow(named)), (288, "tallylock.yml", "tone"))
+    report.check("the check of the only workflow file gets another name: its old comment says that it is out of date",
+                 len(now) == 6 and now[4] == "\n".join([*old.split("\n")[:3], said.replace(
+                     "2, and both were green", "1, and it was green")]) and "/runs/288/attempts/1)" in now[5]
+                 and "### TallyLock (tone): " in now[5] and "out of date" not in now[5], f"{now[4:]}")
     report.check("with its old name it goes on in the comment that was out of date", len(later) == 7
                  and "/runs/286/attempts/1)" in later[4] and "out of date" not in later[4]
                  and "\n\nEarlier checks of this pull request: 2, and both were green.\n" in later[4], f"{later[4:]}")
@@ -2253,6 +2261,7 @@ def two_files(report, action):
                       f"docker://alpine:3.21\n    - uses: {ours}\n      with:\n        name: x\n    - uses: "
                       "\"TriplePassLabs/tallylock-action/comment@v2\"\n      with:\n        name: x"),
         "both": ("steps:\n    - ", f"acme/x@v1\n    - uses: {ours}\n      with:\n        name: release"),
+        "bare": ("steps:\n    - ", f"actions/checkout@v7\n    - uses: {ours}"),
         "on one line": ("steps:\n    - ", f"actions/checkout@v7\n    - {{uses: {ours}, with: {{name: release}}}}"),
         **{name: ("steps:\n    - ", f"./tools/{name} # ours") for name in (
             "check", "any", "flat", "setup", "outer", "loop", "deep0", "down", "gone", "inner")},
@@ -2274,7 +2283,7 @@ def two_files(report, action):
     def old_one(number, owner):
         """A comment that says already that it is out of date."""
         item = comment(number, owner)
-        return {**item, "body": action.retired("release", item["body"], False)}
+        return {**item, "body": action.retired(item["body"], False)}
     for what, items, mine, others, *left in (
             ("none", [], [], []), ("one from an older version", [comment(5, None)], [5], []),
             ("our own", [comment(5, "tone")], [5], []),
@@ -2309,6 +2318,7 @@ def two_files(report, action):
             ("that of a file with the check and an action from elsewhere", [comment(5, "both")], [], ["both"]),
             ("that of a file with GitHub's own actions", [comment(5, "of GitHub")], [5], []),
             ("that of a file with a step that is not read", [comment(5, "on one line")], [], []),
+            ("that of a file whose check has no inputs", [comment(5, "bare")], [], ["bare"]),
             ("that of a file that calls neither", [comment(5, "calls none")], [5], []),
             ("that of a file whose own action has one", [comment(5, "check")], [], ["check"]),
             ("that of a file whose own action has one of any name", [comment(5, "any")], [], []),
@@ -2327,6 +2337,27 @@ def two_files(report, action):
     report.check("nothing outside the repository is asked for, and few files for one that never ends", not [
         path for path in asked if ".." in path] and sum("deep" in path for path in asked) <= action.HUB_READS + 2,
                  str(asked))
+    # The check of this very file had another name before, and its old comment is there.
+    asked.clear()
+    one, both = STEPS.replace("          lock:", "          name: {}\n          lock:", 1), STEPS + STEPS[STEPS.index(
+        "  check:"):].replace("          lock:", "          name: old\n          lock:")
+    for what, now, left in (
+            ("a new name", STEPS, [5]), ("two checks, one with that name", both, []),
+            ("that name in the step of the check only", one.replace("{}", "old"), []),
+            ("that name in the step of the comment only", STEPS.replace("          lock:", "          name: old\n"
+                                                                        "          lock:").replace("old", "x", 1), []),
+            ("a name out of an expression", one.replace("{}", "${{ matrix.eval }}"), []),
+            ("a step from elsewhere", STEPS.replace("actions/checkout", "acme/checkout"), []), ("no check", None, [5])):
+        texts[flow("tone")] = now
+        texts.pop(flow("tone")) if now is None else None
+        items = [comment(5, "tone", "old"), comment(6, "tone"), comment(7, "none", "old"), comment(8, None, "old"),
+                 comment(9, "tone", "old", "me"), {**comment(4, "tone", "old"), "body": action.retired(
+                     comment(4, "tone", "old")["body"], False)}]
+        found = [action.own_comments([part], "release", "") for part in (items, [items[0]], items[2:])]
+        report.check(f"the old comment of a check whose file has {what} now", [[[item["id"] for item in part[place]] for
+                     place in (0, 1)] for part in found] == [[[6], left], [[], left], [[], []]] and not any(
+                         part[2] for part in found) and {*asked} == {flow("tone")}, f"{found} {asked}")
+    texts.pop(flow("tone"), None)
     text = "### TallyLock: better, so this check is green\n\nThe rest.\n\nThis is for commit aaaaaaaa.\n"
     said = (" workflow files use the name `release` for a TallyLock check: {}. Give each a name of its own: the input "
             "`name`, in the step of the check and in the step of its comment.")
@@ -2385,6 +2416,18 @@ def one_name(report, action):
             return h.sh(["git", "show", f"{tested}:{path}"], cwd=repo).encode() if "down" not in path else None
         except Exception:
             return None
+    for text, right in (
+            ("on: pull_request", True), ("on: [push, pull_request]", True), ("'on': [ 'pull_request' ]", True),
+            ("on:\n  pull_request:\n    branches: [main]", True), ("on:\n- push\n- pull_request", True),
+            ("on:\n  push:\n  pull_request: # both", True), ("on:\n  \"pull_request\":", True), (
+                "on: [push,\n     pull_request]", True), ("on: {push: {}, pull_request: {}}", True),
+            ("on : pull_request", True), ("\ufeffon: pull_request", True), ("name: x\n\non: pull_request\njobs:", True),
+            ("on:\n  push:\n    branches: [pull_request]", False), ("on: push # not pull_request", False),
+            ("on:\n  push: # pull_request:\n  # pull_request:", False), ("on: pull_request_target", False),
+            ("on:\n  pull_request_target:\n  pull_request_review:", False), ("on: push\njobs:\n  pull_request:", False),
+            ("jobs:\n  pull_request:", False), ("", False)):
+        report.check(f"{text!r} {'starts' if right else 'does not start'} on pull requests", action.on_pulls(
+            text) is right)
     many = {f"many-{number:02}": "=" for number in range(14)}
     for what, files, mine, wanted, reads in (
             ("a copy of this file", {"prices": "="}, "tallylock", ["prices"], 1),
@@ -2479,12 +2522,12 @@ def nobody_writes(report, action, comment, answer):
             ("without an answer", comment(5, "none")["body"], False, said.format("`none.yml`")),
             ("whose hidden line nobody can read", comment(5, "none")["body"].replace("dropped", "x"), False,
              said.format("`none.yml`") + other)):
-        found = action.retired("release", text, edited)
+        found = action.retired(text, edited)
         report.check(f"a comment that nobody writes any more, {what}: it says so, and keeps its answers", found.split(
             "\n", 3)[3] == wanted[1:] and action.read_answers(found) == {**action.read_answers(text), "edited": bool(
                 edited or action.read_answers(text)["edited"])} and action.owner_of(found) == action.owner_of(text)
-                     and action.retired("release", found, False) == found, found)
-    found = action.retired("tone", body, False)
+                     and action.retired(found, False) == found, found)
+    found = action.retired(body.replace("comment: release", "comment: tone"), False)
     report.check("such a comment of a check with a name of its own", "\n### TallyLock (tone): this comment is out of "
                  "date\n\n``a`b.yml`` has no check with the name `tone` any more. " in found, found)
     first, second = comment(5, "none"), comment(6, "gone")
@@ -2497,10 +2540,10 @@ def nobody_writes(report, action, comment, answer):
             calls.append((method, number, body))
             return None if method == "PATCH" else {"body": now.get(number, {5: first, 6: second}[number]["body"])}
         action.comment_call, action.edited_by_other = call, lambda *_: False
-        action.retire(None, "", "release", [first, second])
+        action.retire(None, "", [first, second])
         found = [(number, text) for method, number, text in calls if method == "PATCH"]
         report.check(f"comments that nobody writes any more get their new text: {what}", found == [
-            (number, action.retired("release", {5: first, 6: second}[number]["body"], False)) for number in wanted],
+            (number, action.retired({5: first, 6: second}[number]["body"], False)) for number in wanted],
                      str(calls))
     action.comment_call, action.edited_by_other = real
 
