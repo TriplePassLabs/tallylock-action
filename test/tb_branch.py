@@ -1593,6 +1593,21 @@ def older(report, venv):
                      and fine.outputs["pass-rate"] == "not_worse" and worse.code == 3
                      and worse.outputs["reasons"] == "claim_worse", f"{fine!r} {worse!r}")
 
+    # How an eval gives a run that counts: the gate of the older versions does not say it, so the comment does. An eval
+    # may end with 1 when cases fail. With a lock its results count all the same, so nothing is said of that.
+    project.venv, ends = here.venv, json.dumps(["sh", "-c", f"{' '.join(h.COMMAND)}; exit 1"])
+    said = ("Some of these runs failed, so they do not count. With a lock, a run counts when your eval wrote the file "
+            "that `import` names. ")
+    for run_id, name, values, inputs, times in (
+            (955, "runs without results do not count", {"crash": True}, usual, 1),
+            (956, "runs with results count, whatever the exit code", {"fail": SIX}, {**usual, "command": ends}, 0)):
+        event = project.pull_event(project.pull(**values), run_id)
+        red, _ = project.check(event, inputs), project.comment(event, {"tallylock-version": version})
+        body = project.comments()[-1]["body"]
+        report.check(f"with {version}, {name}, and the comment says so only of the first", red.code == 3
+                     and body.count(f"\n\n{said}") == times and body.count("- `case-10`") == 1 - times,
+                     f"{red!r} {body}")
+
 
 def empty(report, venv):
     """Runs that no comparison can use. Main's own run is red and says what is wrong and how to give good ones, and so
