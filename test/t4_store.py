@@ -88,6 +88,27 @@ def plans(timeline):
     return sorted({path.split("/")[2] for path in timeline.files() if path.startswith(".tallylock/plans/")})
 
 
+def release_notes(report, t, tip):
+    """The text of a release: none, GitHub's own list of changes, a file, or both. Each time there is no release yet."""
+    path, made = t.base/"gh"/"releases.json", []
+    (t.base/"empty"/"notes.md").write_text("Our text.\n")
+    kept = path.read_text()
+    for number, (given, wanted) in enumerate((
+            ({}, ["--notes", ""]), ({"generate-notes": "true"}, ["--generate-notes"]),
+            ({"notes-file": "notes.md"}, ["--notes-file", "notes.md"]),
+            ({"generate-notes": "true", "notes-file": "notes.md"},
+             ["--generate-notes", "--notes-file", "notes.md"]))):
+        path.write_text("[]")
+        job = t.job(f"attach-notes-{number}", 1001, 1, "v0.1.0").run("attach/action.yml", t.base/"empty", {
+            "store-tip": tip, "publish": "false", **given, **ATTACH_POLICY})
+        calls = [json.loads(line) for line in (t.base/"gh"/"calls.log").read_text().splitlines()]
+        create = [row for row in calls if row[:2] == ["release", "create"]][-1]
+        made.append([job.code, create[create.index("--title") + 2:] == wanted or create])
+    path.write_text(kept)
+    report.check("attach asks GitHub for its list of changes with generate-notes, behind the text of notes-file",
+                 made == [[0, True]] * 4, str(made))
+
+
 def main():
     if WORK.exists():
         shutil.rmtree(WORK)
@@ -115,6 +136,7 @@ def main():
           and stored_report.get("store_tip") == tip1)
     report.check("attach: draft, two assets, publish, store_tip recorded", ok, f"{attach!r} {release}")
 
+    release_notes(report, t, tip1)
     again = t.job("attach-again", 1001, 1, "v0.1.0").run("attach/action.yml", t.base/"empty",
                                                          {"store-tip": tip1, **ATTACH_POLICY})
     state = t.base/"run-1001-1-attach-again"/"tallylock"/"attach-release"/"state.json"

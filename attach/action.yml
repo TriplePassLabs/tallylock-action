@@ -23,6 +23,10 @@ inputs:
     description: 'A file with the release notes.'
     required: false
     default: ''
+  generate-notes:
+    description: 'true adds GitHub''s own list of changes to a release that attach creates, after the text of notes-file.'
+    required: false
+    default: 'false'
   prerelease:
     description: 'true marks the release as a prerelease.'
     required: false
@@ -143,6 +147,7 @@ runs:
         TL_TAG: ${{ inputs.tag }}
         TL_TITLE: ${{ inputs.title }}
         TL_NOTES_FILE: ${{ inputs.notes-file }}
+        TL_GENERATE_NOTES: ${{ inputs.generate-notes }}
         TL_PRERELEASE: ${{ inputs.prerelease }}
         TL_PUBLISH: ${{ inputs.publish }}
         TL_TALLYLOCK_VERSION: ${{ inputs.tallylock-version }}

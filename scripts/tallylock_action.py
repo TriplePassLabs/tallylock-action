@@ -87,9 +87,9 @@ COMPARED_POLICY = ("mode", "name", "baseline", "candidate_commit", "baseline_com
                    "score_direction", "score_tolerance", "on_command_change", "on_dataset_unknown")
 STORE_INPUTS = {"name": "release", "ledger-branch": "tallylock-ledger", "ledger-store-content": "auto",
                 "tallylock-version": ""}
-ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "", "prerelease": "false",
-                 "publish": "true", "tallylock-version": "", **POLICY_INPUTS, "sign": "false",
-                 "sign-private-repository": "false"}
+ATTACH_INPUTS = {"name": "release", "store-tip": "", "tag": "", "title": "", "notes-file": "",
+                 "generate-notes": "false", "prerelease": "false", "publish": "true", "tallylock-version": "",
+                 **POLICY_INPUTS, "sign": "false", "sign-private-repository": "false"}
 COMMENT_INPUTS = {"name": "release", "check-result": "", "lock": "", "dataset": "", "check-files": "", **POLICY_INPUTS,
                   "tallylock-version": ""}
 # The most runs of a plan that a later check may go on with, when nobody sets max-attempts.
@@ -3123,6 +3123,7 @@ def attach_pre(st):
         sign_requirements = sign_requirements_file(version)
     st.update(inputs={"name": values["name"], "tag": tag, "store_tip": tip or None,
                       "title": values["title"] or tag, "notes": notes,
+                      "generate_notes": boolean(values, "generate-notes"),
                       "prerelease": boolean(values, "prerelease"), "publish": boolean(values, "publish"),
                       "version": version, "requirements": requirements, "policy": policy,
                       "sign": sign, "sign_private_repository": sign_private, "sign_requirements": sign_requirements})
@@ -3302,7 +3303,9 @@ def attach_release(st):
         raise Stop(3, "release_already_published", SENTENCES["release_already_published"])
     if release is None:
         args = ["release", "create", tag, "--verify-tag", "--draft", "--title", inp["title"]]
-        args += ["--notes-file", inp["notes"]] if inp["notes"] else ["--notes", ""]
+        # GitHub writes its own list of changes, behind the text of notes-file.
+        args += ["--generate-notes"] if inp["generate_notes"] else []
+        args += ["--notes-file", inp["notes"]] if inp["notes"] else ["--notes", ""] * (not inp["generate_notes"])
         if inp["prerelease"]:
             args.append("--prerelease")
         if gh(args, token, read=False).returncode != 0:

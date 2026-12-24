@@ -126,6 +126,7 @@ Output: `tip`, the store commit after this run. Pass it to `attach` as `store-ti
 | `tag` | (empty) | The release tag; empty uses the pushed tag |
 | `title` | (empty) | The release title; empty uses the tag |
 | `notes-file` | (empty) | A file with the release notes |
+| `generate-notes` | `false` | `true` adds GitHub's own list of changes to a release that `attach` creates, after the text of `notes-file` |
 | `prerelease` | `false` | `true` marks the release as a prerelease |
 | `publish` | `true` | `false` leaves the release as a draft |
 | `tallylock-version` | (empty) | As for the check |
