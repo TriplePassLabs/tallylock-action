@@ -3897,7 +3897,8 @@ def with_place(text, data):
 
     def placed(match, held):
         place, name = option_place(data), re.match(r"`+yaml\n([a-z-]+): ", held[int(match.group(2))])
-        there = [bool(name) and name.group(1) in step[2] for step in found] if found else [bool(match.group(1))]
+        # Without the file only this step is known, and the other one can be without that line.
+        there = [bool(name) and name.group(1) in step[2] for step in found] if found else [bool(match.group(1)), False]
         if name and all(there):
             return f"change the line with `{name.group(1)}` {place} to this one:"
         return f"{'put this line, in place of an old one,' if any(there) else 'add this line'} under `with:` {place}:"

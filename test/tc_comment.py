@@ -2283,7 +2283,7 @@ def workflow_file(report, action, data):
             ("a file that is read", STEPS, {}, add, f"add this line under `with:` {here}"),
             ("a file that is not", "", {}, add, f"add this line under `with:` {unknown}"),
             ("a file that is not, and this step has a value", "", one_lock_only, change,
-             f"change the line with `on-lock-change` {unknown} to this one"),
+             f"put this line, in place of an old one, under `with:` {unknown}"),
             ("a line that is there already", having(STEPS, accept, accept), one_lock_only, change, both),
             ("the default is written out in both", having(STEPS, block, block), {}, add, both),
             ("a line that only the check has", having(STEPS, accept), {}, add, instead),
