@@ -2,6 +2,12 @@
 
 What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
 
+## v2.1.5
+
+Security:
+
+- The comment and the job summary change a few fixed sentences of TallyLock, for example to say how a branch gets a newer baseline. They looked for these sentences in the whole text, names of cases included. So a pull request could bring a case whose name holds such a sentence, and a link or a mention behind it. The name then left its code span, and the bot's comment showed that link or mention as if it were our own. Now every name is taken out before a word is changed. This was in v2.1.4 only.
+
 ## v2.1.4
 
 - TallyLock 0.3.6. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.5.

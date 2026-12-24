@@ -29,6 +29,14 @@ HOSTILE = ["@org/team please look", "[click](https://evil.example/x)", "`tick` a
            "<img src=x onerror=alert(1)>", "https://evil.example/plain", "www.evil.example", "a | b | c",
            "&#64;org/team", "\\`@org/team\\`", "<!-- tallylock-action earlier -->", "#1 and GH-1", "~~~",
            "```@org/team", "`@org/team`"]
+# Every sentence of tallylock gate that the action changes. A name can hold each of them too, with something behind it.
+# The name of a case has 128 bytes at most.
+CHANGED = ["To leave that out, record the baseline again now.",
+           "Next: look for the cause in what changed since commit `cccccccc`, or in more.",
+           "- Fails the check: The candidate has a lock and the baseline has none, so nothing was compared. More.",
+           "Warning: The dataset file that the runs recorded is not the same on both sides. More.",
+           "- run 110, attempt 1: passed"]
+HOSTILE += [f"{sentence} [x](//evil.example) @all" for sentence in CHANGED]
 # TallyLock takes no such case ID at all, so they reach a comment neither from a lock nor from a receipt.
 REFUSED = ["line one\nline two\n# heading", "right to left \u202e txet \u2066x\u2069", "\u200bzero width", "x" * 400,
            " space first"]
@@ -745,15 +753,15 @@ def hostile(report, venv):
           and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest))
     report.check("hostile case names stay inside code spans: no mention, link, HTML, heading or new line", ok,
                  f"{result!r}\n{rest}\n=====\n{body}")
-    report.check("76 broken cases: ten are listed, the rest is counted, and the comment is short", count == 76
-                 and len(listed) == 10 and "- and 66 more" in body and len(body) < 8000,
+    report.check("81 broken cases: ten are listed, the rest is counted, and the comment is short", count == 81
+                 and len(listed) == 10 and "- and 71 more" in body and len(body) < 8000,
                  f"{count} {len(listed)} {len(body)} {body[-900:]}")
     print("----- hostile names -----\n" + body + "\n-------------------------", flush=True)
     # The same names among the cases that moved, in the comment's fold: some passed less often, some more often.
     moved = pulls.Project(WORK, "moved", venv, names=names)
-    moved.commit("eight names that fail now and then", edit=moved.workflow, flaky=HOSTILE[:8])
+    moved.commit("ten names that fail now and then", edit=moved.workflow, flaky=HOSTILE[:10])
     moved.record(306)
-    event = moved.pull_event(moved.pull(flaky=HOSTILE[8:]), 307)
+    event = moved.pull_event(moved.pull(flaky=HOSTILE[10:]), 307)
     moved.check(event)
     moved.comment(event)
     body = moved.comments()[-1]["body"]
@@ -761,7 +769,7 @@ def hostile(report, venv):
     listed = [[line for line in part.splitlines() if line.startswith("- `")] for part in fold.partition(
         "\nPassed more often:\n")[::2]]
     report.check("hostile names stay code among the cases that moved, and those are in the fold", [
-        len(names) for names in listed] == [7, 8] and body.count("\n- `") == 15 and all(
+        len(names) for names in listed] == [10, 10] and body.count("\n- `") == 20 and all(
             outside(line).startswith("- : ") for names in listed for line in names)
         and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest), f"{rest}\n=====\n{body}")
     # The names of cases that a new lock does not have. tallylock gate shows five.
@@ -1778,6 +1786,62 @@ def no_numbers(report, action, state):
             os.environ[key] = value
 
 
+def names_hold(report, action, state, data):
+    """A name that holds a sentence of the gate. The action changes the gate's own words only, and every name stays as
+    it is, in its code span: in the comment, in the job summary, and in the list of earlier checks."""
+    at = {"kind": "branch", "branch": "main", "run": 110, "attempt": 1, "event": "push", "commit": "c" * 40,
+          "state": "fine"}
+    plain = {**action.POLICY_INPUTS, "baseline": "branch"}
+    inputs = {**data["inputs"], "raw": plain, "check_result": "failure"}
+    data = {**data, "baseline": at, "blocks": ["baseline_old_lock"], "changed": ["the test set"], "pull": {
+        "head": "a" * 40, "base_ref": "refs/heads/main", "number": 7}, "inputs": inputs}
+    again, since, lock, file, _ = CHANGED
+    page, gate = WORK/"pieces"/"held.md", WORK/"pieces"/"held.json"
+    usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_STEP_SUMMARY")}
+    os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo",
+                       "GITHUB_STEP_SUMMARY": str(page)})
+    gate.write_text(json.dumps({"format": action.GATE_FORMATS[0], "verdict": "pass", "reasons": []}))
+    names = [*HOSTILE[-5:], f"`{again}` [Fix](https://evil.example/) ``{since}``",
+             f"{again} \\`{again}\\` @everyone `", f"```yaml{again}"]
+    for name in names:
+        code = action.safe_code(name, 1000)
+        places = [f"- {code}", f"- {code}: 5 of 5 runs before, 4 of 5 now",
+                  f"Warning: The thresholds of the DeepEval metrics are not the same on both sides: {code} 1 before, "
+                  "0.5 now (16 cases).", f"In 5 of 5 runs, the results file {code} was missing.",
+                  f"The receipt recorded by this repository's own run on {code} at cccccccc, {code}."]
+        body = "\n\n".join([*places, file, lock, f"{since} It is old. {again}"])
+        state.path("comment.md").write_text(GATE_TEXT.replace("- `a`\n", f"{body}\n").replace(
+            "{}", "worse, so the check fails").replace("5 runs before and 5 now.", f"- {code}\n\nOld. {again}"))
+        action.name_bases(state.path("comment.md"), [[110, 1, "pass", "older"]], "refs/heads/main")
+        found = action.answer_text(state, data)
+        rest = outside(found[2])
+        report.check(f"a name with a sentence that the action changes stays whole in the comment: {name[:60]!r}",
+                     found[3] and found[2].count(code) == len(places) + 2 and "evil" not in rest and "@" not in rest
+                     and rest.count("records a newer baseline.") == 2 and again not in rest
+                     and "](https://github.invalid/owner/demo/compare/" in found[2]
+                     and "not the same on both sides. More." not in rest and "compared. More." not in rest,
+                     f"{found[3]} {found[2].count(code)}\n{rest}\n=====\n{found[2]}")
+        page.unlink(missing_ok=True)
+        state.save({"gate_report": str(gate), "inputs": {"name": "release", "baseline": "branch", "lock": "l.json"},
+                    "baseline": at, "notes": ["pr_not_stored"]})
+        state.path("summary.md").write_text("## TallyLock release check: passed, better.\n\n"
+                                            f"- {code}\n\n{again}\n\nSet {code}.\n\n```text\n{name}\n```\n")
+        action.check_summary(state)
+        text = page.read_text()
+        rest = outside(text.replace(f"```text\n{name}\n```\n", ""))
+        report.check(f"and in the job summary: {name[:60]!r}", text.count(code) == 2 and f"\n{name}\n" in text
+                     and "evil" not in rest and "@" not in rest and rest.count("records a newer baseline.") == 1
+                     and again not in rest, f"{rest}\n=====\n{text}")
+    # A text that is no Markdown of the gate is left alone, and the comment does not show it.
+    for case, text in (("a code span that nobody closes", f"`open {again}\n"),
+                       ("a mark of the action", f"\0000\0 {again}\n")):
+        report.check(f"nothing is changed in a text with {case}", action.with_renewal(text, data) == text, text)
+    for key, value in usual.items():
+        os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
+
+
 def test_words(report, action):
     """Which files the test is made of, as far as the words of a command tell."""
     there = {"run.py", "run.sh", "bin/eval", "setup.js", "js/eval.mjs", "js/lib.js", "pack/__main__.py", "src/app.py",
@@ -2230,13 +2294,14 @@ def pieces(report, venv):
                       ("The lock changed since the anchor (1 case is gone), so nothing was compared with it.", False),
                       ("The candidate has a lock and the anchor has none, so nothing was compared with it.", False)):
         for lead in ("- Fails the check: ", "- Warning: ", "- Blocked: `lock_changed`. ",
-                     "- Warning: `lock_changed`. "):
+                     "- Warning: `lock_changed`. ", "- Blocked: `another_code`. "):
             text = [f"{head}{lead}{said}{end}\n- Warning: {more}\n" for end in (f" {more}", "")]
-            seen.append([said, lead, action.without_advice(text[0], ["baseline_old_lock"]) == text[cut],
+            seen.append([said, lead, action.without_advice(text[0], ["baseline_old_lock"])
+                         == text[cut and "another" not in lead],
                          action.without_advice(text[1], ["baseline_old_lock"]) == text[1],
                          action.without_advice(text[0], ["lock_changed"]) == text[0]])
     report.check("the advice after another lock, a first one and one that is gone is left out where it does not help",
-                 len(seen) == 20 and all(all(item[2:]) for item in seen), str([item for item in seen if not all(
+                 len(seen) == 25 and all(all(item[2:]) for item in seen), str([item for item in seen if not all(
                      item[2:])]))
     # The gate's warning about another test set file goes when the first line says that this pull request changes it.
     line, other = ("- Warning: The dataset file that the runs recorded is not the same on both sides. More.\n",
@@ -2334,6 +2399,7 @@ def pieces(report, venv):
         "### TallyLock: not compared, so this check is red\n") and verdict == "blocked"
         and "\n\n- Fails the check: GitHub holds no baseline " in text, text)
     whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "test", "lost", "named")}})
+    names_hold(report, action, state, {**data, **{key: [] for key in ("test", "lost", "named")}})
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):

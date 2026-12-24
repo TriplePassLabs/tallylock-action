@@ -2354,16 +2354,44 @@ def old_lock_blocks(raw, baseline, changed):
     return ["baseline_old_lock"] * any(item["code"] == "lock_changed" for item in report.get("reasons", []))
 
 
+# Where a name stands that somebody else chose: a fence, or a code span in one line. A character behind a backslash
+# opens neither. HELD is the place of one while the words around it are changed.
+CODE = re.compile(r"^(`{3,})[^`\n]*\n.*?^\1[ \t]*$|\\[!-/:-@\[-`{-~]|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)",
+                  re.M | re.S)
+HELD = "\0([0-9]+)\0"
+
+
+def reworded(text, change):
+    """tallylock gate's text after change(words, held). A case, a file or a branch can have a name that holds any
+    sentence of the gate, and something behind it that must never leave its code span. So each code span and each fence
+    is taken out first, held has what they are, and change sees the gate's own words only. A text in which that cannot
+    be told stays as it is."""
+    held = []
+
+    def take(match):
+        if match.group().startswith("\\"):
+            return match.group()
+        held.append(match.group())
+        return f"\0{len(held) - 1}\0"
+    if "\0" in text or "`" in CODE.sub("", text):
+        return text
+    return re.sub(HELD, lambda match: held[int(match.group(1))], change(CODE.sub(take, text), held))
+
+
 # tallylock gate's line about another lock, or a lock on one side only. After its first sentence it says how a pull
 # request can change the lock.
-LOCK_LINE = re.compile(r"^(- (?:Blocked|Fails the check|Warning): (?:`lock_changed`\. )?The (?:lock changed since the "
+LOCK_LINE = re.compile(rf"^(- (?:Blocked|Fails the check|Warning): (?:{HELD}\. )?The (?:lock changed since the "
                        r"baseline [^\n]*?|candidate has a lock and the baseline has none|baseline has a lock and the "
                        r"candidate has none), so nothing was compared\.) [^\n]*$", re.M)
 
 
 def without_advice(text, blocks):
     """baseline_old_lock is for a pull request that does not change the lock, and it says something else to do."""
-    return LOCK_LINE.sub(r"\1", text) if "baseline_old_lock" in blocks else text
+    def cut(match, held):
+        code = match.group(2)
+        return match.group(1) if code is None or held[int(code)] == "`lock_changed`" else match.group()
+    return text if "baseline_old_lock" not in blocks else reworded(
+        text, lambda words, held: LOCK_LINE.sub(lambda match: cut(match, held), words))
 
 
 # tallylock gate's warning that the two sides recorded different test set files. It cannot know who changed the file.
@@ -2372,10 +2400,10 @@ DATASET_LINE = re.compile(r"(?:- )?Warning: The dataset file that the runs recor
 
 def said_once(text, changed):
     """The gate's comment without that warning, when this pull request changes the file: the first line says so."""
-    if "the test set" not in changed:
-        return text
-    kept = "".join(line for line in text.splitlines(True) if not DATASET_LINE.match(line))
-    return kept.replace("\n\n\n", "\n\n")
+    def change(words, _):
+        kept = "".join(line for line in words.splitlines(True) if not DATASET_LINE.match(line))
+        return kept.replace("\n\n\n", "\n\n")
+    return reworded(text, change) if "the test set" in changed else text
 
 
 def series(items):
@@ -2441,7 +2469,8 @@ def named_changes(data):
 
 # The gate writes this without knowing the pull request. GitHub turns the number of a commit into a link to that one
 # commit, which is not what changed since then.
-SINCE = re.compile(r"^(Next: look for the cause in )(what changed since commit) `?([0-9a-f]{8})`?(?=, or in )", re.M)
+SINCE = re.compile(r"^(Next: look for the cause in )(what changed since commit) (?:([0-9a-f]{8})|" + HELD
+                   + r")(?=, or in )", re.M)
 
 
 def with_comparison(text, data):
@@ -2449,11 +2478,12 @@ def with_comparison(text, data):
     known = {item["commit"][:8]: item["commit"] for item in (data.get("baseline"), data.get("anchor"))
              if item and item.get("commit")}
 
-    def linked(match):
-        start, words, short = match.groups()
+    def linked(match, held):
+        start, words, short, place = match.groups()
+        short = short or held[int(place)].strip("`")
         page = f"{repository_page()}/compare/{known.get(short)}...{data['pull']['head']}"
         return f"{start}[{words} {short}]({page})" if short in known and repository_page() else match.group()
-    return SINCE.sub(linked, text)
+    return reworded(text, lambda words, held: SINCE.sub(lambda match: linked(match, held), words))
 
 
 # What the gate says at the end of its words about an old baseline.
@@ -2471,7 +2501,7 @@ def with_renewal(text, data):
     way = f"The next push to {safe_code(baseline['branch'])} that runs this check records a newer baseline."
     if env("GITHUB_EVENT_NAME") == "pull_request":
         way += " Update this pull request after it."
-    return text.replace(RECORD_AGAIN, way)
+    return reworded(text, lambda words, _: words.replace(RECORD_AGAIN, way))
 
 
 # What a branch baseline said of itself when it was recorded, when that was not good.
@@ -2570,9 +2600,9 @@ def action_verdict(raw, blocks, summary, data, own=None):
             first, _, rest = text.partition("\n")
             text = f"{first}\n\n{lines.rstrip()}\n{rest}"
         if gate == "pass" and trust:
-            said = f"{trust[0]} {BLOCKED_TRUST}"
-            text = text.replace(trust[0], said, 1)
-            trust[0] = said
+            first = trust[0]
+            trust[0] = f"{first} {BLOCKED_TRUST}"
+            text = reworded(text, lambda words, _: words.replace(first, trust[0], 1))
     if text:
         summary.write_text(text, encoding="utf-8")
     return json.dumps(report).encode("utf-8")
@@ -3355,12 +3385,13 @@ def base_word(ref):
 def name_bases(path, earlier, ref):
     """A commit can be worse than one base branch and as good as another. So an earlier check of it that had another
     base branch names that one, in its line of tallylock gate's list."""
-    text = path.read_text(encoding="utf-8")
-    for run, attempt, _, base in earlier:
-        if base not in (None, base_word(ref)):
-            line = f"\n- run {run}, attempt {attempt}"
-            text = text.replace(f"{line}: ", f"{line}, against {safe_code(urllib.parse.unquote(base))}: ", 1)
-    path.write_text(text, encoding="utf-8")
+    def change(words, _):
+        for run, attempt, _, base in earlier:
+            if base not in (None, base_word(ref)):
+                line = f"\n- run {run}, attempt {attempt}"
+                words = words.replace(f"{line}: ", f"{line}, against {safe_code(urllib.parse.unquote(base))}: ", 1)
+        return words
+    path.write_text(reworded(path.read_text(encoding="utf-8"), change), encoding="utf-8")
 
 
 def outside_code(line):
