@@ -1603,7 +1603,11 @@ def first_lines(report, action):
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
              "days before the new ones", "that runs this check records a newer baseline", "github's label \"bot\"",
              "every case ended in an error", "no case passed or failed", "\"5 runs before\"",
-             "but still worse than release `v1.0.1`, as `main` already was", "and this comment step did not"]
+             "but still worse than release `v1.0.1`, as `main` already was", "and this comment step did not",
+             "`main` got worse with ", " broke there", " gave no results either",
+             "to be compared with the newest `main`, bring your branch up to date",
+             " ended after this check had looked for its baseline",
+             "had not ended when this comment was written", "workflow files use the name `tone`"]
     missing = [part for part in parts if part not in page.lower()] + [
         word for words, lines in ((reds, red), (greens, green)) for word in words
         if sum(line.startswith((f"- **{word}**:", f"- **{word}** (")) for line in lines) != 1]

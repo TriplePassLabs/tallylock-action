@@ -42,7 +42,9 @@ What remains:
 
 - The receipt file is made by a job that ran the pull request's code. It is only as honest as that code.
 - The comment says when a pull request changes the check, or [a file of the test](CASES.md#files-that-are-a-part-of-the-test) that it can see. Read the rest in the review.
-- Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
+- Another workflow of your repository can write a comment that looks like this one, or delete an artifact of `main`. That needs a change under `.github/`, or a workflow that is already there and can be made to. The comment names every file under `.github/` that the pull request changes. The required check decides, not the comment.
+- The check looks for its baseline a second time after the eval, in a step that gets the job's token. The eval has ended by then, but a process that it left running could take that token. The token can only read, and it is void when the job ends.
+- What the eval did can change what the check's report says of its baseline. The comment job uses that only to choose between two runs of `main` that ended around the same time. Both are real, and GitHub says which they are.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
 - Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Three ways stay open:
   - A weak run that is not clearly worse counts as fine.

@@ -15,7 +15,7 @@ Red stops the merge only if this repository requires the check. Otherwise the de
 - **worse**: the results got worse by more than chance explains. The comment names the cases that broke. Find the cause in what changed, and push a fix.
 - **no clear change**: nothing stands out. A small drop can still hide, and the comment says how small. Merge if you can live with that.
 - **better**: something improved by more than chance explains. Single cases can still break, and the first line then says so.
-- **no results**, **only 2 of the 5 runs gave results**, **most results are errors** or **no answer**: the eval or a job stopped early, or the eval got no answers. Open the log that the comment names. Repair what is wrong there and push again. After an outage, run the check again.
+- **no results**, **only 2 of the 5 runs gave results**, **most results are errors** or **no answer**: the eval or a job stopped early, or the eval got no answers. The comment says why, or names the log that does. Repair it and push again. After an outage, run the check again.
 - **not enough runs**: the check was too weak to tell. That does not mean that something got worse. Whoever looks after the check can raise the number of runs, or add cases.
 - **not compared**: there was nothing to compare with, or the set of cases itself changed. The comment says what to do.
 - **nothing to compare with yet**: the check is new here. The comment says how the cases did.
@@ -52,7 +52,7 @@ The check is red:
 - **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.
 - **not compared**: there was nothing to compare with, and the comment says why. It is green when an option allows that, such as `on-lock-change` or `on-no-baseline`, and in a first check with a TallyLock before 0.3.7.
 - **this check is green, but its comparison cannot be shown here** (or "is red"): somebody deleted the receipt file of `main` that the check had compared with, or ran that run again. Run the check again.
-- **no answer**: the check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open. It is green when only the comment has no answer.
+- **no answer**: the check stopped before it ran the eval, or the job that writes the comment stopped early. The comment says why when it knows, for example a wrong option or a lock file that is not there. Otherwise it says which log to open. It is green when only the comment has no answer.
 
 The check is green:
 
@@ -72,20 +72,28 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 
 <details><summary>What else the first line can say</summary>
 
-- "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first.
+- "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file, or a file under `.github/` that the check uses. That is its workflow file, and each script, action or workflow there that this one names. The comment links to the change. Look at it first.
 - "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, or one that the check's command runs: a program, a config, or the tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name ("retrieval" and "latest" do not count). Texts (`.txt`, `.md`), hidden files, and what lies in a folder below the program do not count there. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
 - "the test itself may have changed since the baseline": somebody else changed such a file, the lock or the test set after the run that this pull request is compared with. So the two sides may not have had the same test.
 - "2 new cases are not in the lock": the eval has cases that the lock does not name, so they do not count. The comment has the commands for a new lock.
 - "`main` itself got worse earlier": the run of the base branch that this pull request is compared with was worse than the one before it. So "no clear change" means as bad as that. The comment links to what changed there and names up to five cases that broke. It names none when that run had errors or cases without a result, because an outage can be the cause then. When the test set or a metric changed there too, it says so: then the test may only have become harder.
 - "it was compared with an older run of `main`": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared, or a run has finished and left no receipt file (somebody stopped it, or deleted the file). In the last two cases the comment links to the newest such run. It names one without a file only when the workflow file at that commit had this check for certain. The fold says how old the baseline is: "3 commits older than the base".
 - "it was compared with a run of `main` that was started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
-- "whose own comparison gave no clear answer": nobody knows whether that run of the base branch had got worse. The fold can also say that there was "no older one to compare it with".
+- "whose own comparison gave no clear answer": nobody knows whether that run of the base branch had got worse. The fold can also say: "There was no older one to compare it with."
 - "but still worse than release `v1.0.1`, as `main` already was": the base branch had got worse than the last release before this pull request came. So that is no reason to stop this one. The comment names the cases that broke there, and links to what changed there since that release. Somebody should look for the cause, because every later pull request is compared with the lower level.
 - A word in brackets, as in "TallyLock (safety)", is the name of the check. A project can have more than one.
 
+At most two of these stand in the first line. The others are sentences below it.
+
 </details>
 
-<details><summary>Four more lines of the comment</summary>
+<details><summary>More lines of the comment</summary>
+
+- "`main` got worse with 1a2b3c4d: `delivery-time` broke there": the base branch lost these cases before this pull request came. The link leads to that change.
+- "The check of `main` at 1a2b3c4d gave no results either": the base branch has the same trouble, so the cause may lie there. This check tests your changes on top of that commit, also when somebody runs it again. So wait for the repair, and bring your branch up to date then.
+- "To be compared with the newest `main`, bring your branch up to date": the base branch has a newer run by now. Merge the base branch into yours, with "Update branch" or in git. A new run of the same check would still test the old commit.
+- "The check of `main` at 1a2b3c4d ended after this check had looked for its baseline", or "had not ended when this comment was written": run this check again, and it is compared with that run.
+- "Two workflow files use the name `tone`": somebody copied a workflow file and left the name of its check. Then nobody can tell the two comments apart. Give each check a `name` of its own.
 
 - "The baseline's runs were timestamped 45 days before the new ones": in that time something outside the code may have changed, such as the model behind an API. So a loss need not come from this pull request. The next push to the base branch that runs this check records a newer baseline. Update the pull request after that, with "Update branch" or a new commit. Then both sides are from about the same time. A scheduled run on the same commit can be enough too: run this check again after it. But when that run got worse itself, the older one can stay the baseline.
 - "No file matches `evals/judge.py` of the input check-files": this project's list of test files names something that is not there, perhaps because it has a new name. A change of the right file may not show then, so somebody should correct that list.
@@ -96,7 +104,7 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 
 <details><summary>How the comment keeps count</summary>
 
-There is one comment for each check, and every new answer replaces the last one. It answers only for the commit that it names. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One more line counts all earlier checks of the pull request, and how many of them were red. So neither a new run nor a new commit hides a red answer. If somebody else edits the comment, it says so from then on.
+There is one comment for each check, which is known by its name and its workflow file. Every new answer replaces the last one. It answers only for the commit that it names. Every earlier check of the same commit stays in it as a line, which names the base branch if that was another one. One more line counts all earlier checks of the pull request, and how many of them were red. So neither a new run nor a new commit hides a red answer. If somebody else edits the comment, it says so from then on.
 
 A line "Looser than the default" lists options that let more through than usual. [The list of inputs](docs/INPUTS.md#inputs-of-the-check) explains each of them.
 
@@ -104,7 +112,7 @@ A line "Looser than the default" lists options that let more through than usual.
 
 <details><summary>Is this the real comment?</summary>
 
-The check's comment comes from `github-actions`, with GitHub's label "bot" beside the name, and it usually links its run. Nobody can type that label: only a workflow of this repository can write under that name. That can also be a workflow that the pull request itself brings. So when it changes a file under `.github/`, read that change before you trust a comment. The real one then says that the pull request changes the check itself, unless it has no answer.
+The check's comment comes from `github-actions`, with GitHub's label "bot" beside the name, and it usually links its run. Nobody can type that label: only a workflow of this repository can write under that name. That can also be a workflow that the pull request itself brings. So when it changes a file under `.github/`, read that change before you trust a comment. The real one names that file, on top when the check uses it and else in the fold, unless it has no answer.
 
 The check edits its own comment after each new run, so the word "edited" alone says nothing. GitHub's menu behind that word shows who changed the comment last. If this project gave the action a token of its own, the name is another one.
 

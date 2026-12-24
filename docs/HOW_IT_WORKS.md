@@ -17,10 +17,10 @@ Each step is one composite step. Inputs reach the scripts only through `env:`, n
 9. The receipt file is exported, never with outputs, and verified.
 10. `tallylock gate` decides. When the action itself blocks (for example `branch_baseline_not_found`), it writes that into the gate report too.
 11. One error annotation for each block reason, from a fixed table of sentences, never from a file. The summary goes to the job summary.
-12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and for the store the plan as `tallylock-<name>-ledger`, kept for 1 day.
-13. The step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors.
+12. The receipt file and the gate report are uploaded as the artifact `tallylock-<name>`, and for the store the plan as `tallylock-<name>-ledger`, kept for 1 day. When the check of a pull request stopped before it ran the eval, one word that says why is uploaded as `tallylock-<name>-stopped`, for the comment.
+13. The step exits with the gate's code: 0 pass or recorded, 3 blocked, 2 or 5 on errors. When it is red, the log ends with the reasons, and with the last lines that a run without results printed. They were in the log before, further up.
 
-With `baseline: branch`, a run on a branch is recorded. It is compared with the baseline before it, so that a later pull request can say that its baseline had itself got worse, but that never blocks it. Only a run [without results](BASELINES.md#a-run-of-main-without-results) ends red.
+With `baseline: branch`, a run on a branch is recorded. It is compared with the baseline before it, so that a later pull request can say that `main` itself got worse earlier, and which cases broke there, but that never blocks it. Only a run [without results](BASELINES.md#a-run-of-main-without-results) ends red.
 
 ## `store`
 
@@ -28,7 +28,7 @@ It refuses pull request and merge queue events, downloads the plan, checks the b
 
 ## `comment`
 
-It checks out no code. From the check's artifact it takes one file, the receipt file, as data. It finds the baseline and the anchor again, installs TallyLock from the same hash-pinned file, runs the gate again in a step without a token, and writes the comment itself. So a forged gate report changes nothing. What the pull request changes is read from the tested merge commit itself. Whether the check job passed comes from GitHub, through `check-result`. Case names are shown only inside code spans, so they cannot mention people or make links. It changes only a comment that `github-actions[bot]` wrote and that starts with its own marker, and reads that comment again right before it writes. When the pull request has a newer head commit or another base branch by then, it writes nothing.
+It checks out no code. From the check's artifact it takes one file, the receipt file, as data. It finds the baseline and the anchor again, installs TallyLock from the same hash-pinned file, runs the gate again in a step without a token, and writes the comment itself. A run of `main` that GitHub stored after the check had ended does not count, because the check could not see it. Of the gate report the comment job reads two numbers: the run and the attempt that the check was compared with. They can only choose between runs of `main` that GitHub lists and that ended around the same time. So a forged gate report cannot bring a baseline of its own. What the pull request changes is read from the tested merge commit itself. Whether the check job passed comes from GitHub, through `check-result`. Case names are shown only inside code spans, so they cannot mention people or make links. It changes only a comment that `github-actions[bot]` wrote, that starts with its own marker and that belongs to its own workflow file, and reads that comment again right before it writes. When the pull request has a newer head commit or another base branch by then, it writes nothing.
 
 ## `attach`
 

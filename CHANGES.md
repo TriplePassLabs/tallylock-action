@@ -2,6 +2,30 @@
 
 What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
 
+## v2.1.6
+
+Right after a merge:
+
+- The check and its comment compare with the same run of `main`. Until now a check that began right after a merge could be red for a lock or a case that this merge had brought. Its comment came later, found the newer run, and said "no clear change, but this check is red". Now the check looks again after its runs, and waits up to 3 minutes for the run of the commit that it is tested on top of.
+- When a later run of `main` gives a better comparison, the comment says whether to run the check again or to bring the branch up to date.
+
+When `main` is broken:
+
+- When the run of `main` gave no results either, the comment says so before it sends you to look for the cause in your pull request.
+- When `main` itself got worse earlier, the comment links to that change and names up to five cases that broke there.
+
+What to do next:
+
+- A check that stops before it runs your eval says why in the comment: a wrong option, a missing permission, a clone without its history, an outage. When the lock file is not there, the comment has the commands that write one. A wrong option in both steps no longer leaves the pull request without a comment.
+- The log of a red check ends with the reasons, and with the last lines that a run without results printed.
+- TallyLock 0.3.8. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.7. Wherever the comment says to write a new lock, it has the commands. It names the cases that never passed, before or now. A first line that is green says how many new cases are not in the lock.
+
+Also new:
+
+- Two workflow files whose checks have the same name each get a comment of their own, which says that the names are the same. Until now one replaced the other's.
+- "This pull request changes the check itself" stands only for files that the check uses. Every other changed file under `.github/` is named and linked in the fold.
+- At most two remarks stand behind the answer in the first line. The others are sentences below it.
+
 ## v2.1.5
 
 Security:

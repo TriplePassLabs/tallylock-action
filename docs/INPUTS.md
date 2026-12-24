@@ -68,7 +68,7 @@ With `command` and `import` the check runs the command under `tallylock run --lo
 | `baseline-sha256` | The baseline file's SHA-256, or empty |
 | `earlier-plans` | `N K`: plans of this gate since the baseline, and how many were blocked |
 
-Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when the store is used. A release gets the first two files under the same names.
+Artifacts: `tallylock-<name>` holds `tallylock-<name>-<plan8>.tallylock.json` and `tallylock-<name>-gate.json`. `tallylock-<name>-ledger` holds the candidate plan, when the store is used. `tallylock-<name>-stopped` holds one word, when the check of a pull request stopped before it ran the eval. A release gets the first two files under the same names.
 
 Reason codes the action adds itself (the rest come from `tallylock gate`): `baseline_ambiguous`, `checkout_mismatch` and `shallow_clone` (exit 2); `candidate_dirty` before the eval runs, `ledger_store_rewritten`, `ledger_conflict`, `baseline_not_in_store`, `ledger_store_missing`, `branch_baseline_not_found`, `baseline_expired`, `baseline_refused` and `baseline_old_lock` (exit 3); `replay_prior_unavailable` (exit 5).
 
