@@ -46,7 +46,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
+        uses: TriplePassLabs/tallylock-action@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
         with:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
@@ -64,7 +64,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
+        uses: TriplePassLabs/tallylock-action/store@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
 
   release:
     needs: [check, store]
@@ -76,7 +76,7 @@ jobs:
       contents: write
     steps:
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
+        uses: TriplePassLabs/tallylock-action/attach@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
         with:
           store-tip: ${{ needs.store.outputs.tip }}
           generate-notes: 'true'

@@ -16,7 +16,7 @@ The release job of [the release workflow](docs/RELEASES.md#the-workflow) becomes
       id-token: write
     steps:
       - name: Create the release with the receipt and a signed label attached
-        uses: TriplePassLabs/tallylock-action/attach@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
+        uses: TriplePassLabs/tallylock-action/attach@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
         with:
           store-tip: ${{ needs.store.outputs.tip }}
           sign: 'true'
