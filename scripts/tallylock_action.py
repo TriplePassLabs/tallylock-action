@@ -280,11 +280,11 @@ MERGES = ("pull_request", "merge_group")
 
 
 class Stop(Exception):
-    """End a phase with an exit code, an optional reason code and an optional fixed message."""
+    """End a phase with an exit code, an optional reason code and an optional fixed message. why: a key of STOPPED."""
 
-    def __init__(self, code, reason=None, message=None):
+    def __init__(self, code, reason=None, message=None, why=None):
         super().__init__(message or reason or str(code))
-        self.code, self.reason, self.message = code, reason, message
+        self.code, self.reason, self.message, self.why = code, reason, message, why or reason
 
 
 def env(key, default=""):
@@ -350,12 +350,11 @@ class State:
         self.save(data)
         return data
 
-    def fail(self, code, reason, said=None):
-        """said: the message of the stop, a fixed text."""
+    def fail(self, code, reason, said=None, why=None):
+        """said: the message of the stop, a fixed text. why: see Stop."""
         data = self.load()
-        data.setdefault("code", code)
-        if said:
-            data.setdefault("said", said)
+        if "code" not in data:
+            data.update(code=code, said=said, why=why)
         if reason:
             data.setdefault("reasons", []).append(reason)
         self.save(data)
@@ -653,8 +652,18 @@ def requirements_file(version):
     return version, str(folder/f"tallylock-{version}.txt")
 
 
-def check_inputs():
-    values = raw_inputs(CHECK_INPUTS)
+def or_option(read, *args):
+    """What read gives. When it stops, one of the options is why."""
+    try:
+        return read(*args)
+    except Stop as stop:
+        stop.why = "option"
+        raise
+
+
+def check_inputs(values=None):
+    """The options of the check, from its inputs or from values like them."""
+    values = values or raw_inputs(CHECK_INPUTS)
     out = {"mode": choice(values, "mode", ("gate", "record"))}
     if not NAME_RE.fullmatch(values["name"]):
         raise Stop(2, None, "Input name must be 1 to 32 of a-z, 0-9 and -, starting with a letter or digit.")
@@ -864,17 +873,17 @@ def install(requirements, version, folder="tallylock-venv", fresh=False):
         return str(tallylock)
     shutil.rmtree(venv, ignore_errors=True)
     if run([sys.executable, "-m", "venv", venv], capture=False).returncode != 0:
-        raise Stop(5, None, "Could not create the virtual environment for TallyLock.")
+        raise Stop(5, None, "Could not create the virtual environment for TallyLock.", "install")
     for wait in (5, 15, None):
         result = run([venv/"bin"/"python", "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
                       "--require-hashes", "--only-binary", ":all:", "--no-deps", "-r", requirements], capture=False)
         if result.returncode == 0:
             break
         if wait is None:
-            raise Stop(5, None, "The hash-pinned install of TallyLock failed three times.")
+            raise Stop(5, None, "The hash-pinned install of TallyLock failed three times.", "install")
         time.sleep(wait)
     if installed_version(tallylock) != version:
-        raise Stop(5, None, "The installed TallyLock does not print the pinned version.")
+        raise Stop(5, None, "The installed TallyLock does not print the pinned version.", "install")
     return str(tallylock)
 
 
@@ -914,7 +923,7 @@ def check_pre(st):
     if env("GITHUB_EVENT_NAME") == "pull_request_target":
         raise Stop(2, None, "Never run an eval on pull_request_target.")
     tool("git")
-    inp = check_inputs()
+    inp = or_option(check_inputs)
     st.update(inputs=inp)
     if inp.get("branch_push"):
         st.note("branch_push")
@@ -970,7 +979,7 @@ def list_releases(token):
     pages = gh_json(["api", "--paginate", "--slurp", f"repos/{env('GITHUB_REPOSITORY')}/releases?per_page=100"],
                     token)
     if pages is None:
-        raise Stop(5, None, "Could not list the releases of this repository.")
+        raise Stop(5, None, "Could not list the releases of this repository.", "github")
     out = []
     for page in pages if isinstance(pages, list) else []:
         for item in page if isinstance(page, list) else [page]:
@@ -1325,7 +1334,7 @@ def fetch_commits(cwd, refs, token, *extra):
     done = run([tool("git"), "fetch", "-q", "--no-tags", *extra, repo_url(), *(f"+{ref}" for ref in refs)], cwd=cwd,
                extra=auth_env(token))
     if done.returncode != 0:
-        raise Stop(5, None, "Could not fetch the commits of this pull request and its base.")
+        raise Stop(5, None, "Could not fetch the commits of this pull request and its base.", "github")
 
 
 def base_commit(candidate, pull, cwd):
@@ -1678,7 +1687,7 @@ class Runs:
         if result.returncode != 0:
             if re.search(rb"HTTP (?:404|410)", result.stderr):
                 return None
-            raise Stop(5, None, "The artifact of the base branch's run could not be downloaded.")
+            raise Stop(5, None, "The artifact of the base branch's run could not be downloaded.", "github")
         if digest is not None and digest != f"sha256:{hashlib.sha256(result.stdout).hexdigest()}":
             raise refused_baseline()
         return result.stdout
@@ -1707,13 +1716,13 @@ def api_or_missing(path, token, *flags, there=False):
         return None
     if result.returncode != 0 and "HTTP 403" in text and "rate limit" not in text:
         raise Stop(2, None, "GitHub did not let this job read workflow runs or pull requests. The check needs "
-                            "permissions: actions: read, and comment needs pull-requests: write too.")
+                            "permissions: actions: read, and comment needs pull-requests: write too.", "permission")
     try:
         value = json.loads(result.stdout.decode("utf-8")) if result.returncode == 0 else None
     except ValueError:
         value = None
     if not isinstance(value, (dict, list)):
-        raise Stop(5, None, "The GitHub API could not be read.")
+        raise Stop(5, None, "The GitHub API could not be read.", "github")
     return value
 
 
@@ -1989,7 +1998,7 @@ def content_at(relative, ref, token, checkout):
         result = gh(["api", "-H", "Accept: application/vnd.github.raw", f"repos/{env('GITHUB_REPOSITORY')}/contents/"
                      f"{quoted}?ref={ref}"], token)
         if result.returncode != 0 and b"HTTP 404" not in result.stderr:
-            raise Stop(5, None, "The GitHub API could not be read.")
+            raise Stop(5, None, "The GitHub API could not be read.", "github")
     return result.stdout if result.returncode == 0 else None
 
 
@@ -2048,13 +2057,13 @@ def fetch_store(gitdir, branch, token):
     git_init(gitdir)
     listing = run([tool("git"), "ls-remote", "--heads", repo_url(), f"refs/heads/{branch}"], cwd=gitdir, extra=extra)
     if listing.returncode != 0:
-        raise Stop(5, None, "Could not reach the ledger store branch.")
+        raise Stop(5, None, "Could not reach the ledger store branch.", "github")
     if not listing.stdout.strip():
         return None
     fetched = run([tool("git"), "fetch", "-q", "--no-tags", repo_url(), f"+refs/heads/{branch}:refs/remotes/store/tip"],
                   cwd=gitdir, extra=extra)
     if fetched.returncode != 0:
-        raise Stop(5, None, "Could not fetch the ledger store branch.")
+        raise Stop(5, None, "Could not fetch the ledger store branch.", "github")
     return commit_of("refs/remotes/store/tip", cwd=gitdir)
 
 
@@ -2309,13 +2318,21 @@ def check_record(st):
         if "this plan has used " in message:
             raise Stop(2, None, "This commit already has as many recorded runs as max-attempts allows, so the check "
                                 "stopped. Check a new commit. Or raise max-attempts: that starts a new plan, and the "
-                                "runs so far stay on record.")
+                                "runs so far stay on record.", "attempts")
         st.update(told=[str(item.get("message")) for item in report.get("errors") or [] if isinstance(item, dict)][:3])
+        if inp["lock"] and not lock_is_there(Path(inp["lock"])):
+            raise Stop(code if code in (2, 5) else 5, None, "There is no file at the path of input lock, or a link "
+                                                            "stands there. TallyLock follows no link.", "lock")
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
     st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report))
     if tampered:
         raise Stop(5, None, "The eval wrote to the runner's workflow command files. The writes were undone and "
                             "the check stopped.")
+
+
+def lock_is_there(path):
+    """Whether a file stands at the path of the lock. TallyLock follows no link, also not to a folder on the way."""
+    return path.is_file() and not any(part.is_symlink() for part in (path, *path.parents))
 
 
 def file_command_snapshot():
@@ -3256,11 +3273,16 @@ def check_paths(st):
     if report is not None and data.get("code") == 3 and report.get("verdict") == "pass":
         raise Stop(5, None, "The check blocked but its gate report says pass, so nothing was uploaded.")
     inp = data.get("inputs") or {}
-    name = inp.get("name") or "release"
+    name = inp.get("name") or st.name or "release"
     files = [path for path in (data.get("receipt"), data.get("gate_report")) if path and Path(path).is_file()]
     values = {"artifact": f"tallylock-{name}", "receipt": "true" if data.get("receipt") in files else "false",
               "files": "\n".join(files), "ledger": "false", "ledger-artifact": f"tallylock-{name}-ledger",
-              "ledger-dir": ""}
+              "ledger-dir": "", "stopped": "false", "stopped-artifact": f"tallylock-{name}-stopped",
+              "stopped-file": str(st.path(WHY_FILE))}
+    if data.get("why") in STOPPED and "plan_id" not in data and env("GITHUB_EVENT_NAME") == "pull_request":
+        # The check stopped before it ran the eval. The comment says why, and all that it takes from here is this word.
+        st.path(WHY_FILE).write_text(data["why"], encoding="utf-8")
+        values["stopped"] = "true"
     plan_id = data.get("plan_id")
     plan_dir = Path(".tallylock")/"plans"/plan_id if plan_id else None
     if plan_dir is not None and uses_store(inp) and plan_dir.is_dir():
@@ -3839,6 +3861,17 @@ def comment_pre(st):
         raise Stop(2, None, "Input name must be 1 to 32 of a-z, 0-9 and -, starting with a letter or digit.")
     tool("git")
     tool("gh")
+    # With this much the comment can say that an option is wrong.
+    st.update(pull=pull_facts(), inputs={"name": values["name"], "check_result": values["check-result"], "lock": None,
+                                         "raw": POLICY_INPUTS})
+    inp = or_option(comment_inputs, values)
+    st.update(inputs=inp)
+    if inp["baseline"].startswith("release:"):
+        probe_gh_verify()
+
+
+def comment_inputs(values):
+    """The options of the comment, from its inputs."""
     inp = {"name": values["name"], "mode": "gate", **parse_policy(values), "check_result": values["check-result"],
            "lock": safe_path(values["lock"], "lock") if values["lock"] else None,
            "dataset": safe_path(values["dataset"], "dataset") if values["dataset"] else None,
@@ -3850,9 +3883,7 @@ def comment_pre(st):
         raise Stop(2, None, "comment needs rule: noise. The exact rule writes no comment.")
     branch_baseline(inp)
     inp["version"], inp["requirements"] = requirements_file(values["tallylock-version"])
-    st.update(inputs=inp, pull=pull_facts())
-    if inp["baseline"].startswith("release:"):
-        probe_gh_verify()
+    return inp
 
 
 def comment_install(st):
@@ -3886,6 +3917,7 @@ def comment_resolve(st):
                 texts[path] = None
         return texts[path]
     st.update(base=base, earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token),
+              lock_place=lock_place(inp["lock"], base, candidate, trees),
               **what_changed(inp, base, candidate, {}, command, trees, read=read))
     try:
         if inp["baseline"] == "branch":
@@ -3901,6 +3933,24 @@ def comment_resolve(st):
         baseline["direct"] = commit_of(f"{baseline['commit']}^1", cwd=folder) == baseline["against"]
     st.update(baseline=baseline, anchor=anchor, **more, steps=workflow_steps(candidate, token),
               **what_changed(inp, base, candidate, baseline, command, trees, token, read))
+
+
+def lock_place(path, base, candidate, cwd):
+    """[what is wrong with the path of the lock at the tested commit, the path that is meant], or None when a file
+    stands there."""
+    if not path:
+        return None
+    path = posixpath.normpath(path.removeprefix(f"{env('GITHUB_WORKSPACE') or '//'}/"))
+    if path.startswith(("/", "../")):
+        return ["outside", path]
+    parts, kinds = path.split("/"), {}
+    for commit in (candidate, base):
+        listed = git("ls-tree", "-z", commit, "--", *("/".join(parts[:count]) for count in range(1, len(parts) + 1)),
+                     cwd=cwd) or ""
+        kinds[commit] = {item.partition("\t")[2]: item[:3] for item in listed.split("\0") if item}
+    link = next((place for place, kind in kinds[candidate].items() if kind == "120"), None)
+    return ["link", link] if link else None if kinds[candidate].get(path) == "100" else [
+        "deleted" if kinds[base].get(path) == "100" else "none", path]
 
 
 # A time as GitHub's API writes it, so that two of them compare as texts.
@@ -4194,6 +4244,7 @@ OUR_PAGES = "https://github.com/TriplePassLabs/tallylock-action/blob/v2/"
 HELP_PAGE = f"{OUR_PAGES}COMMENT.md"
 MAIN_PAGE = f"{OUR_PAGES}docs/BASELINES.md#a-run-of-main-without-results"
 FORKS_PAGE = f"{OUR_PAGES}docs/FORKS.md"
+START_PAGE = f"{OUR_PAGES}README.md#check-every-pull-request"
 # A line for a file or a command that the gate prints for a person to copy. No character in it means anything outside.
 FENCE = re.compile(r"^(`{3,})(?:yaml|sh)\n(?:[A-Za-z0-9 _.,:/@%+='-]+\n)+\1$", re.M)
 
@@ -4468,6 +4519,110 @@ def also_without(data, word):
             f"the old {name} again.")
 
 
+# Why a job stopped by itself before it had anything to compare. A check leaves the word in an artifact of its own, and
+# here is the sentence. "option" and "lock" have more words.
+STOPPED = {
+    "option": "one of its options has a value that it does not take, or does not go with another one. {log} names it.",
+    "lock": "it could not read its lock file. {log} says more.",
+    "shallow_clone": "it needs the whole history. Give the step `actions/checkout` in its job `fetch-depth: 0`.",
+    "checkout_mismatch": "its job had checked out another commit than the one that is tested. Without `ref:`, the "
+                         "step `actions/checkout` takes the right one.",
+    "candidate_dirty": "something in its job had changed files that git tracks, so its runs would not be those of this "
+                       "commit. {log} names them.",
+    "permission": "GitHub did not let it read workflow runs. It needs `permissions:` with `actions: read`, as "
+                  f"[the README]({START_PAGE}) shows.",
+    "install": "TallyLock could not be installed. That can be an outage. Run this check again. {log} says more.",
+    "github": "it could not read from GitHub. That can be an outage. Run this check again. {log} says more.",
+    "attempts": "this commit has as many recorded runs as `max-attempts` allows. Push a new commit, or raise "
+                "`max-attempts`.",
+}
+WHY_FILE = "why.txt"
+# What can stand between the quotes of a command that people paste into a shell, as tallylock gate has it.
+PASTED = re.compile(r"(?!.*: )(?!.*\.\./)[A-Za-z0-9_.+:=@%][A-Za-z0-9 _./+:=@%-]{0,199}")
+
+
+def why_stopped(name, token):
+    """The word that the check of this attempt left when it stopped by itself, or None. The code of a pull request can
+    write anything there, so only a key of STOPPED counts, and all that comes of it is a sentence."""
+    run_id, label = env("GITHUB_RUN_ID"), f"tallylock-{name}-stopped"
+    try:
+        listed = api_or_missing(f"actions/runs/{run_id}/artifacts?name={label}&per_page=100", token) or {}
+        found = [item for item in listed.get("artifacts") or [] if item.get("name") == label
+                 and type(item.get("id")) is int and item.get("size_in_bytes") in range(4096)
+                 and str((item.get("workflow_run") or {}).get("id")) == run_id and TIME_RE.fullmatch(made_at(item))]
+        now = found and api_or_missing(f"actions/runs/{run_id}/attempts/{env('GITHUB_RUN_ATTEMPT')}", token) or {}
+        newest = max(found, key=made_at, default=None)
+        if not newest or made_at(newest) < str(now.get("run_started_at") or "x"):
+            return None
+        result = gh(["api", f"repos/{env('GITHUB_REPOSITORY')}/actions/artifacts/{newest['id']}/zip"], token)
+        with zipfile.ZipFile(io.BytesIO(result.stdout)) as archive:
+            word = archive.read(WHY_FILE).decode("ascii") if archive.getinfo(WHY_FILE).file_size < 100 else ""
+    except (Stop, zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, ValueError, OSError,
+            KeyError):
+        return None
+    return word if word in STOPPED else None
+
+
+def check_step(data):
+    """The options of this check in the workflow file, or None where it does not show every one for certain."""
+    found = [inputs for kind, _, inputs in data.get("steps") or [] if not kind and (
+        inputs is None or inputs.get("name", CHECK_INPUTS["name"]) in (None, data["inputs"]["name"]))]
+    return found[0] if len(found) == 1 and found[0] is not None and None not in found[0].values() else None
+
+
+def wrong_option(data):
+    """What the check says of its options, found out again from the workflow file, or None."""
+    step = check_step(data)
+    try:
+        if step is not None:
+            check_inputs({**CHECK_INPUTS, **step})
+    except Stop as stop:
+        return stop.message
+    return None
+
+
+def lock_words(data):
+    """What to do about a lock that is not at its path, or None when nothing is wrong there in the tested commit."""
+    what, path = data.get("lock_place") or (None, "")
+    said = {"outside": "`lock:` points outside this repository.",
+            "link": f"{safe_code(path)} is a link, and TallyLock does not follow links.",
+            "deleted": f"This pull request deletes the lock file {safe_code(path)}. Put it back."}.get(what)
+    if what != "none":
+        return said
+    said = (f"There is no file {safe_code(path)} at the tested commit. If the lock has another name, correct `lock:` "
+            "in the workflow file. If there is none yet, ")
+    profile, _, results = ((check_step(data) or {}).get("import") or "").partition(":")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", profile) or not PASTED.fullmatch(results) or not PASTED.fullmatch(
+            path) or not path.endswith(".json"):
+        return f"{said}[write one]({START_PAGE})."
+    inp = data["inputs"]
+    return "\n\n".join([
+        f"{said}run your eval once, write a lock with these commands, and commit it in this pull request:",
+        f"```sh\npipx install --force 'tallylock=={inp['version']}'\ntallylock lock new --profile '{profile}' "
+        f"--cases-from '{results}' --name '{inp['name']}' --out '{path}'\n```",
+        "Without pipx, `uv tool install` works as well, or `pip install` in a virtual environment."])
+
+
+def stopped_words(data):
+    """Why there is nothing to compare: the check stopped by itself, or else this job did, or nobody knows it here."""
+    log, why, more = data.get("log") or run_url(), data.get("check_why"), None
+    if why:
+        start = "The check stopped before it ran your eval"
+        wrong, more = wrong_option(data) if why == "option" else None, lock_words(data) if why == "lock" else None
+    elif data.get("code"):
+        start, why, log = "The job that writes this comment stopped", data.get("why"), run_url()
+        wrong = data["said"] if why == "option" else None
+        if why not in ("option", "permission", "install", "github"):
+            return "The comment job could not decide. See its log."
+    else:
+        return ("The check left no receipt file for this commit, so there is nothing to compare. Open "
+                f"{linked('the log of this check', log)}.")
+    if more:
+        return f"{start}. {more}"
+    return f"{start}, because one of its options is wrong: {safe_code(wrong, 400)}" if wrong else (
+        f"{start}: {STOPPED[why].format(log=linked('Its log', log))}")
+
+
 def other_words(data):
     """That the check's report names another baseline than this comment has, or nothing."""
     run, known = data.get("other") or (None, False)
@@ -4494,10 +4649,7 @@ def answer_text(st, data):
         verdict, word = "blocked", "not compared"
         body = f"- Fails the check: {SENTENCES[data['stopped']]}"
     elif verdict is None or data.get("code"):
-        verdict, word = "error", "no answer"
-        body = "The comment job could not decide. See its log." if data.get("code") else (
-            "The check left no receipt file for this commit, so there is nothing to compare. Open "
-            f"{linked('the log of this check', data.get('log') or run_url())}.")
+        verdict, word, body = "error", "no answer", stopped_words(data)
     else:
         ran, text = True, path.read_text(encoding="utf-8")
         body, first = text.partition("\n")[2], gate_answer(text, name)
@@ -4822,6 +4974,10 @@ def comment_post(st):
     text = st.path("comment.md").read_text(encoding="utf-8") if st.path("comment.md").is_file() else ""
     if LOG.search(text) or not text or data["inputs"]["check_result"] == "failure":
         data["log"] = check_log(env("TL_TOKEN"))
+    if data["inputs"]["check_result"] == "failure" and data.get("verdict") is None and not data.get("stopped"):
+        data["check_why"] = why_stopped(name, env("TL_TOKEN"))
+        if data["check_why"] and "steps" not in data:
+            data["steps"] = workflow_steps(env("GITHUB_SHA"), env("TL_TOKEN"))
     verdict, word, text, by_gate = answer_text(st, data)
     st.path("answer.md").write_text(text, encoding="utf-8")
     st.update(answer=[verdict, word])
@@ -4922,7 +5078,7 @@ def main(argv):
         return code if isinstance(code, int) else 0
     except Stop as stop:
         QUIET.end()
-        st.fail(stop.code, stop.reason, stop.message)
+        st.fail(stop.code, stop.reason, stop.message, stop.why)
         if stop.message:
             annotate("error", stop.message)
         return stop.code

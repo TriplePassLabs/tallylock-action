@@ -271,6 +271,8 @@ class Project:
         self.run_record(run_id, github)
         if ("Upload the receipt file and the gate report", True) in result.steps:
             self.publish(run_id, self.files_of(run_id, name), name)
+        if ("Upload why the check stopped", True) in result.steps:
+            self.publish(run_id, self.files_of(run_id, f"{name}-stopped"), f"{name}-stopped")
         self.ended[run_id, attempt] = "failure" if result.failed else "success"
         # What GitHub says of the jobs of this attempt while the comment job runs.
         self.keep("jobs.json", {**self.kept("jobs.json", {}), f"{run_id}/{attempt}": [

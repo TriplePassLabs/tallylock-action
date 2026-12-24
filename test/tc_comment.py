@@ -16,6 +16,7 @@ import sys
 import textwrap
 import types
 import urllib.parse
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -985,6 +986,83 @@ def trouble(report, venv):
     log = attempt("quiet").log
     acted = [line for line in h.commands(log) if not line.startswith("::add-mask::")]
     report.check("nothing the job prints is a workflow command", not acted, repr(acted))
+
+
+def stops(report, venv):
+    """A check that stops before it runs the eval: its comment says why, and what to do."""
+    project = pulls.Project(WORK, "stops", venv)
+    ran = "          command: '[\"python3\", \"evals/run_eval.py\"]'\n"
+    project.commit("the workflow", edit=lambda: project.workflow(STEPS.replace(CHECK_WITH, ran + CHECK_WITH)))
+    project.record(970)
+    start, note = "The check stopped before it ran your eval", project.repo/"notes.txt"
+    version = sorted((h.ROOT/"requirements").glob("tallylock-*.txt"), key=lambda path: [
+        int(part) for part in path.stem.partition("-")[2].split(".")])[-1].stem.partition("-")[2]
+
+    def with_option(line, steps=2):
+        """The workflow file with one more line in the check, and in the comment too."""
+        text = STEPS.replace(CHECK_WITH, ran + CHECK_WITH)
+        for place in (CHECK_WITH, COMMENT_WITH)[:steps]:
+            text = text.replace(place, f"          {line}\n{place}")
+        return lambda: project.workflow(text)
+
+    def stopped(run_id, edit=None, inputs=None, mine=None, fault=None, attempt=1):
+        event = project.pull_event(project.pull(edit=edit or (lambda: note.write_text(f"{run_id}\n"))), run_id, attempt)
+        project.run_record(run_id, event, run_started_at=project.clock())
+        project.keep("faults.json", [{"call": fault, "error": "gh: HTTP 502: Bad Gateway", "times": 99}] * bool(fault))
+        result = project.check(event, inputs)
+        project.keep("faults.json", [])
+        (project.gh/"comments.json").unlink(missing_ok=True)
+        done = project.comment(event, mine)
+        return result, done, visible(project.comments()[-1]["body"]) if project.comments() else ""
+    log, lock = f"{h.SERVER}/owner/demo/actions/runs/{{0}}/job/{{0}}0", "evals/prices-lock.json"
+    red = "### TallyLock: no answer, and this check is red"
+    itself = f"{red}, and this pull request changes the check itself"
+    text = STEPS.replace(CHECK_WITH, ran + CHECK_WITH).replace("evals/lock.json", lock)
+    result, done, body = stopped(971, lambda: project.workflow(text), {"lock": lock}, {"lock": lock})
+    parts, wanted = body.split("\n\n"), [
+        f"{start}. There is no file `{lock}` at the tested commit. If the lock has another name, correct `lock:` in "
+        "the workflow file. If there is none yet, run your eval once, write a lock with these commands, and commit it "
+        "in this pull request:", f"```sh\npipx install --force 'tallylock=={version}'\ntallylock lock new --profile "
+        f"'deepeval-test-run-v2' --cases-from '.deepeval/.latest_run_full.json' --name 'release' --out '{lock}'\n```",
+        "Without pipx, `uv tool install` works as well, or `pip install` in a virtual environment."]
+    report.check("a lock file that is not there: the commands that write one", [result.code, done.code] == [5, 0]
+                 and parts[0] == itself and parts[1].startswith("This pull request changes [the workflow file](")
+                 and parts[2:5] == wanted and parts[5].startswith("This is for commit ") and len(parts) == 6,
+                 f"{result!r} {done!r} {body}")
+    said = "The check stopped with exit code 5. There is no file at the path of input lock, or a link stands there."
+    report.check("and the check's own log and summary say it too", (
+        f"\nTallyLock release check: could not complete.\n- {said} TallyLock follows no link.\n    cannot open file "
+        "'prices-lock.json': No such file or directory\n\n::") in result.log and f"\n- {said} " in result.summary,
+        f"{result.log[-900:]} {result.summary}")
+    result, done, body = stopped(972, lambda: (project.repo/"evals"/"lock.json").unlink())
+    parts = body.split("\n\n")
+    report.check("a pull request that deletes the lock: put it back", done.code == 0 and parts[0] == itself
+                 and parts[1].startswith("This pull request changes [the lock](") and parts[2] == f"{start}. This pull "
+                 "request deletes the lock file `evals/lock.json`. Put it back.", body)
+    wrong, option = "`Input min-detectable must be over 0 and at most 1.`", {"min-detectable": "5"}
+    said = f"{start}, because one of its options is wrong: {wrong}"
+    result, done, body = stopped(973, with_option("min-detectable: 5"), option, option)
+    report.check("a wrong option in both steps: the comment job is red too, and says what is wrong with the check",
+                 [result.code, done.code] == [2, 2] and body.split("\n\n")[:2] == [red, said], f"{done!r} {body}")
+    result, done, body = stopped(974, with_option("min-detectable: 5", 1), option)
+    report.check("and in the check only", [result.code, done.code] == [2, 0] and wrong[1:-1] in result.summary
+                 and body.split("\n\n")[::2][:2] == [itself, said], f"{done!r} {body}")
+    result, done, body = stopped(975, None, None, option)
+    report.check("and in the comment only: it says that of itself, and the check stays green", [result.code, done.code]
+                 == [0, 2] and body.split("\n\n")[:2] == [
+                     "### TallyLock: no answer, but this check is green", "The job that writes this comment stopped, "
+                     f"because one of its options is wrong: {wrong}"], f"{result!r} {done!r} {body}")
+    result, done, body = stopped(976, fault="GET actions/workflows/")
+    report.check("an outage while the check looked for its baseline", [result.code, done.code] == [5, 0]
+                 and body.split("\n\n")[:2] == [
+                     red, f"{start}: it could not read from GitHub. That can be an outage. Run this check again. [Its "
+                     f"log]({log.format(976)}) says more."], f"{result!r} {body}")
+    broken = {"lock": "evals/run_eval.py"}
+    result, done, body = stopped(976, None, broken, broken, attempt=2)
+    report.check("the word of an earlier attempt does not count", [result.code, done.code] == [2, 0]
+                 and body.split("\n\n")[:2] == [
+                     red, "The check left no receipt file for this commit, so there is nothing to compare. Open [the "
+                     f"log of this check]({log.format(976)})."], f"{result!r} {body}")
 
 
 def document(name):
@@ -2709,6 +2787,234 @@ def end_of_log(report, action, state):
     os.chdir(here)
 
 
+def stopped_checks(report, action, state):
+    """A check that stops before it runs the eval leaves one word. The comment has the sentence, and looks at the tested
+    commit itself."""
+    usual = {key: os.environ.get(key) for key in (
+        "GITHUB_OUTPUT", "GITHUB_EVENT_NAME", "GITHUB_WORKSPACE", "GITHUB_REPOSITORY", "GITHUB_SERVER_URL", "TL_NAME")}
+    folder = WORK/"pieces"/"stopped"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    os.environ.update({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_OUTPUT": str(folder/"outputs"),
+                       "GITHUB_REPOSITORY": "owner/demo", "GITHUB_SERVER_URL": "https://github.com"})
+    source = (h.ROOT/"scripts"/"tallylock_action.py").read_text(encoding="utf-8")
+    words = set(re.findall(r'raise Stop\((?:[^()]|\([^()]*\))*"([a-z]+)"\)\n', source))
+    words |= set(re.findall(r'raise Stop\([0-9], "([a-z_]+)"', source)) | {"option"}
+    report.check("every word for a stop has its sentence, and no sentence is without one", set(action.STOPPED) <= words
+                 and {"lock", "permission", "install", "github", "attempts"} <= words, str(sorted(words)))
+
+    # The check: the word in a file of its own, for a comment, and only when the eval did not run.
+    for what, data, event, name, wanted in (
+            ("stopped for an option, before it knew its name", {"code": 2, "why": "option"}, "pull_request", "tone",
+             ["true", "tallylock-tone-stopped", "option"]),
+            ("stopped later", {"code": 5, "why": "github", "inputs": {"name": "tone", "ledger_store": "none"}},
+             "pull_request", "tone", ["true", "tallylock-tone-stopped", "github"]),
+            ("stopped after its runs", {"code": 5, "why": "github", "plan_id": "a" * 64, "inputs": {
+                "name": "tone", "ledger_store": "none"}}, "pull_request", "tone",
+             ["false", "tallylock-tone-stopped", None]),
+            ("stopped for something else", {"code": 5, "why": "claim_too_long"}, "pull_request", "tone",
+             ["false", "tallylock-tone-stopped", None]),
+            ("stopped, and nobody knows why", {"code": 5}, "pull_request", "tone",
+             ["false", "tallylock-tone-stopped", None]),
+            ("stopped on the base branch", {"code": 5, "why": "github"}, "push", "tone",
+             ["false", "tallylock-tone-stopped", None]),
+            ("has a name that is none", {"code": 2, "why": "option"}, "pull_request", "../x",
+             ["true", "tallylock-release-stopped", "option"])):
+        os.environ.update({"TL_NAME": name, "GITHUB_EVENT_NAME": event})
+        (folder/"outputs").write_text("")
+        own = action.State("check")
+        own.save(data)
+        own.path(action.WHY_FILE).unlink(missing_ok=True)
+        action.check_paths(own)
+        found = h.read_outputs(folder/"outputs")
+        file = Path(found["stopped-file"])
+        report.check(f"a check that {what}: its word", [found["stopped"], found["stopped-artifact"], file.read_text(
+            ) if file.is_file() else None] == wanted, str(found))
+    os.environ["GITHUB_EVENT_NAME"] = "pull_request"
+    # The message, the word and the exit code belong to the first stop.
+    own.save({})
+    own.fail(2, "shallow_clone", "First.", "shallow_clone")
+    own.fail(5, None, "Second.", "github")
+    found = own.load()
+    report.check("the first stop of a check says why", found == {
+        "code": 2, "said": "First.", "why": "shallow_clone", "reasons": ["shallow_clone"]}, str(found))
+
+    # The comment: the word of this attempt, and nothing else.
+    real = action.api_or_missing, action.gh
+    now, label = "2026-12-01T10:00:00Z", "tallylock-tone-stopped"
+
+    def packed(word, name=action.WHY_FILE):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr(name, word)
+        return out.getvalue()
+
+    def item(number=1, made="2026-12-01T10:00:05Z", **more):
+        return {"id": number, "name": label, "size_in_bytes": 200, "created_at": made, "workflow_run": {"id": 500},
+                **more}
+    for what, items, zips, wanted in (
+            ("nothing", [], {}, None), ("the word of this attempt", [item()], {1: packed("lock")}, "lock"),
+            ("the word of the attempt before", [item(made="2026-12-01T09:59:59Z")], {1: packed("lock")}, None),
+            ("one of each", [item(), item(2, "2026-12-01T09:00:00Z")], {1: packed("lock"), 2: packed("option")},
+             "lock"),
+            ("two of this attempt", [item(2, "2026-12-01T10:00:06Z"), item()], {1: packed("lock"), 2: packed("option")},
+             "option"),
+            ("another name", [item(name="tallylock-tone")], {1: packed("lock")}, None),
+            ("another run", [item(workflow_run={"id": 501})], {1: packed("lock")}, None),
+            ("a large one", [item(size_in_bytes=4096)], {1: packed("lock")}, None),
+            ("a word that nobody knows", [item()], {1: packed("<b>")}, None),
+            ("a long text", [item()], {1: packed("lock" * 100)}, None),
+            ("another file", [item()], {1: packed("lock", "x.txt")}, None),
+            ("bytes that are no zip", [item()], {1: b"lock"}, None), ("no answer", None, {}, None)):
+        def api(path, _, *flags, there=False):
+            if items is None:
+                raise action.Stop(5, None, "No.", "github")
+            return {"artifacts": items} if "/artifacts?" in path else {"run_started_at": now} if path.endswith(
+                "/attempts/1") else None
+        action.api_or_missing = api
+        action.gh = lambda args, _: subprocess.CompletedProcess(args, 0, zips[int(args[1].split("/")[-2])], b"")
+        report.check(f"why the check stopped, with {what}", action.why_stopped("tone", "") == wanted)
+    action.api_or_missing, action.gh = real
+
+    # The lock, at the tested commit.
+    repo = folder/"repo"
+    repo.mkdir()
+    h.sh(["git", "init", "-q", "-b", "main"], cwd=repo)
+    (repo/"evals").mkdir()
+    (repo/"evals"/"lock.json").write_text("{}")
+    base = h.commit(repo, "the base")
+    commits = {"the same": base}
+    for name, edit in (("gone", lambda: (repo/"evals"/"lock.json").unlink()),
+                       ("a link", lambda: (repo/"evals"/"lock.json").symlink_to("../x.json")),
+                       ("a folder", lambda: ((repo/"evals"/"lock.json").unlink(), (repo/"evals"/"lock.json").mkdir(),
+                                             (repo/"evals"/"lock.json"/"x").write_text("x"))),
+                       ("in a link", lambda: (shutil.rmtree(repo/"evals"), (repo/"real").mkdir(), (
+                           repo/"real"/"lock.json").write_text("{}"), (repo/"evals").symlink_to("real")))):
+        edit()
+        commits[name] = h.commit(repo, name)
+    os.environ["GITHUB_WORKSPACE"] = "/job/demo"
+    for path, where, wanted in (
+            ("evals/lock.json", "the same", None), ("./evals//lock.json", "the same", None),
+            ("/job/demo/evals/lock.json", "the same", None), ("evals/x.json", "the same", ["none", "evals/x.json"]),
+            ("evals/lock.json", "gone", ["deleted", "evals/lock.json"]),
+            ("evals/lock.json", "a link", ["link", "evals/lock.json"]),
+            ("evals/lock.json", "a folder", ["deleted", "evals/lock.json"]),
+            ("evals/lock.json", "in a link", ["link", "evals"]),
+            ("../lock.json", "the same", ["outside", "../lock.json"]),
+            ("evals/../../x/lock.json", "the same", ["outside", "../x/lock.json"]),
+            ("/tmp/lock.json", "the same", ["outside", "/tmp/lock.json"]), (None, "the same", None)):
+        found = action.lock_place(path, base, commits[where], repo)
+        report.check(f"the lock {path} in a commit where it is {where}", found == wanted, str(found))
+    os.environ["GITHUB_WORKSPACE"] = ""
+    report.check("an absolute path is outside where nobody knows the workspace", action.lock_place(
+        "/evals/lock.json", base, base, repo) == ["outside", "/evals/lock.json"])
+    path = folder/"disk"
+    path.mkdir()
+    (path/"lock.json").write_text("{}")
+    (path/"link.json").symlink_to("lock.json")
+    (path/"linked").symlink_to(path)
+    found = [action.lock_is_there(path/name) for name in (
+        "lock.json", "link.json", "linked/lock.json", "none.json", ".")]
+    report.check("the check itself takes a file for a lock, and no link", found == [True, False, False, False, False],
+                 str(found))
+
+    # The sentences.
+    log = "https://github.com/owner/demo/actions/runs/500/job/9"
+    steps = STEPS.replace("          lock: evals/lock.json\n          import", "          command: '[\"python\", "
+                          "\"evals/run.py\"]'\n          lock: evals/lock.json\n          import")
+    start, about = "The check stopped before it ran your eval", action.START_PAGE
+
+    def told(text=steps, path="evals/lock.json", **more):
+        return action.stopped_words({"log": log, "steps": action.action_steps(text), "inputs": {
+            "name": "release", "version": "0.3.7", "lock": path}, **more})
+    for why, said in (
+            ("option", ": one of its options has a value that it does not take, or does not go with another one. "
+             f"[Its log]({log}) names it."),
+            ("lock", f": it could not read its lock file. [Its log]({log}) says more."),
+            ("shallow_clone", ": it needs the whole history. Give the step `actions/checkout` in its job `fetch-depth: "
+             "0`."),
+            ("checkout_mismatch", ": its job had checked out another commit than the one that is tested. Without "
+             "`ref:`, the step `actions/checkout` takes the right one."),
+            ("candidate_dirty", ": something in its job had changed files that git tracks, so its runs would not be "
+             f"those of this commit. [Its log]({log}) names them."),
+            ("permission", ": GitHub did not let it read workflow runs. It needs `permissions:` with `actions: read`, "
+             f"as [the README]({about}) shows."),
+            ("install", ": TallyLock could not be installed. That can be an outage. Run this check again. "
+             f"[Its log]({log}) says more."),
+            ("github", ": it could not read from GitHub. That can be an outage. Run this check again. "
+             f"[Its log]({log}) says more."),
+            ("attempts", ": this commit has as many recorded runs as `max-attempts` allows. Push a new commit, or "
+             "raise `max-attempts`.")):
+        found = told(check_why=why)
+        report.check(f"the sentence for {why}", found == start + said, found)
+    for what, text, said in (
+            ("repeat", steps.replace("          lock: evals", "          repeat: 60\n          lock: evals", 1),
+             "`Input repeat must be a whole number from 1 to 50.`"),
+            ("no command", STEPS, "`With import and no command there is one run, and the noise rule needs at least 3. "
+             "Give the input command, or set rule: exact.`"),
+            ("a baseline with signs in its words", steps.replace("baseline: branch", "baseline: main", 1),
+             "`Input baseline must be release, branch, release:<tag>, file:<path> or none.`"),
+            ("a value that the file does not show", steps.replace(
+                "          lock: evals", "          repeat: ${{ x }}\n          lock: evals", 1), None),
+            ("two checks of one name", steps.replace("  comment:\n", "  other:\n" + "".join(re.findall(
+                "    steps:\n.*?(?=  comment:)", steps, re.S)) + "  comment:\n"), None),
+            ("a comment that has the wrong value", steps.replace("          check-result:", "          repeat: 60\n"
+                                                                "          check-result:"), None)):
+        found = told(text, check_why="option")
+        report.check(f"a wrong option, {what}: named as the check names it, or not at all", found == (
+            f"{start}, because one of its options is wrong: {said}" if said else told(check_why="option")), found)
+    none = (f"{start}. There is no file `evals/lock.json` at the tested commit. If the lock has another name, correct "
+            "`lock:` in the workflow file. If there is none yet, ")
+    block = [f"{none}run your eval once, write a lock with these commands, and commit it in this pull request:",
+             "```sh\npipx install --force 'tallylock==0.3.7'\ntallylock lock new --profile 'deepeval-test-run-v2' "
+             "--cases-from '.deepeval/.latest_run_full.json' --name 'release' --out 'evals/lock.json'\n```",
+             "Without pipx, `uv tool install` works as well, or `pip install` in a virtual environment."]
+    imported = "import: deepeval-test-run-v2:.deepeval/.latest_run_full.json"
+    for what, place, text, said in (
+            ("outside", ["outside", "../x.json"], steps, f"{start}. `lock:` points outside this repository."),
+            ("a link", ["link", "ev`als"], steps, f"{start}. ``ev`als`` is a link, and TallyLock does not follow "
+             "links."),
+            ("deleted", ["deleted", "evals/lock.json"], steps, f"{start}. This pull request deletes the lock file "
+             "`evals/lock.json`. Put it back."),
+            ("not there", ["none", "evals/lock.json"], steps, "\n\n".join(block)),
+            ("not there, and nobody knows the results file", ["none", "evals/lock.json"], STEPS.replace(
+                imported, "import: ${{ x }}"), f"{none}[write one]({about})."),
+            ("not there, with two results files", ["none", "evals/lock.json"], steps.replace(
+                imported, "import: x-v1:a.json,b.json"), f"{none}[write one]({about})."),
+            ("not there, and the results are elsewhere", ["none", "evals/lock.json"], steps.replace(
+                imported, "import: x-v1:../a.json"), f"{none}[write one]({about})."),
+            ("not there, and it has a strange name", ["none", "evals/a'b.json"], steps, none.replace(
+                "lock.json", "a'b.json") + f"[write one]({about})."),
+            ("not there, and it is no JSON file", ["none", "evals/lock"], steps, none.replace("lock.json", "lock")
+             + f"[write one]({about}).")):
+        found = told(text, check_why="lock", lock_place=place)
+        report.check(f"a lock that is {what}: the way out", found == said, found)
+    # Nobody left a word, or it is this job that stopped.
+    ours = "The job that writes this comment stopped"
+    page = "https://github.com/owner/demo/actions/runs/500/attempts/1"
+    for what, more, said in (
+            ("nobody knows why", {}, "The check left no receipt file for this commit, so there is nothing to compare. "
+             f"Open [the log of this check]({log})."),
+            ("this job stopped", {"code": 5}, "The comment job could not decide. See its log."),
+            ("this job stopped for a lost history", {"code": 2, "why": "shallow_clone"},
+             "The comment job could not decide. See its log."),
+            ("this job has a wrong option", {"code": 2, "why": "option", "said": "Input x is `<b>`."},
+             f"{ours}, because one of its options is wrong: ``Input x is `<b>`.``"),
+            ("this job cannot read runs", {"code": 2, "why": "permission"}, f"{ours}{{permission}}"),
+            ("this job cannot read from GitHub", {"code": 5, "why": "github"}, f"{ours}{{github}}"),
+            ("this job cannot install TallyLock", {"code": 5, "why": "install"}, f"{ours}{{install}}"),
+            ("both stopped", {"code": 2, "why": "option", "said": "x", "check_why": "install"}, f"{start}{{install}}")):
+        found, link = told(**more), f"[Its log]({log if 'check_why' in more else page})"
+        said = said.replace("{permission}", f": {action.STOPPED['permission']}").replace(
+            "{github}", f": {action.STOPPED['github']}").replace("{install}", f": {action.STOPPED['install']}").replace(
+            "{log}", link)
+        report.check(f"no receipt file, and {what}", found == said, found)
+    for key, value in usual.items():
+        os.environ.pop(key, None)
+        if value is not None:
+            os.environ[key] = value
+
+
 def no_baseline(report, action, state, data):
     """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows
     that it got none. The gate's own words are those of 0.3.6 and of 0.3.7."""
@@ -3852,6 +4158,7 @@ def pieces(report, venv):
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
     end_of_log(report, action, action.State("check"))
+    stopped_checks(report, action, state)
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
         state.path("comment.md").write_text(head + "x" * size)
         verdict, word, text, by_gate = action.answer_text(state, data)
@@ -3905,7 +4212,7 @@ def main():
     WORK.mkdir(parents=True)
     report = h.Report("T-C")
     parts = {"pieces": pieces, "readme": readme, "newcomer": newcomer, "tools": tools, "others": others,
-             "life": life, "review": review, "hostile": hostile, "trouble": trouble}
+             "life": life, "review": review, "hostile": hostile, "trouble": trouble, "stops": stops}
     venv = pulls.make_venv(WORK)
     for name in os.environ.get("PARTS", " ".join(parts)).split():
         parts[name](report, venv)

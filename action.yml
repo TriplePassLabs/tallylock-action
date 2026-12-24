@@ -323,7 +323,7 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check verify
-    - name: Look again for the run of the base branch that was still going
+    - name: Look again for a baseline of the tested base commit
       if: steps.baseline.outputs.again == 'true'
       shell: bash
       env:
@@ -370,6 +370,14 @@ runs:
         name: ${{ steps.paths.outputs.artifact }}
         path: ${{ steps.paths.outputs.files }}
         if-no-files-found: error
+    - name: Upload why the check stopped
+      if: always() && steps.paths.outputs.stopped == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ steps.paths.outputs.stopped-artifact }}
+        path: ${{ steps.paths.outputs.stopped-file }}
+        if-no-files-found: error
+        retention-days: 1
     - name: Upload the candidate plan for the ledger store
       if: always() && steps.paths.outputs.ledger == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
