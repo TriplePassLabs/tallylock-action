@@ -71,7 +71,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r evals/requirements.txt
-      - uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+      - uses: TriplePassLabs/tallylock-action@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
         with:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
@@ -92,7 +92,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+      - uses: TriplePassLabs/tallylock-action/comment@71e7c77e42a55cfad8d80a5a009fefba224a76cf # v2.1.5
         with:
           lock: evals/lock.json
           check-files: evals/
