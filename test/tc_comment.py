@@ -48,8 +48,9 @@ def visible(body):
 
 
 def prose(body, run_id):
-    """What is left of a comment without its code, and without the only links and tags that may be there."""
-    text, run = outside(visible(body)), f"https://github.invalid/owner/demo/actions/runs/{run_id}/attempts/1"
+    """What is left of a comment without its code, and without the only links, tags and code block that may be there."""
+    text = re.sub(r"^```yaml\non-lock-change: accept:[0-9a-f]{64}\n```$", "", visible(body), flags=re.M)
+    text, run = outside(text), f"https://github.invalid/owner/demo/actions/runs/{run_id}/attempts/1"
     for link in (run, f"{run}#artifacts", "https://triplepasslabs.com/tallylock/verify/",
                  "https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md"):
         text = text.replace(f"]({link})", "]")
@@ -796,6 +797,7 @@ def hostile(report, venv):
         rest = prose(body, 320 + number)
         shown = [text.partition(title)[2].strip("\n").split("\n\n")[0].splitlines() for text in (body, red.summary)]
         ok = (red.outputs["reasons"] == "lock_changed" and body.count(title) == 1 and red.summary.count(title) == 1
+              and body.count("```yaml\non-lock-change: accept:") == 1
               and shown[0] == shown[1] and len(shown[0]) == 5 and all(outside(line) == "- " for line in shown[0])
               and not re.search(r"[@<`]|&#|evil|https?:|www\.|onerror", rest))
         report.check(f"the names of cases that are gone, from {gone[0]!r} on, are code in the summary and the comment",
