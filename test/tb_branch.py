@@ -1483,28 +1483,35 @@ def older(report, venv):
 
 
 def empty(report, venv):
-    """Runs that no comparison can use. On main nothing is compared, so main's own run has to say how to give good
-    ones. The comment says it too."""
+    """Runs that no comparison can use. Main's own run is red and says what is wrong and how to give good ones, and so
+    does the comment, with a link to the log of the job that failed."""
     project = pulls.Project(WORK, "empty", venv)
     project.commit("the workflow", edit=project.workflow)
     told, score = told_by(project), {**NO_LOCK, "score-direction": "higher"}
-    for run_id, case, inputs, crash, words in (
-            (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False,
-             "Let your eval print it on a line of its own, for example `tallylock: score=0.74`."),
-            (872, "no results file", {}, True, "With a lock, a run counts when your eval wrote the file that `import` "
-             "names. In `results.jsonl` that is one line for each case, for example `{\"case\": \"arith-1\", \"pass\": "
-             "true}`."),
-            (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True,
-             "An eval that prints its score must end with 0, also when cases fail.")):
+    for run_id, case, inputs, crash, why, hint, note in (
+            (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False, "the command gave no score.",
+             "Let your eval print the score on a line of its own, for example `tallylock: score=0.74`.",
+             "print it on a line of its own"),
+            (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing, was older than "
+             "the run, or could not be read.", "", "wrote the file that import names"),
+            (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True, "the command ended with "
+             "exit code 1.", "An eval that prints its score must end with exit code 0, also when cases fail.",
+             "must end with 0, also when")):
         first = project.record(run_id, inputs=inputs, env={"FIXTURE_CRASH": "1"} if crash else None)
-        warned = [line for line in h.commands(first.log) if line.startswith("::warning ")]
-        report.check(f"{case} on main: recorded, with a warning that says how to give one",
-                     first.outputs["verdict"] == "recorded" and words in first.summary and len(warned) == 1
-                     and words.replace("`", "") in warned[0], f"{first!r} {warned} {first.summary[-900:]}")
+        said = h.commands(first.log)
+        warned = [line for line in said if line.startswith("::warning ")]
+        report.check(f"{case} on main: red, with the reason, and an annotation that says how to give one",
+                     first.code == 3 and first.outputs["reasons"] == "no_results" and why in first.summary
+                     and hint in first.summary and "Next: open the log of this check. " in first.summary
+                     and len(warned) == 1 and note in warned[0] and "do not count" not in first.summary
+                     and sum(line.startswith("::error ") for line in said) == 1, f"{first!r} {said} {first.summary}")
         result, line, body = told(project.pull(crash=crash), run_id + 1, inputs,
                                   inputs and {"score-direction": "higher"})
-        report.check(f"{case} in a pull request: the check blocks, and the comment says it too", result.code == 3
-                     and words in body and words in result.summary, f"{result!r} {body}")
+        page = f"{h.SERVER}/owner/demo/actions/runs/{run_id + 1}/job/{run_id + 1}0"
+        start = ["### TallyLock: no results from any of the 3 runs, so this check is red", f"In 3 of 3 runs, {why}",
+                 *filter(None, [hint]), f"Next: open [the log of this check]({page}). It says for each run what"]
+        report.check(f"{case} in a pull request: red, with the reason and a link to the log", result.code == 3
+                     and body.startswith("\n\n".join(start)) and why in result.summary, f"{result!r} {body}")
     first = project.record(876)
     report.check("runs that count give no such warning", first.outputs["verdict"] == "recorded" and not any(
         line.startswith("::warning ") for line in h.commands(first.log)) and "do not count" not in first.summary,
@@ -1604,8 +1611,8 @@ def partly(report, venv):
 
 
 def sent(report, venv):
-    """A release whose eval never ran: up to v2.1.4 max-failed-runs could publish one. Nothing is compared with it, and it
-    does not count as one that passed."""
+    """A release whose eval never ran: up to v2.1.4 max-failed-runs could publish one. Nothing is compared with it, and
+    it does not count as one that passed."""
     project = pulls.Project(WORK, "sent", venv)
     env, previous = {"MOCK_GH_IMMUTABLE_ON_PUBLISH": "true"}, {"baseline": "release"}
 

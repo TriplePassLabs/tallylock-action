@@ -243,6 +243,10 @@ class Project:
         if ("Upload the receipt file and the gate report", True) in result.steps:
             self.publish(run_id, self.files_of(run_id, name), name)
         self.ended[run_id, attempt] = "failure" if result.failed else "success"
+        # What GitHub says of the jobs of this attempt while the comment job runs.
+        self.keep("jobs.json", {**self.kept("jobs.json", {}), f"{run_id}/{attempt}": [
+            {"id": int(run_id) * 10, "name": "check", "conclusion": self.ended[run_id, attempt]},
+            {"id": int(run_id) * 10 + 1, "name": "comment", "conclusion": None}]})
         return result
 
     def store(self, github, inputs=None):

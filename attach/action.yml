@@ -56,7 +56,7 @@ inputs:
     required: false
     default: ''
   on-lock-change:
-    description: 'block or accept. Same value as the check: attach re-runs the gate with it.'
+    description: 'block, accept:<digest> for this one lock, accept:none for no lock, or accept. Same value as the check: attach re-runs the gate with it.'
     required: false
     default: 'block'
   on-tolerance-widen:

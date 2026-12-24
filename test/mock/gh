@@ -168,6 +168,8 @@ def records(path, query):
         found.sort(key=lambda item: -item["id"])
         out({"total_count": len(found), "artifacts": [{key: value for key, value in item.items() if key != "run"}
                                                       for item in found[here]]})
+    if parts[-1] == "jobs":
+        out({"jobs": stored("jobs.json", {}).get("/".join((parts[2], parts[4])), [])})
     me = {"event": os.environ["GITHUB_EVENT_NAME"], "head_branch": os.environ["GITHUB_REF_NAME"],
           "head_sha": os.environ["GITHUB_SHA"]}
     run = runs.get(parts[2]) or (me if parts[2] == os.environ["GITHUB_RUN_ID"] else None)

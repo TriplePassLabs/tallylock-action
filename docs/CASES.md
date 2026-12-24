@@ -12,22 +12,21 @@ A small drop that is spread over many cases is much harder to see. With 14 cases
 
 ## When your cases change
 
-**New cases.** Put them into your eval and write a new lock in the same pull request. TallyLock never writes over a lock, so delete the old one first, and give the same options as the last time:
+**New cases.** Put them into your eval and write a new lock in the same pull request, with the same options as the last time. `--replace` writes over the old one:
 
 ```sh
-rm evals/lock.json
 python evals/run_eval.py
-tallylock lock new --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
+tallylock lock new --replace --profile cases-jsonl-v1 --cases-from results.jsonl --name "my cases" --out evals/lock.json
 ```
 
-The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line goes on with "but this pull request changes the check itself", because the lock belongs to the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too, and a warning says how many cases are not in it. A case that you took out then counts as failed, and the comment says that it has no result.
+The check compares all the old cases, and the comment says how many are new and how often they passed. Its first line goes on with "but this pull request changes the check itself", because the lock belongs to the check. From the next run of `main` on, every case counts. If you forget the new lock, the old cases are compared too. A warning says how many cases are not in it, and the comment has the command for a new one. A case that you took out then counts as failed, and the comment says that it has no result.
 
 **Fewer cases, or another rule.** To take out or rename a case, or to change a rule of the lock such as the pass rule, a person has to decide, because that can hide a drop. Nothing is compared then, and the check blocks. The first line says "not compared, so this check is red, and this pull request changes the check itself", and the comment names up to five of the cases that are gone. Make this change in a pull request of its own, so that it hides nothing else. To see what it hides, record the old version again on your computer with the new eval: keep the new test cases and the new lock, put back only what you are testing (the old prompt, model or code), and compare the two as in [the preview](PREVIEW.md). Then:
 
-- Set `on-lock-change: accept` in `check` and in `comment`. The check then passes with a warning. Take the option out again after the merge.
+- Paste the line from the comment into `check` and into `comment`, below `with:`. It is `on-lock-change: accept:` with the digest of the new lock. The check then passes with a warning. The line can stay in the file, because it accepts this one lock only. The next change of the lock blocks again.
 - Or a person who may bypass the rule merges it.
 
-The next run of `main` records the first baseline with the new lock. Until it is done, a pull request that changes neither the lock nor the workflow file blocks with `baseline_old_lock`, also with `accept`. Run those checks again after it. The last release still has the old lock, so it is not used as the anchor, and your next release needs `on-lock-change: accept` in its `check` and `attach`.
+The next run of `main` records the first baseline with the new lock. Until it is done, a pull request that changes neither the lock nor the workflow file blocks with `baseline_old_lock`, also with that line. Run those checks again after it. The last release still has the old lock, so it is not used as the anchor, and your next release needs the same line in its `check` and `attach`.
 
 **Another question, the same name.** A case is known by its name only. When you change what a case asks or expects, the check compares the new version with the old one. If it fails now, the comment lists it as broken.
 

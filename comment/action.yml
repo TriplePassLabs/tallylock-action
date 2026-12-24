@@ -40,7 +40,7 @@ inputs:
     required: false
     default: ''
   on-lock-change:
-    description: 'block or accept. Same value as the check.'
+    description: 'block, accept:<digest> for this one lock, accept:none for no lock, or accept. Same value as the check.'
     required: false
     default: 'block'
   on-tolerance-widen:

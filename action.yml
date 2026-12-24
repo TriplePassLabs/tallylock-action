@@ -67,7 +67,7 @@ inputs:
     required: false
     default: ''
   on-lock-change:
-    description: 'block or accept.'
+    description: 'block, accept:<digest> for this one lock, accept:none for no lock, or accept.'
     required: false
     default: 'block'
   on-tolerance-widen:

@@ -14,6 +14,20 @@ An eval that does not run:
 - A run on `main` that nothing can be compared with ends red, says why, and is no baseline. That is a run in which fewer than 3 runs of the eval gave results. Pull requests are compared with the nearest older run that has results, and the comment names the one that was passed over. Without any such run, the comment links to the run on `main` and says what to do: [A run of `main` without results](docs/BASELINES.md#a-run-of-main-without-results).
 - A release whose eval never ran is no baseline and no anchor. The one before it is used.
 
+The comment:
+
+- TallyLock 0.3.7. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.6.
+- When the eval gave no results, the first line says so, then comes what was wrong in each run, and a link to the log of the job that failed. A pull request from a fork, or a run that Dependabot started, is told that it may have had no key.
+- The first comment in a repository says that there is nothing to compare with yet, how your cases did, and which run makes the baseline.
+- An option that the comment advises comes with its place: the line to paste, the jobs and the workflow file. When the check and the comment have different options, the comment names them.
+- New: `on-lock-change: accept:` with the digest of a lock lets that one lock pass and no other, so the line can stay in the file. `accept` works as before.
+- Earlier checks of a pull request are counted as red and green: "3, and 2 were red."
+
+Also new:
+
+- `attach` takes `generate-notes: 'true'`: a new release then gets GitHub's own list of changes.
+- The README is a fifth as long. The rest has pages of its own under [docs/](docs/).
+
 ## v2.1.4
 
 - TallyLock 0.3.6. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.5.

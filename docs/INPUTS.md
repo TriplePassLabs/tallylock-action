@@ -21,7 +21,7 @@ Every input and output of the check, `comment`, `store` and `attach`. All inputs
 | `baseline-prereleases` | `false` | Whether `baseline: release` may pick a prerelease |
 | `on-no-baseline` | `first-only` | `block`, `first-only` or `pass` |
 | `allow-unknown` | (empty) | Comma list of claim types allowed to be `unknown`: `pass_rate`, `cost`, `interventions` |
-| `on-lock-change` | `block` | `block` or `accept`: what happens when the lock [lost a case or changed a rule](CASES.md#when-your-cases-change) |
+| `on-lock-change` | `block` | What happens when the lock [lost a case or changed a rule](CASES.md#when-your-cases-change). `accept:` and the lock's whole digest lets that one lock pass, `accept:none` a commit without a lock, and `accept` every lock. The first two need TallyLock 0.3.7 |
 | `on-tolerance-widen` | `block` | `block` or `accept` |
 | `max-failed-runs` | `0` | Most failed runs the plan may hold |
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |

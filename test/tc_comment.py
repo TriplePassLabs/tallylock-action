@@ -149,7 +149,7 @@ def life(report, venv):
     ok = (result.code == 0 and len(now) == 5
           and visible(body).splitlines()[0] == "### TallyLock: no clear change, so this check is green"
           and f"commit {topic.head[:8]}" in body and "Earlier checks of this commit" not in body
-          and "Earlier commits of this pull request: 1 answer for 1 commit, 1 failed." in body
+          and "Earlier checks of this pull request: 1, and it was red." in body
           and len(project.calls("POST")) == 2)
     report.check("a new commit updates the same comment instead of adding one", ok, f"{result!r} {body}")
 
@@ -180,7 +180,7 @@ def life(report, venv):
     body = project.comments()[-1]["body"]
     ok = ("Earlier checks of this commit" not in between
           and "- run 210, attempt 1: **failed**\n- run 210, attempt 2: passed\n\n" in body
-          and "Earlier commits of this pull request: 4 answers for 3 commits, 2 failed." in between)
+          and "Earlier checks of this pull request: 4, and 2 were red." in between)
     report.check("going back to an earlier commit brings its earlier answers back", ok, f"{between}\n{body}")
 
     # Runs that finish out of order, on one commit: 221 is done first, then 220 with a red answer.
@@ -552,7 +552,7 @@ def other_bases(report, action, commit):
     body, os.environ["GITHUB_RUN_ID"] = None, "9"
     for number, name in enumerate(("main", "release/1.x", None, "a`b"), 1):
         answer = (number, 1, commit, "pass", "better", name and action.base_word(f"refs/heads/{name}"))
-        body = action.compose("release", "text\n", answer, body, False, True)
+        body = action.compose("release", "text\n", answer, body, False)
     lines, listed = body.split("\n"), action.earlier_checks(body, commit)
     report.check("an answer keeps its base branch, and one that v2.0.0 wrote has none", listed == [
         [1, 1, "pass", "main"], [2, 1, "pass", "release%2F1.x"], [3, 1, "pass", None], [4, 1, "pass", "a%60b"]]
@@ -580,7 +580,7 @@ def both_versions(report, action, commit):
     body, os.environ["GITHUB_RUN_ID"] = None, "9"
     for answer, name in ((one, "main"), (two, "release/1.x")):
         answer = (*answer, action.base_word(f"refs/heads/{name}"))
-        body = action.compose("release", "text\n", answer, body, False, True)
+        body = action.compose("release", "text\n", answer, body, False)
     report.check("v2.0.0 reads every answer of this version", released.read_answers(body) == {
         **clean, "answers": [one, two]}, f"{released.read_answers(body)} {body}")
     body = released.compose("release", "text\n", three, body, False, True)
@@ -588,10 +588,11 @@ def both_versions(report, action, commit):
     report.check("this version reads every answer that v2.0.0 left, and none has a base branch any more", found == {
         **clean, "answers": [(*answer, None) for answer in (one, two, three)]} and body.split("\n", 2)[2] == "text\n",
         f"{found} {body}")
-    body = action.compose("release", "text\n", (4, 1, commit, "pass", "better", "main"), body, False, True)
+    body = action.compose("release", "text\n", (4, 1, commit, "pass", "better", "main"), body, False)
     listed = action.earlier_checks(body, commit)
     report.check("and gives its own next answer one", listed == [[1, 1, "pass", None], [2, 1, "pass", None],
-                 [3, 1, "pass", None], [4, 1, "pass", "main"]] and visible(body) == "text\n", f"{listed} {body}")
+                 [3, 1, "pass", None], [4, 1, "pass", "main"]] and visible(body)
+                 == "text\n\nEarlier checks of this pull request: 4, and all were green.\n", f"{listed} {body}")
     os.environ["GITHUB_RUN_ID"] = "500"
 
 
@@ -603,10 +604,12 @@ def longest_comment(report, action):
     for number in range(100):
         answer = (10**19 + number, 9999, commit, "blocked", "w" * 24, f"{number:064}")
         os.environ["GITHUB_RUN_ID"] = str(answer[0])
-        body = action.compose("release", "", answer, body, False, True)
+        body = action.compose("release", "", answer, body, False)
+    count = visible(body)
     room, listed, given = limit - len(body), action.earlier_checks(body, commit), action.read_answers(body)["answers"]
     report.check("the longest hidden lines leave room for the gate's longest text", room > action.GATE_TEXT_LIMIT
-                 and body.count("\n") == 3 and len(given) == 100, f"{room} {body[:900]}")
+                 and count.startswith("\nEarlier checks of this pull request: 100, and 99 were red.")
+                 and len(given) == 100, f"{room} {body[:900]}")
     own = {"id": 6, "user": {"login": BOT, "type": "Bot"}}
 
     def call(st, token, method, path, *flags, body=None):
@@ -624,8 +627,8 @@ def longest_comment(report, action):
             done = action.post_once(None, "", "release", {"number": 7, "head": commit, "base_ref": "refs/heads/main"},
                                     answer, text, listed)
             found = action.read_answers(own["body"])
-            ok = (done == ("posted", own) and len(written) == 1 and own["body"].endswith(f" -->\n{text}")
-                  and own["body"].count("\n") == 2 + kept and not found["edited"]
+            ok = (done == ("posted", own) and len(written) == 1 and own["body"].endswith(f" -->\n{text}{count}")
+                  and own["body"].count("\n") == 4 + kept and not found["edited"]
                   and found["answers"] == [(*item[:5], item[5] if kept else None) for item in given])
             report.check(f"a text of {size} characters is posted whole, with{'' if kept else 'out'} the base branches",
                          ok, f"{done and done[0]} {len(written)} {len(own['body'])} {own['body'][:300]}")
@@ -1564,6 +1567,7 @@ Looser than the default: `on-lock-change: accept`, `min-detectable: 0.2`.
 END = ("This is for commit aaaaaaaa, as it would be after the merge into `main`.{} [What does this comment mean?]"
        "(https://github.com/TriplePassLabs/tallylock-action/blob/v2/COMMENT.md)\n")
 CODE = " The check ran this pull request's own code, so it cannot tell whether the eval itself got easier."
+MAIN_END = END.format(CODE).strip()
 
 
 def whole_comment(report, action, state, data):
@@ -1790,8 +1794,8 @@ def no_numbers(report, action, state):
 
 
 def no_baseline(report, action, state, data):
-    """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows that
-    it got none. The gate's own words are those of 0.3.6 and, in the second text, those of 0.3.7."""
+    """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows
+    that it got none. The gate's own words are those of 0.3.6 and of 0.3.7."""
     gone = "There is no receipt recorded by this repository's own run on {} for this gate, so nothing was compared.\n"
     way = "When this workflow runs on {}, that run records the baseline for the pull requests after it.\n"
     fails, ran = "- Fails the check: Another reason.\n", "Your 16 cases ran 5 times: 98.8% passed.\n"
@@ -1845,9 +1849,354 @@ def no_baseline(report, action, state, data):
         report.check(f"{blocks or 'no block'}: the first line, and what the base branch has", found.splitlines()[0]
                      == f"### TallyLock: {line}" and words in found and (found.find(words) < found.index("<details>"))
                      is top and ("Next: open [that check](" in found) is (top and verdict == "blocked")
-                     and (action.NOTES["branch_not_found"] in found) is bool(notes), found)
+                     and (action.NOTES["branch_not_found"] in found) is (verdict == "pass"), found)
     for key, value in usual.items():
         os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
+
+
+def counts(report, action):
+    """What became of the earlier checks of a pull request, in words that fit every number."""
+    red, green, none = "blocked", "pass", "no_answer"
+    cases = (([red], "1, and it was red."), ([green], "1, and it was green."), (["error"], "1, and it gave no answer."),
+             ([red, red], "2, and both were red."), ([green, green], "2, and both were green."),
+             ([none, none], "2, and neither gave an answer."), ([red, green], "2, and 1 was red."),
+             ([green, none], "2, and 1 was green. 1 gave no answer."),
+             ([red, none], "2, and 1 was red. 1 gave no answer."),
+             ([red] * 5, "5, and all were red."), ([green] * 3, "3, and all were green."),
+             ([none] * 4, "4, and none gave an answer."), ([red, red, green, green, green], "5, and 2 were red."),
+             ([red, green, green], "3, and 1 was red."),
+             ([red, red, green, none, none], "5, and 2 were red. 2 gave no answer."),
+             ([green, green, none], "3, and 2 were green. 1 gave no answer."))
+    found = [(action.colours(verdicts), wanted) for verdicts, wanted in cases]
+    report.check("earlier checks: how many, and what became of them", all(one == two for one, two in found), str(
+        [item for item in found if item[0] != item[1]]))
+    found = [action.other_answers([], dropped, False) for dropped in ((0, 0), (3, 0), (3, 1), (3, 2))]
+    start = "\nOlder checks that this comment no longer holds: 3, and"
+    report.check("and those that the comment no longer holds", found == [
+        "", f"{start} none was red.\n", f"{start} 1 was red.\n", f"{start} 2 were red.\n"], str(found))
+
+
+# The workflow file of the README, cut down to what a reader of it looks for.
+STEPS = """name: TallyLock
+on:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+        env:
+          KEY: ${{ secrets.KEY }}
+        with:
+          lock: evals/lock.json
+          import: deepeval-test-run-v2:.deepeval/.latest_run_full.json
+          baseline: branch
+  comment:
+    needs: check
+    steps:
+      - uses: TriplePassLabs/tallylock-action/comment@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+        with:
+          lock: evals/lock.json
+          baseline: branch
+          check-result: ${{ needs.check.result }}
+"""
+CHECK_WITH, COMMENT_WITH = "          import: deepeval-test-run-v2:", "          check-result: "
+
+
+def workflow_file(report, action, data):
+    """What the action reads in a workflow file: the place of an option, and options that only one step has. Whatever is
+    not in the plain form of our pages is not known, and then no place is named."""
+    usual = {key: os.environ.get(key) for key in ("GITHUB_JOB", "GITHUB_WORKFLOW_REF", "GITHUB_REPOSITORY")}
+    os.environ.update({"GITHUB_JOB": "comment", "GITHUB_REPOSITORY": "owner/demo",
+                       "GITHUB_WORKFLOW_REF": "owner/demo/.github/workflows/tallylock.yml@refs/pull/7/merge"})
+    raw = {**action.POLICY_INPUTS, "baseline": "branch", "tallylock-version": ""}
+    results = "deepeval-test-run-v2:.deepeval/.latest_run_full.json"
+
+    def told(text, name="release", **more):
+        return {"steps": action.action_steps(text), "inputs": {"name": name, "raw": {**raw, **more}}}
+
+    def place(text, name="release"):
+        return action.option_place(told(text, name)).replace("under `with:` ", "")
+    here = "in the jobs `check` and `comment` of `.github/workflows/tallylock.yml`"
+    unknown = "in the step of this check and in the step of its comment"
+    report.check("a workflow file in the README's form: both steps, their jobs and their inputs", action.action_steps(
+        STEPS) == [["", "check", {"lock": "evals/lock.json", "import": results, "baseline": "branch"}],
+                   ["/comment", "comment", {"lock": "evals/lock.json", "baseline": "branch", "check-result": None}]]
+                 and place(STEPS) == here, str(action.action_steps(STEPS)))
+    for name, count in (("README.md", 1), ("EVAL_TOOLS.md", 3)):
+        blocks = re.findall(r"^```yaml\n(name: .*?)^```$", document(name), re.M | re.S)
+        found = [[(kind, job) for kind, job, _ in action.action_steps(block)] for block in blocks]
+        report.check(f"every whole workflow file of {name} is read",
+                     found == [[("", "check"), ("/comment", "comment")]] * count, str(found))
+    tone = STEPS.replace("          lock:", "          name: tone\n          lock:")
+    two = STEPS + tone.split("jobs:\n")[1].replace("  check:", "  check-tone:").replace("  comment:", "  comment-tone:")
+    found = [place(two), place(two, "tone")]
+    os.environ["GITHUB_JOB"] = "comment-tone"
+    found += [place(two, "tone")]
+    os.environ["GITHUB_JOB"] = "comment"
+    report.check("two gates in one file: the gate is named, and only in the job of its own comment", found == [
+        f"of the gate `release` {here}", unknown, "of the gate `tone` in the jobs `check-tone` and `comment-tone` of "
+        "`.github/workflows/tallylock.yml`"], str(found))
+    swap, ours, dash = STEPS.replace, "TriplePassLabs/tallylock-action@", "      - uses: "
+    whole = f"{dash}{ours}" + STEPS.split(f"{dash}{ours}")[1].split("\n  comment:")[0]
+    for case, text, known in (
+            ("quoted keys and values", swap("baseline: branch", """'baseline': "branch" # main"""), True),
+            ("the name of a step first", swap(f"{dash}{ours}", f"      - name: Check\n        uses: {ours}"), True),
+            ("the action under another owner", swap("TriplePassLabs/", "acme/"), True),
+            ("a list right under its key", swap("\n      ", "\n    "), True),
+            ("a value over several lines beside the inputs", swap(
+                CHECK_WITH, f"          check-files: |\n            name: tone\n            evals/**\n{CHECK_WITH}"),
+             True),
+            ("comments and empty lines", swap("        with:\n", "\n        # baseline: none\n        with: # x\n"),
+             True),
+            ("a list of another kind", swap("    needs: check\n", "    needs: check\n    strategy:\n      matrix:\n"
+                                            "        include:\n          - name: tone\n"), True),
+            ("a command that looks like a step", swap(
+                f"{dash}actions", "      - run: |\n          - uses: a/tallylock-action@v2\n            with:\n"
+                f"              name: x\n{dash}actions"), True),
+            ("nothing in it", "", False),
+            ("a call of a workflow", "jobs:\n  check:\n    uses: ./.github/workflows/x.yml\n", False),
+            ("a name out of an expression", swap(CHECK_WITH, f"          name: ${{{{ matrix.x }}}}\n{CHECK_WITH}"),
+             False),
+            ("inputs with an anchor", swap("        with:\n          lock", "        with: &all\n          lock"),
+             False),
+            ("inputs that are merged in", swap(CHECK_WITH, f"          <<: *all\n{CHECK_WITH}"), False),
+            ("inputs on one line", swap(COMMENT_WITH, f"          {{x: y}}\n{COMMENT_WITH}"), False),
+            ("a step on one line", swap(whole, f"      - {{uses: {ours}v2, with: {{lock: x}}}}"), False),
+            ("two checks of one name", swap(whole, f"{whole}\n{whole}"), False),
+            ("no comment", STEPS.split("  comment:")[0], False), ("no check", swap(ours, "x/y@"), False),
+            ("the comment in another job", swap("  comment:", "  other:"), False),
+            ("another baseline than this step got", swap(
+                f"baseline: branch\n{COMMENT_WITH}", f"baseline: release\n{COMMENT_WITH}"), False)):
+        found = place(text)
+        report.check(f"a workflow file with {case}: {'the' if known else 'no'} place is named",
+                     found == (here if known else unknown), f"{found} {action.action_steps(text)}")
+    # Options that only one step has. A lock can be named since TallyLock 0.3.7.
+    digest, both, shipped = "9e72e5c3" * 8, "Give both steps the same options.", action.requirements_file
+    action.requirements_file = lambda _: ("0.3.7", "")
+    theirs = "The check ran with {}, and this comment step did not.".format
+    mine = "This comment step has {}, and the check did not.".format
+    accept, one, two = "on-lock-change: accept", "max-failed-runs: 1", "max-failed-runs: 2"
+    for check, comment, said in (
+            ("", "", ""), ("on-lock-change: block", "", ""), ("min-detectable: 0.10", "min-detectable: 0.1", ""),
+            ("require-timestamp: 'false'", "", ""), ("max-failed-runs: ${{ vars.X }}", "", ""),
+            (f"{accept}:{digest}", "", f"{theirs(f'`{accept}:9e72e5c3...`')} Add the line there too."),
+            (f"{two}\n{accept}", "", f"{theirs(f'`{accept}` and `{two}`')} Add these lines there too."),
+            ("", one, f"{mine(f'`{one}`')} {both}"), (two, one, f"{theirs(f'`{two}`')} {mine(f'`{one}`')} {both}"),
+            # Not a value that the check takes, or not one of a plain form.
+            ("on-lock-change: yes [x](//evil.example)", "", ""), (f"{accept}:9e72e5c3", "", ""),
+            ("min-detectable: 7", "", ""), ("baseline: file:[x](//evil.example)", "", ""),
+            ("baseline: file:/x", "", f"{theirs('`baseline: file:/x`')} {mine('`baseline: branch`')} {both}")):
+        text, added = STEPS, [("".join(f"          {line}\n" for line in has.splitlines()), behind) for has, behind in (
+            (check, CHECK_WITH), (comment, COMMENT_WITH))]
+        if "baseline" in check:
+            text = text.replace("          baseline: branch\n  comment:", "  comment:")
+        for more, behind in added:
+            text = text.replace(behind, more + behind)
+        found = action.other_options(told(text, **dict(line.split(": ", 1) for line in comment.splitlines())))
+        report.check(f"the check has {check!r} and the comment has {comment!r}: {said or 'nothing is said'}",
+                     found == said, found)
+    action.requirements_file = shipped
+    # The sentence of the gate that asks for a line, with the place.
+    advice, accept = "If the change is meant, accept this lock and no other. For that,", f"{accept}\n"
+    fence, instead = f"```yaml\non-lock-change: accept:{digest}\n```", "put this line, in place of an old one,"
+    for case, text, given, start in (
+            ("a file that is read", STEPS, {}, f"add this line under `with:` {here}"),
+            ("a file that is not", "", {}, f"add this line under `with:` {unknown}"),
+            ("a line that is there already", swap(COMMENT_WITH, f"          {accept}{COMMENT_WITH}"),
+             {"on-lock-change": "accept"}, f"{instead} under `with:` {here}"),
+            ("a line that only the check has", swap(CHECK_WITH, f"          {accept}{CHECK_WITH}"), {},
+             f"{instead} under `with:` {here}")):
+        rest = f"\n\n{fence}\n\nMore. add this line: `add this line:`\n"
+        found = action.with_place(f"{advice} add this line:{rest}", told(text, **given))
+        report.check(f"where a line goes: {case}", found == f"{advice} {start}:{rest}", found)
+    for key, value in usual.items():
+        os.environ.pop(key, None)
+        if value is not None:
+            os.environ[key] = value
+
+
+def one_lock(report, action):
+    """on-lock-change: accept:DIGEST, which takes the whole digest and TallyLock 0.3.7 or later."""
+    digest, real, seen = "9E72e5c3" * 8, action.requirements_file, []
+    for version in ("0.3.7", "0.3.8rc1", "0.4.0", "0.3.6"):
+        action.requirements_file = lambda _, version=version: (version, "")
+        for value in ("block", "accept", f"accept:{digest}", "accept:none", "accept:9e72e5c3", f"accept:{digest}0",
+                      "accept:", f"accept: {digest}", "Accept"):
+            try:
+                found = action.parse_policy({**action.POLICY_INPUTS, "on-lock-change": value, "tallylock-version": ""})
+                seen.append((version, value, found["on_lock_change"]))
+            except action.Stop as stop:
+                seen.append((version, value, (stop.code, stop.message[:60])))
+    action.requirements_file = real
+    short = (2, "Input on-lock-change: accept: needs the whole digest of the lock"[:60])
+    older = (2, "Input on-lock-change: accept:DIGEST needs TallyLock 0.3.7 or "[:60])
+    wrong = (2, "Input on-lock-change must be one of: block, accept."[:60])
+    wanted = [(version, value, older if version == "0.3.6" and str(found).startswith("accept:") else found)
+              for version in ("0.3.7", "0.3.8rc1", "0.4.0", "0.3.6") for value, found in (
+                  ("block", "block"), ("accept", "accept"), (f"accept:{digest}", f"accept:{digest.lower()}"),
+                  ("accept:none", "accept:none"), ("accept:9e72e5c3", short), (f"accept:{digest}0", short),
+                  ("accept:", short), (f"accept: {digest}", short), ("Accept", wrong))]
+    report.check("on-lock-change takes the whole digest of one lock, or none, since TallyLock 0.3.7", seen == wanted,
+                 str([pair for pair in zip(seen, wanted) if pair[0] != pair[1]]))
+
+
+# What tallylock gate writes since 0.3.7 when the eval gave no results, and in the first comment of a repository.
+NOTHING = """### TallyLock: no results from any of the 5 runs, so the check fails
+
+In 5 of 5 runs, the results file `.latest_run_full.json` was missing, was older than the run, or could not be read.
+
+Next: open the log of this check. It says for each run what was wrong. Repair it and push again, or run the workflow \
+again if it was an outage.
+
+<details><summary>More: the commits and the receipt</summary>
+
+The candidate: plan e647459e at commit c0c0c0c0.
+
+</details>
+"""
+FIRST = """### TallyLock: nothing to compare with yet, so the check passes
+
+Your 16 cases ran 5 times: 98.8% passed.
+
+When this workflow runs on `main`, that run records the baseline for the pull requests after it.
+
+<details><summary>More: the commits and the receipt</summary>
+
+The candidate: plan 3602af60 at commit c0c0c0c0.
+
+</details>
+"""
+
+
+def no_results(report, action, state, data):
+    """The comment for an eval that gave no results, for the first check of a repository, and for a base branch that was
+    worse than the last release already."""
+    keys = ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_ACTOR", "GITHUB_EVENT_NAME")
+    usual = {key: os.environ.get(key) for key in keys}
+    os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo",
+                       "GITHUB_ACTOR": "somebody", "GITHUB_EVENT_NAME": "pull_request"})
+    run = "https://github.invalid/owner/demo/actions/runs/500"
+    main = {"kind": "branch", "branch": "main", "run": 110, "attempt": 1, "event": "push", "commit": "c" * 40,
+            "state": "worse", "behind": 2}
+    empty = {"commit": "d" * 40, "run": 120, "attempt": 1, "behind": 0, "empty": "no_results", "completed": 0,
+             "runs": 5}
+    missing = {"kind": "branch_missing", "branch": "main", "reason": None}
+    dead = {**missing, "reason": "branch_without_results", "without_results": empty}
+    raw = {**action.POLICY_INPUTS, "baseline": "branch", "tallylock-version": ""}
+    looks = {"changed": ["the lock"], "test": [["evals/b.py", True]], "named": [["p.txt", True]], "steps": []}
+
+    def shown(text, result="failure", **more):
+        state.path("comment.md").write_text(text)
+        inputs = {**data["inputs"], "raw": {**raw, **more.pop("raw", {})}, "check_result": result, "version": "0.3.7"}
+        pull = {"head": "a" * 40, "base_ref": "refs/heads/main", "fork": more.pop("fork", False)}
+        found = action.answer_text(state, {**data, "baseline": main, **looks, "inputs": inputs, "pull": pull, **more})
+        return found[0], found[2].replace(MAIN_END, "END").split("\n\n"), found[3]
+    changes = "This pull request changes the lock. Look at that change first: it decides what this check can say."
+    reason = NOTHING.split("\n\n")[1]
+    step = (f"Next: open [the log of this check]({run}/attempts/1). It says for each run what was wrong. Repair it and "
+            "push again, or run the workflow again if it was an outage.")
+    red = ["### TallyLock: no results from any of the 5 runs, so this check is red", reason, step, changes]
+    noted = {"notes": ["no_results", "bad_exit"]}
+    found = shown(NOTHING, **noted)
+    report.check("no results: the reason, the way to the log, and only then what the pull request changes",
+                 found[1][:5] == [*red, "<details><summary>More: the commits and the receipt</summary>"]
+                 and found[1][-1] == "END\n" and "too many" not in str(found) and action.NOTES["no_results"] not in
+                 "\n\n".join(found[1]) and found[2], str(found))
+    found = shown(NOTHING, log=f"{run}/job/9")[1]
+    report.check("with the page of the job that failed, the link goes there", found[2]
+                 == step.replace(f"{run}/attempts/1", f"{run}/job/9"), found[2])
+    forks = "https://github.com/TriplePassLabs/tallylock-action/blob/v2/docs/FORKS.md"
+    ours = (f"Next: open [the log of this check]({run}/attempts/1). {{}} If your eval needs a key, that can be the "
+            f"reason: see [Forks]({forks}).")
+    from_fork = ("This pull request comes from a fork, and GitHub gives such a run no secrets unless the repository "
+                 "allows it.")
+    from_bot = "Dependabot started this run, and GitHub gives such a run only the secrets that are set for Dependabot."
+    for case, fork, actor, event, words in (
+            ("a fork", True, "somebody", "pull_request", from_fork), ("a fork of Dependabot", True, "dependabot[bot]",
+                                                                      "pull_request", from_fork),
+            ("a run that Dependabot started", False, "dependabot[bot]", "pull_request", from_bot),
+            ("a push of a person to a branch of Dependabot", False, "somebody", "pull_request", None),
+            ("a name that only looks like it", False, "dependabot", "pull_request", None),
+            ("a push to main", False, "dependabot[bot]", "push", None)):
+        os.environ.update({"GITHUB_ACTOR": actor, "GITHUB_EVENT_NAME": event})
+        found = shown(NOTHING, fork=fork)[1]
+        report.check(f"no results in {case}: {'the likely reason' if words else 'the usual step'}", found[2]
+                     == (ours.format(words) if words else step) and found[3] == changes, found[2])
+        said = action.with_log(NOTHING, {"pull": {"fork": fork}})
+        report.check(f"and in the job summary, without a link to the log: {case}", (words or "It says for each") in said
+                     and "[the log" not in said and said.count("Next: ") == 1, said)
+    os.environ.update({"GITHUB_ACTOR": "somebody", "GITHUB_EVENT_NAME": "pull_request"})
+    # A base branch without results beside a pull request without results: its own eval first.
+    found = shown(NOTHING, baseline=dead, blocks=["branch_without_results"])[1]
+    report.check("no results on both sides: this pull request's eval first, then the reason from the base branch",
+                 found[:5] == [*red[:3], f"- Fails the check: {action.SENTENCES['branch_without_results']}", changes]
+                 and found[-3].startswith("No run gave results in [the check of `main` at dddddddd]("), str(found))
+    for word in ("every case ended in an error in all 5 runs", "no results from any of the 5 candidate runs",
+                 "every case ended in an error in the one run that finished",
+                 "no case passed or failed in either of the 2 runs", "most results are errors (48 of 80)",
+                 "only 2 of the 5 runs gave results", "no results from the only run", "no run was recorded",
+                 "no results from any of the 5 runs before", "only 1 of the 5 runs in the baseline gave results"):
+        own = " before" not in word and "in the baseline" not in word
+        text = NOTHING.replace("no results from any of the 5 runs", word)
+        found, both = shown(text)[1], shown(text, baseline=dead, blocks=["branch_without_results"])[1]
+        report.check(f"{word!r}: the first line stands alone, and it is first when it is this pull request's own",
+                     found[0] == f"### TallyLock: {word}, so this check is red" and (both[0] == found[0]) is own
+                     and action.shown_safely(text, "release"), f"{found[0]}\n{both[0]}")
+        heading = action.HEADING.match(f"## TallyLock release check: blocked, {word}.")
+        line = heading and action.headline("T", heading.group(2), {**looks, "baseline": main}, False)
+        report.check(f"and so is the summary's: {word!r}", line == "T", str(line))
+    # The first check of a repository.
+    green = ["### TallyLock: nothing to compare with yet, so this check is green", *FIRST.split("\n\n")[1:3], changes]
+    found = shown(FIRST, "success", verdict="pass", baseline=missing, notes=["branch_first"])[1]
+    report.check("the first check: green without a further clause, the numbers, what comes next, then what changes",
+                 found[:5] == [*green, "<details><summary>More: the commits and the receipt</summary>"]
+                 and action.NOTES["branch_first"] not in "\n\n".join(found), str(found))
+    found = shown(FIRST, baseline=dead, blocks=["branch_without_results"])[1]
+    report.check("a base branch whose eval died: that is the answer, and the numbers of this pull request stay",
+                 found[0] == "### TallyLock: `main` has no usable results, so this check is red"
+                 and found[1].startswith("No run gave results in [the check of `main`") and found[2].startswith(
+                     "Next: open [that check](") and found[3:5] == [green[1], changes] and green[2] not in found,
+                 str(found))
+    found = shown(FIRST, "success", verdict="pass", baseline=dead, notes=["branch_not_found"], raw={
+        "on-no-baseline": "pass"})[1]
+    report.check("with on-no-baseline: pass it is green, but it does not call that a first check", found[0].startswith(
+        "### TallyLock: not compared, but this check is green") and green[2] not in found and green[1] in found
+        and action.NOTES["branch_not_found"] in found, str(found))
+    # The base branch was worse than the last release already.
+    for word, link, tag, end in (
+            ("better", "so", "v1.0.1", "but still worse than release `v1.0.1`, as `main` already was"),
+            ("no clear change", "so", None, "but still worse than the anchor, as `main` already was"),
+            ("no clear change overall, but 2 cases broke", "and", "v`1",
+             "and still worse than release ``v`1``, as `main` already was")):
+        text = GATE_TEXT.replace("{}", f"{word}, {link} the check passes, {end}")
+        ours = f"### TallyLock: {word}, {link} this check is green, {end}"
+        plain = {"verdict": "pass", "anchor": {"tag": tag, "commit": "e" * 40}, "changed": [], "test": []}
+        found = [shown(text, result, **{**plain, "changed": changed})[1][0] for result, changed in (
+            ("success", []), ("success", ["the lock"]), ("failure", []))]
+        old = "2 commits older than the base"
+        report.check(f"{word}, but main was worse than the release already: that ends the first line", found == [
+            f"{ours}, with a baseline {old}",
+            f"{ours}, and this pull request changes the check itself, and the baseline is {old}",
+            f"### TallyLock: {word}, {'and' if link == 'and' else 'but'} this check is red, with a baseline {old}"],
+                     str(found))
+        report.check("and such a line is safe to show", action.shown_safely(text, "release"), text)
+    # A piece of a file or a command in the gate's text.
+    head = "### TallyLock: worse, so the check fails\n\n"
+    for text, safe in (("```yaml\non-lock-change: accept:" + "9" * 64 + "\n```\n", True),
+                       ("```sh\ntallylock lock new --replace --name 'support cases' --out 'lock.json'\n```\n", True),
+                       ("````sh\nx\n````\n", True), ("```sh\nx\n````\n", False), ("```js\nx\n```\n", False),
+                       ("```sh\nx `y`\n```\n", False), ("```sh\n@org/team\n```\n", True), ("```sh\n<b>\n```\n", False),
+                       ("```sh\nx\n```\n@org/team\n", False), ("```sh\n$(x)\n```\n", False), ("```sh\n```\n", False)):
+        report.check(f"a line to copy is {'shown' if safe else 'not shown'}: {text!r}", action.shown_safely(
+            f"{head}{text}", "release") is safe, text)
+    for key, value in usual.items():
+        os.environ.pop(key, None)
         if value is not None:
             os.environ[key] = value
 
@@ -2252,14 +2601,14 @@ def pieces(report, venv):
                   if number % 10 == 0 else "better", action.base_word(f"refs/heads/{'<'*200}{number}"))
         text = f"### TallyLock: text {number}\n\n{'x' * (action.GATE_TEXT_LIMIT - 100)}\n"
         os.environ.update({"GITHUB_RUN_ID": str(number)})
-        body = action.compose("release", text, answer, body, False, False)
+        body = action.compose("release", text, answer, body, False)
         limit = max(limit, len(body.encode("utf-8")))
     os.environ.update({"GITHUB_RUN_ID": "500"})
     state = action.read_answers(body)
     dropped, answers = state["dropped"], state["answers"]
     red = [item for item in answers if item[3] == "blocked"]
     ok = (len(answers) == 100 and dropped == (200, 0) and answers[-1][0] == 300 and len(red) == 30 and limit < 60000
-          and not state["edited"] and "no longer kept: 200, 0 failed." in body)
+          and not state["edited"] and "this comment no longer holds: 200, and none was red." in body)
     report.check("300 answers: the comment stays under the limit and no red answer is dropped for a green one", ok,
                  f"{len(answers)} {dropped} {len(red)} {limit} {body[-900:]}")
     report.check("a long name of a base branch is cut, and still told from others", len({item[5] for item in answers})
@@ -2267,13 +2616,11 @@ def pieces(report, venv):
     listed = action.earlier_checks(body, commit)
     ok = (len(listed) == sum(item[2] == commit for item in answers)
           and sum(item[2] == "blocked" for item in listed) == 30
-          and f"\nEarlier checks of this commit: {len(listed) - 1}, 29 failed, 0 without an answer.\n" in body
+          and "\nEarlier checks of this pull request: 99, and 29 were red.\n" in body
           and len(listed) <= 100 and [item[0] for item in listed] == sorted(item[0] for item in listed))
-    report.check("the gate gets the earlier checks of this commit, oldest first; without its text they are counted", ok,
-                 f"{listed} {body[-900:]}")
-    again = action.compose("release", text, answer, body, False, True)
-    report.check("with the gate's text they are not shown twice", "Earlier checks of this commit" not in again
-                 and "Earlier commits of this pull request" in again, again[-900:])
+    report.check("the gate gets the earlier checks of this commit, oldest first, and the comment counts them all",
+                 ok, f"{listed} {body[-900:]}")
+    counts(report, action)
     os.environ.update({"GITHUB_RUN_ID": "300"})
     report.check("this run's own answer is no earlier check", 300 not in [item[0] for item in action.earlier_checks(
         body, commit)] and len(action.earlier_checks(body, commit)) == len(listed) - 1)
@@ -2467,6 +2814,9 @@ def pieces(report, venv):
     whole_comment(report, action, state, {**data, **{key: [] for key in ("changed", "test", "lost", "named")}})
     names_hold(report, action, state, {**data, **{key: [] for key in ("test", "lost", "named")}})
     no_baseline(report, action, state, {**data, **{key: [] for key in ("test", "lost", "named")}})
+    no_results(report, action, state, {**data, "lost": []})
+    workflow_file(report, action, data)
+    one_lock(report, action)
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
