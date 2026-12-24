@@ -4,7 +4,7 @@ How many cases and runs you need, what to do when your cases change, which files
 
 ## How many cases and runs
 
-The check runs your eval 5 times on each commit (`repeat`). That is made for cases that break outright: they passed in every run on `main`, and fail in every run now. If more than 10% of your cases could break like that without this check usually noticing (`min-detectable`), it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
+The check runs your eval 5 times on each commit (`repeat`). That is made for cases that break outright: they passed all 5 runs on `main`, and none of the 5 runs now. If more than 10% of your cases could break like that without this check usually noticing (`min-detectable`), it says "not enough runs" and blocks. When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 cases. Flaky cases need more runs: a set of up to 10 cases with flaky ones can need 7. When your results have costs, stay with 5 runs or more: with 3 runs the cost can often not be judged, and that blocks.
 
 So `repeat: '3'` saves money if you have at least 11 cases, none is flaky, and your results hold no costs.
 

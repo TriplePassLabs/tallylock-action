@@ -3377,8 +3377,8 @@ def check_summary(st):
                      "this run was not compared with that one. It is the first baseline since that change.")
     notes += empty_releases(data)
     baseline = data.get("baseline") or {}
-    if baseline.get("kind") == "branch" and (baseline.get("attempt", 1) > 1 or stands_alone(baseline) or any(
-            baseline.get(key) for key in ("without_file", "behind"))):
+    if baseline.get("kind") == "branch" and (
+            baseline.get("attempt", 1) > 1 or stands_alone(baseline) or baseline.get("behind")):
         notes.append(baseline_run(baseline))
     newer, word = passed_over(baseline), heading.group(1) if heading else ""
     also = also_without(data, word) if report is not None and without_own_results(word) else ""
@@ -5154,10 +5154,10 @@ def post_once(st, token, name, pull, answer, text, listed, others=()):
         return None
     # The list may not have the one just written yet.
     found, left, _ = own_comments([[written], *pages], name, token)
-    after = {item["id"]: item for item in found if owner_of(item["body"]) in (None, workflow_path())}
-    if not after:
+    if not found:
         # The check of another file has taken over the same comment in between. So this one starts over.
         return None
+    after = {item["id"]: item for item in found}
     oldest = after[min(after)]
     if oldest["id"] != written["id"]:
         # Another job of this pull request created one at the same time: keep the older, and add this answer to it.

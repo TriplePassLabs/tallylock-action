@@ -59,7 +59,7 @@ The check is green:
 - **nothing to compare with yet**: a first check. When the workflow runs on the base branch, that run records the baseline for the pull requests after it.
 - **no clear change**: no loss beyond noise. If the numbers went down a little, the comment says so.
 - **better**: something got better by more than noise explains, and no average got worse by more than this project allows.
-- **better** or **no clear change** "overall, but 3 cases broke": the average did not fall, but these cases passed in every run before and fail in every run now. "No result" or "only errors": no run now has an answer for them.
+- **better** or **no clear change** "overall, but 3 cases broke": the average did not fall, but these cases passed all the runs before and none of the runs now. "No result" or "only errors": no run now has an answer for them.
 - **a real drop, inside the tolerance**: noise does not explain it, and this project allows that much. For a cost it says "a real rise".
 - **the runs disagree with each other**: the numbers fell, but one run does not look like the next. Run it again. It is red with `on-unclear: block`.
 - **the baseline runs disagree with each other**: a few very bad runs of the base branch pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record the base branch again](docs/BASELINES.md#record-main-again). The last release can have such runs too: "the runs of release `v1.0.1`". It is red with `on-unclear: block`.

@@ -2223,8 +2223,9 @@ def two_files(report, action):
             "bases and workflow", "workflow", "nothing"] and seen == sorted(seen, key=[
                 "bases and workflow", "workflow", "nothing"].index), str(seen)[:900])
     action.workflow_path = lambda: flow("tone")
-    named = {word: STEPS.replace("          lock:", f"          name: {name}\n          lock:") for word, name in (
-        ("other name", "x"), ("a name out of an expression", "${{ x }}"))}
+    named = {word: STEPS.replace("          lock:", f"          name: {name}\n          lock:", times)
+             for word, name, times in (("other name", "x", 2), ("a name out of an expression", "${{ x }}", 2),
+                                       ("other name in one step", "x", 1))}
     texts, asked = {flow(word): text for word, text in {"same": STEPS, **named}.items()}, []
 
     def there(path, _1, _2, checkout):
@@ -2287,6 +2288,7 @@ def two_files(report, action):
             ("ours and that of another file", [comment(5, "same"), comment(6, "tone")], [6], ["same"]),
             ("that of a file that is gone", [comment(5, "none")], [5], []),
             ("that of a file whose check has another name now", [comment(5, "other name")], [5], []),
+            ("that of a file whose comment step has the name still", [comment(5, "other name in one step")], [], []),
             ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [], []),
             ("that of a file that cannot be read now", [comment(5, "down")], [], []),
             ("that of a file that calls a workflow with one", [comment(5, "calls")], [], ["calls"]),
