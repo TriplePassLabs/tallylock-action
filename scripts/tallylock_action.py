@@ -4188,7 +4188,7 @@ def check_log(token):
 def answered_before(name, pull, token):
     """The earlier checks of this commit, from our own comment."""
     pages = api_or_missing(f"issues/{pull['number']}/comments?per_page=100", token, "--paginate", "--slurp") or []
-    own, _ = own_comments(pages, name, token)
+    own = own_comments(pages, name, token)[0]
     return earlier_checks(own[0]["body"] if own else None, pull["head"])
 
 
@@ -4954,18 +4954,51 @@ def comment_call(st, token, method, path, *flags, body=None):
 
 
 def own_comments(pages, name, token):
-    """(our comments, oldest first; the other workflow files whose check writes comments of the same name). A comment is
-    written by github-actions[bot], a login no person can have, and starts with exactly the marker of this gate. It
-    belongs to the workflow file that it names. One without a file is from an older version, and is ours. So is one of a
-    file that has no such check any more at the tested commit: it has another name now."""
+    """(our comments, those that nobody writes any more, the other workflow files whose check writes comments of this
+    name), the oldest comment first. A comment is written by github-actions[bot], a login no person can have, and starts
+    with exactly the marker of this gate. It belongs to the workflow file that it names. Without one of this file, one
+    without a file is ours, because it is from an older version. Without that too it is the oldest of a file that has no
+    such check any more at the tested commit: the file or its check has another name now. When such a comment says
+    already that it is out of date, only its own file takes it again."""
     items = sorted((item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)
                     and type(item.get("id")) is int and isinstance(item.get("body"), str)
                     and isinstance(item.get("user"), dict) and item["user"].get("login") == BOT_NAME
                     and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
                    key=lambda item: item["id"])
-    others = {path for path in {owner_of(item["body"]) for item in items} - {None, workflow_path()}
-              if has_check(path, name, token)}
-    return [item for item in items if owner_of(item["body"]) not in others], sorted(others)
+    files, mine = {item["id"]: owner_of(item["body"]) for item in items}, workflow_path()
+    others = {path for path in {*files.values()} - {None, mine} if has_check(path, name, token)}
+    own = [item for item in items if files[item["id"]] == mine] or [
+        item for item in items if files[item["id"]] is None]
+    left = [item for item in items if files[item["id"]] not in {None, mine, *others}
+            and item["body"].replace("\r", "").split("\n")[3:4] != [out_of_date(name)]]
+    return (own, left, sorted(others)) if own else (left[:1], left[1:], sorted(others))
+
+
+def out_of_date(name):
+    """The first line of a comment that nobody writes any more."""
+    return f"{named(name)}: this comment is out of date"
+
+
+def retired(name, body, edited):
+    """The new text of such a comment, so that nobody reads its old answer. The answers that it holds stay in its hidden
+    lines, and their colours in sight: a new name for a check hides no red one."""
+    first, second, third = body.replace("\r", "").split("\n")[:3]
+    state, file = read_answers(body), posixpath.basename(owner_of(body))
+    if edited:
+        second = second.replace(" edited=0", " edited=1", 1)
+    text = (f"{first}\n{second}\n{third}\n{out_of_date(name)}\n\n{safe_code(file)} has no check with the name "
+            f"{safe_code(name)} any more. The newest answers stand in the other comments.\n")
+    return text + other_answers([item[3] for item in state["answers"]], state["dropped"], edited or state["edited"])
+
+
+def retire(st, token, name, left):
+    """Write that text into these comments. One that changed since they were listed waits for the next check, and so
+    does one that cannot be written now: the answer of this check is posted already."""
+    for item in left:
+        body = retired(name, item["body"], edited_by_other(token, item))
+        path = f"issues/comments/{item['id']}"
+        if (comment_call(st, token, "GET", path) or {}).get("body") == item["body"]:
+            comment_call(st, token, "PATCH", path, body=body)
 
 
 # A job that calls a workflow of another repository. That can hold any step.
@@ -4996,8 +5029,9 @@ def has_check(path, name, token):
 
 
 def post_once(st, token, name, pull, answer, text, listed):
-    """One try: ("moved", None), ("posted", comment), ("again", earlier checks) when the text lists other earlier checks
-    than our comment holds by now, or None to try again. listed is None when the gate did not write the text."""
+    """One try: ("moved", None), ("posted", comment, those that nobody writes any more), ("again", earlier checks) when
+    the text lists other earlier checks than our comment holds by now, or None to try again. listed is None when the
+    gate did not write the text."""
     now = comment_call(st, token, "GET", f"pulls/{pull['number']}")
     if now is None:
         return None
@@ -5008,13 +5042,13 @@ def post_once(st, token, name, pull, answer, text, listed):
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
-    own, others = own_comments(pages, name, token)
+    own, left, others = own_comments(pages, name, token)
     before = own[0]["body"] if own else None
     if listed is not None and earlier_checks(before, pull["head"]) != listed:
         return "again", earlier_checks(before, pull["head"])
     body = compose(name, same_name(text, name, others), answer, before, bool(own) and edited_by_other(token, own[0]))
     if own and own[0]["body"].replace("\r", "").strip() == body.strip():
-        return "posted", own[0]
+        return "posted", own[0], left
     if own:
         # Another job may have added its answer since the list was read. Writing now would lose it.
         last = comment_call(st, token, "GET", f"issues/comments/{own[0]['id']}")
@@ -5033,7 +5067,9 @@ def post_once(st, token, name, pull, answer, text, listed):
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
-    after = {item["id"]: item for item in [written, *own_comments(pages, name, token)[0]]}
+    # The list may not have the one just written yet.
+    found, left, _ = own_comments([[written], *pages], name, token)
+    after = {item["id"]: item for item in found}
     oldest = after[min(after)]
     if oldest["id"] != written["id"]:
         # Another job of this pull request created one at the same time: keep the older, and add this answer to it.
@@ -5041,7 +5077,8 @@ def post_once(st, token, name, pull, answer, text, listed):
             comment_call(st, token, "DELETE", f"issues/comments/{written['id']}")
         return None
     # A comment without the line of the base branches holds this answer too.
-    return ("posted", oldest) if answer[:5] in [item[:5] for item in read_answers(oldest["body"])["answers"]] else None
+    return ("posted", oldest, left) if answer[:5] in [
+        item[:5] for item in read_answers(oldest["body"])["answers"]] else None
 
 
 def same_name(text, name, others):
@@ -5105,6 +5142,8 @@ def comment_post(st):
             url = done[1].get("html_url") if done[1] else None
             good = isinstance(url, str) and re.fullmatch(r"https://[A-Za-z0-9._/#-]{1,500}", url)
             st.update(posted=done[0], url=url if good else "")
+            if done[0] == "posted":
+                retire(st, env("TL_TOKEN"), name, done[2])
             return
         if wait is not None:
             time.sleep(wait)

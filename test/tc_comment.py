@@ -302,6 +302,7 @@ def life(report, venv):
                  "- run 272, attempt 1: **failed**\n\n" in body, f"{first} {result!r} {body}")
 
     # A second workflow file, copied from the first one, whose check has the same name.
+    project.keep("comments.json", planted)
     flow = project.repo/".github"/"workflows"/"prices.yml"
     topic = project.pull(edit=lambda: (project.workflow(), flow.write_text(STEPS)))
     said = ("\n\nTwo workflow files use the name `release` for a TallyLock check: `prices.yml` and `tallylock.yml`. "
@@ -321,6 +322,36 @@ def life(report, venv):
                      (5, [False], [True, False, False]), (6, [False, True], [False, True, False]),
                      (6, [True, True], [False, True, False])] and f"/runs/282/attempts/1)" in now[4]["body"],
                  f"{shown} {[item['body'] for item in now[4:]]}")
+
+    # The first check gets a name of its own. The other one goes on in its own comment, though that is the newer one.
+    def answered(topic, *runs):
+        """These checks one after the other, each (run ID, workflow file, name): the comments after the last one."""
+        for run_id, file, name in runs:
+            event = {**project.pull_event(topic, run_id),
+                     "GITHUB_WORKFLOW_REF": f"owner/demo/.github/workflows/{file}@refs/pull/7/merge"}
+            project.check(event, {"name": name})
+            project.comment(event, {"name": name})
+        return [item["body"] for item in project.comments()]
+    named = STEPS.replace("          lock:", "          name: tone\n          lock:")
+    topic = project.pull(edit=lambda: (project.workflow(named), flow.write_text(STEPS)))
+    was, now = [item["body"] for item in now], answered(topic, (283, "prices.yml", "release"))
+    said = ("### TallyLock: this comment is out of date\n\n`tallylock.yml` has no check with the name `release` any "
+            "more. The newest answers stand in the other comments.\n\nEarlier checks of this pull request: 2, and both "
+            "were green.\n")
+    report.check("a check writes into its own comment, and one that no check writes any more says so", len(now) == 6
+                 and now[:4] == was[:4] and now[4] == "\n".join([*was[4].split("\n")[:3], said])
+                 and f"/runs/283/attempts/1)" in now[5] and "Two workflow files" not in now[5]
+                 and "\n\nEarlier checks of this pull request: 1, and it was green.\n" in now[5], f"{now[4:]}")
+    writes = len(project.calls("PATCH"))
+    later = answered(topic, (284, "prices.yml", "release"), (285, "tallylock.yml", "tone"))
+    report.check("the next check does not write it again, and the first one has a comment with its new name", len(
+        later) == 7 and len(project.calls("PATCH")) == writes + 1 and later[4] == now[4]
+                 and "/runs/284/attempts/1)" in later[5] and "### TallyLock (tone): " in later[6], f"{later[4:]}")
+    topic = project.pull(edit=lambda: (project.workflow(STEPS), flow.write_text(STEPS)))
+    later = answered(topic, (286, "tallylock.yml", "release"))
+    report.check("with its old name it goes on in the comment that was out of date", len(later) == 7
+                 and "/runs/286/attempts/1)" in later[4] and "out of date" not in later[4]
+                 and "\n\nEarlier checks of this pull request: 2, and both were green.\n" in later[4], f"{later[4:]}")
 
 
 def review(report, venv):
@@ -665,7 +696,7 @@ def longest_comment(report, action):
             done = action.post_once(None, "", "release", {"number": 7, "head": commit, "base_ref": "refs/heads/main"},
                                     answer, text, listed)
             found = action.read_answers(own["body"])
-            ok = (done == ("posted", own) and len(written) == 1 and own["body"].endswith(f" -->\n{text}{count}")
+            ok = (done == ("posted", own, []) and len(written) == 1 and own["body"].endswith(f" -->\n{text}{count}")
                   and own["body"].count("\n") == 4 + kept and not found["edited"]
                   and found["answers"] == [(*item[:5], item[5] if kept else None) for item in given])
             report.check(f"a text of {size} characters is posted whole, with{'' if kept else 'out'} the base branches",
@@ -2125,10 +2156,27 @@ def two_files(report, action):
         third = f"<!-- tallylock-action bases: workflow {quoted} -->" if owner else ""
         return {"id": number, "user": {"login": login, "type": "Bot"}, "body": "\n".join([
             action.marker(name), "<!-- tallylock-action answers: dropped=0.0 edited=0 -->", third, "text"])}
-    for what, items, mine, others in (
+    def old_one(number, owner):
+        """A comment that says already that it is out of date."""
+        item = comment(number, owner)
+        return {**item, "body": action.retired("release", item["body"], False)}
+    for what, items, mine, others, *left in (
             ("none", [], [], []), ("one from an older version", [comment(5, None)], [5], []),
             ("our own", [comment(5, "tone")], [5], []),
-            ("two of ours", [comment(7, "tone"), comment(5, None)], [5, 7], []),
+            ("two of ours", [comment(7, "tone"), comment(5, "tone")], [5, 7], []),
+            ("two from an older version", [comment(7, None), comment(5, None)], [5, 7], []),
+            ("ours and an older one from an older version", [comment(7, "tone"), comment(5, None)], [7], []),
+            ("ours and an older one of a file that is gone", [comment(5, "none"), comment(6, "tone")], [6], [], 5),
+            ("ours and a newer one of a file whose check has another name now", [
+                comment(5, "tone"), comment(6, "other name")], [5], [], 6),
+            ("one from an older version and one of a file that is gone", [
+                comment(5, "none"), comment(6, None)], [6], [], 5),
+            ("two of files that are gone", [comment(6, "nobody"), comment(5, "none")], [5], [], 6),
+            ("one that is out of date", [old_one(5, "none")], [], []),
+            ("one that is out of date, and one of a file that is gone", [old_one(5, "none"), comment(6, "nobody")], [6],
+             []), ("ours and one that is out of date", [old_one(5, "none"), comment(6, "tone")], [6], []),
+            ("our own that is out of date, because the check has its name again", [old_one(5, "tone")], [5], []),
+            ("one that is out of date, of a file that has the check again", [old_one(5, "same")], [], ["same"]),
             ("that of another file", [comment(5, "same")], [], ["same"]),
             ("ours and that of another file", [comment(5, "same"), comment(6, "tone")], [6], ["same"]),
             ("that of a file that is gone", [comment(5, "none")], [5], []),
@@ -2153,8 +2201,8 @@ def two_files(report, action):
             ("one of another check, and one of a person", [comment(5, None, "x"), comment(6, None, login="me")], [],
              [])):
         found = action.own_comments([items], "release", "")
-        report.check(f"which comment is ours, with {what}", ([item["id"] for item in found[0]], found[1]) == (
-            mine, [flow(name) for name in others]), str(found))
+        report.check(f"which comment is ours, with {what}", ([item["id"] for item in found[0]], [
+            item["id"] for item in found[1]], found[2]) == (mine, left, [flow(name) for name in others]), str(found))
     report.check("nothing outside the repository is asked for, and few files for one that never ends", not [
         path for path in asked if ".." in path] and sum("deep" in path for path in asked) <= action.HUB_READS + 2,
                  str(asked))
@@ -2168,6 +2216,54 @@ def two_files(report, action):
         report.check(f"the comment names {len(others)} other workflow files, before its last paragraph",
                      found == wanted, found)
     action.workflow_path, action.content_at = real
+    nobody_writes(report, action, comment, answer)
+
+
+def nobody_writes(report, action, comment, answer):
+    """A comment that no check writes any more says so. It keeps what its hidden lines hold, and counts its answers."""
+    real = action.comment_call, action.edited_by_other
+    flow = ".github/workflows/{}.yml".format
+    red = (400, 2, "b" * 40, "blocked", "worse", "main")
+    said = ("\n### TallyLock: this comment is out of date\n\n{} has no check with the name `release` any more. The "
+            "newest answers stand in the other comments.\n")
+    count = "\nEarlier checks of this pull request: 2, and 1 was red.\n"
+    other = "\nSomebody else edited this comment, so earlier answers may be missing or changed.\n"
+    kept, action.workflow_path = action.workflow_path, lambda: flow("a`b")
+    body = action.compose("release", "### TallyLock: better\n", answer, action.compose(
+        "release", "x\n", red, None, False), False)
+    action.workflow_path = kept
+    for what, text, edited, wanted in (
+            ("with a red and a green answer", body, False, said.format("``a`b.yml``") + count),
+            ("that a person edited", body, True, said.format("``a`b.yml``") + count + other),
+            ("with other ends of its lines", body.replace("\n", "\r\n"), False, said.format("``a`b.yml``") + count),
+            ("without an answer", comment(5, "none")["body"], False, said.format("`none.yml`")),
+            ("whose hidden line nobody can read", comment(5, "none")["body"].replace("dropped", "x"), False,
+             said.format("`none.yml`") + other)):
+        found = action.retired("release", text, edited)
+        report.check(f"a comment that nobody writes any more, {what}: it says so, and keeps its answers", found.split(
+            "\n", 3)[3] == wanted[1:] and action.read_answers(found) == {**action.read_answers(text), "edited": bool(
+                edited or action.read_answers(text)["edited"])} and action.owner_of(found) == action.owner_of(text)
+                     and action.retired("release", found, False) == found, found)
+    found = action.retired("tone", body, False)
+    report.check("such a comment of a check with a name of its own", "\n### TallyLock (tone): this comment is out of "
+                 "date\n\n``a`b.yml`` has no check with the name `tone` any more. " in found, found)
+    first, second = comment(5, "none"), comment(6, "gone")
+    for what, now, wanted in (("both", {}, [5, 6]), ("not one that changed in between", {5: "new"}, [6]),
+                              ("not one that cannot be read now", {5: None}, [6])):
+        calls = []
+
+        def call(_1, _2, method, path, *_, body=None):
+            number = int(path.split("/")[-1])
+            calls.append((method, number, body))
+            return None if method == "PATCH" else {"body": now.get(number, {5: first, 6: second}[number]["body"])}
+        action.comment_call, action.edited_by_other = call, lambda *_: False
+        action.retire(None, "", "release", [first, second])
+        found = [(number, text) for method, number, text in calls if method == "PATCH"]
+        report.check(f"comments that nobody writes any more get their new text: {what}", found == [
+            (number, action.retired("release", {5: first, 6: second}[number]["body"], False)) for number in wanted],
+                     str(calls))
+    action.comment_call, action.edited_by_other = real
+
 
 
 def under_github(report, action):
