@@ -185,7 +185,8 @@ def branch(report, venv):
     ok = (result.code == 0 and result.outputs["baseline-commit"] == one
           and f"recorded by this repository's own run on main at {one[:8]}" in result.summary
           and "no clear change, but it was compared with an older run of `main`." in result.summary.splitlines()[0]
-          and "- The baseline is from run 110, started by a push, 2 commits older than the base.\n" in result.summary)
+          and "- The baseline is from run 110, started by a push, 2 commits older than the base.\n" in result.summary
+          and "\nTallyLock release check: " not in result.log)
     report.check("the nearest recorded ancestor is used, and the summary says how old it is", ok,
                  f"{result!r} {result.summary[:1500]}")
 
@@ -1741,7 +1742,8 @@ def empty(report, venv):
                  *filter(None, [hint, also if inputs else ""]),
                  f"Next: open [the log of this check]({log}). It says for each run what"]
         report.check(f"{case} in a pull request: red, with the reason and a link to the log", result.code == 3
-                     and body.startswith("\n\n".join(start)) and why in result.summary, f"{result!r} {body}")
+                     and body.startswith("\n\n".join(start)) and why in result.summary
+                     and (also in result.summary) is bool(inputs), f"{result!r} {result.summary} {body}")
     first = project.record(876)
     report.check("runs that count give no such warning", first.outputs["verdict"] == "recorded" and not any(
         line.startswith("::warning ") for line in h.commands(first.log)) and "do not count" not in first.summary,

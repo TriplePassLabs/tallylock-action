@@ -2576,7 +2576,7 @@ def push_state(st, data, context):
 
 # How many of the cases that broke on the base branch a comment names, and the warnings that its test changed there.
 NAMED = 5
-TEST_CHANGED = ("dataset_changed", "metrics_changed", "lock_changed", "cases_added")
+TEST_CHANGED = ("dataset_changed", "metrics_changed", "cases_added")
 
 
 def own_words(report):

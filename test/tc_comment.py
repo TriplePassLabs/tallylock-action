@@ -301,12 +301,33 @@ def life(report, venv):
                  and "\n\nEarlier checks of this commit:\n\n- run 271, attempt 1, against `release/1.x`: passed\n"
                  "- run 272, attempt 1: **failed**\n\n" in body, f"{first} {result!r} {body}")
 
+    # A second workflow file, copied from the first one, whose check has the same name.
+    flow = project.repo/".github"/"workflows"/"prices.yml"
+    topic = project.pull(edit=lambda: (project.workflow(), flow.write_text(STEPS)))
+    said = ("\n\nTwo workflow files use the name `release` for a TallyLock check: `prices.yml` and `tallylock.yml`. "
+            "Give each a name of its own: the input `name`, in the step of the check and in the step of its comment."
+            f"\n\nThis is for commit {topic.head[:8]}, ")
+    shown = []
+    for run_id, name in ((280, "tallylock.yml"), (281, "prices.yml"), (282, "tallylock.yml")):
+        event = {**project.pull_event(topic, run_id),
+                 "GITHUB_WORKFLOW_REF": f"owner/demo/.github/workflows/{name}@refs/pull/7/merge"}
+        project.check(event)
+        project.comment(event)
+        now = project.comments()
+        shown.append((len(now), [said in item["body"] for item in now[4:]], [
+            f"/runs/{number}/attempts/1)" in now[-1]["body"] for number in (280, 281, 282)]))
+    report.check("a second workflow file with the same name of the check has a comment of its own, which says so, and "
+                 "the first one says it too when it is written again", shown == [
+                     (5, [False], [True, False, False]), (6, [False, True], [False, True, False]),
+                     (6, [True, True], [False, True, False])] and f"/runs/282/attempts/1)" in now[4]["body"],
+                 f"{shown} {[item['body'] for item in now[4:]]}")
+
 
 def review(report, venv):
     """What the design review asked for: the comment never says better or no clear change without its limits."""
     project = pulls.Project(WORK, "review", venv)
     note, moved = project.repo/"notes.txt", project.repo/"evals"/"lock.json"
-    project.commit("the workflow", edit=project.workflow)
+    first = project.commit("the workflow", edit=project.workflow)
     project.record(500)
 
     def shown(pull, run_id, inputs=None, checked=None):
@@ -438,21 +459,26 @@ def review(report, venv):
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 521)
     old = "`main` itself got worse earlier, and it was compared with an older run of `main`"
-    since = "and the test itself may have changed since then"
+    since, parts = "The test itself may have changed since then.", visible(body).split("\n\n")
     report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
-                 line == f"### TallyLock: better, so this check is green, but {old}, {since}" and "| better |" in body,
-                 f"{result!r} {body}")
+                 line == f"### TallyLock: better, so this check is green, but {old}" and "| better |" in body
+                 and parts[1] == since, f"{result!r} {body}")
     report.check("a test that somebody else changed after the baseline is named, but not as this pull request's",
-                 visible(body).split("\n\n")[1] == "`evals/run_eval.py` changed after the baseline, outside this pull "
-                 "request. So the two sides may not have had the same test.", body)
+                 parts[2] == "`evals/run_eval.py` changed after the baseline, outside this pull request. So the two "
+                 "sides may not have had the same test.", body)
+    kept = json.loads(project.files_of(520)["tallylock-release-gate.json"])["action"]["branch_state"]
+    report.check("what broke with that push is in its report, and the comment names five of the six cases and links to "
+                 "the commit", kept == {"state": "worse", "commit": first, "broke": SIX[:5], "more": 1} and parts[3]
+                 == f"`main` got worse with [{worse[:8]}](https://github.invalid/owner/demo/commit/{worse}): "
+                 f"{', '.join(f'`{name}`' for name in SIX[:5])} and 1 more case broke there.", f"{kept} {body}")
     # As many cases break as are mended: the gate's longer first line stays whole, in the comment and the summary.
     swapped = project.pull(fail=[f"case-{number:02d}" for number in range(20, 26)])
     result, line, body = shown(swapped, 523)
     summary = Path(project.base/"job-523-1-check"/"tallylock"/"check-release"/"summary.md").read_text()
-    words, limits = "no clear change overall, but 6 cases broke", f"{old}, {since}"
+    words = "no clear change overall, but 6 cases broke"
     report.check("cases that broke while the average stayed are said in the first line",
-                 line == f"### TallyLock: {words}, and this check is green, {limits}" and "- `case-20`" in body
-                 and summary.startswith(f"## TallyLock release check: passed, {words}, {limits}.\n")
+                 line == f"### TallyLock: {words}, and this check is green, and {old}" and "- `case-20`" in body
+                 and summary.startswith(f"## TallyLock release check: passed, {words}, and {old}.\n\n{since}\n")
                  and f"; 523.1 {swapped.head} pass no-clear-change-overall -->" in body
                  and result.outputs["verdict"] == "pass", f"{result!r} {summary[:200]} {body}")
     # GitHub no longer has any run of main: the check and the comment block, and both say what to do.
@@ -691,7 +717,51 @@ def own_states(report, action):
         report.check(f"a run on main: {older} next to the commit before, {same} next to a run that said {theirs}",
                      found == {"state": state, "commit": commit}
                      and ("new_lock" in kept) == (older == "lock" and not same), f"{found} {kept}")
+    # The names of what broke there, for the comments after it.
+    names = [f"case-{number}" for number in range(9)]
+
+    def report_of(count=2, sure=True, worse=("pass_rate",), code="claim_worse", none=0, **side):
+        return {"claims": {claim: "worse" if claim in worse else "not_worse" for claim in action.CLAIMS},
+                "reasons": [{"code": code}], "compare": {
+                    "error_results": {"baseline": {"errors": 3, "missing": 3}, "candidate": side},
+                    "pass_rate": {"no_result": none, "broken": {"count": count, "cases": names[:count],
+                                                                "significant": sure}}}}
+    action.gate_run = lambda *args: subprocess.CompletedProcess([], 0, json.dumps(args[5]["says"]).encode(), b"")
+    fine, two_names = report_of(0, False, ()), {"broke": names[:2], "more": 0}
+    for what, older, same, wanted in (
+            ("two cases", report_of(), None, two_names),
+            ("five cases", report_of(5), None, {"broke": names[:5], "more": 0}),
+            ("nine cases", report_of(9), None, {"broke": names[:5], "more": 4}),
+            ("cases that chance can explain", report_of(sure=False), None, {}),
+            ("two cases, and errors", report_of(errors=1, missing=0), None, {}),
+            ("two cases, and results that are missing", report_of(errors=0, missing=1), None, {}),
+            ("two cases, and none for another", report_of(none=1), None, {}),
+            ("two cases without one error", report_of(errors=0, missing=0), None, two_names),
+            ("the cost only", report_of(0, False, ("cost",)), None, {"only_cost": True}),
+            ("the cost too", report_of(worse=("pass_rate", "cost")), None, two_names),
+            *((f"two cases, with the warning {code}", report_of(code=code), None, {"test_changed": True})
+              for code in ("dataset_changed", "metrics_changed", "cases_added")),
+            ("two cases since the other run of this commit", fine, report_of(), two_names)):
+        before = [{"kind": "branch", "commit": one, "says": older},
+                  same and {"kind": "branch", "commit": two, "says": same, "state": "fine"}]
+        found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": before, "tallylock": "",
+                                           "receipt": "", "candidate": one}, {})
+        report.check(f"a run on main that got worse leaves its words: {what}", found == {
+            "state": "worse", "commit": two if same else one, **wanted}, str(found))
+    before[1]["says"] = {**report_of(), "claims": {"pass_rate": "not_worse"}}
+    found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": before, "tallylock": "", "receipt": "",
+                                       "candidate": one}, {})
+    report.check("one that did not leaves none", found == {"state": "fine", "commit": one}, str(found))
     action.gate_run = gate_run
+    # They come back from an artifact, so only what has that form is taken.
+    good = {"broke": ["a", "b"], "more": 3, "only_cost": True, "test_changed": True}
+    for said, wanted in ((good, good), ({}, {}), ({"broke": ["a"], "more": 0}, {"broke": ["a"], "more": 0}), *(
+            ({**good, **bad}, {"only_cost": True, "test_changed": True}) for bad in (
+                {"broke": []}, {"broke": list("abcdef")}, {"broke": "ab"}, {"broke": ["a", 1]}, {"broke": None},
+                {"more": -1}, {"more": True}, {"more": "3"}, {"more": 10 ** 6}, {"more": None})), *(
+            ({key: bad}, {}) for key in ("only_cost", "test_changed") for bad in (1, "yes", False, None))):
+        found = action.said_broken(said)
+        report.check(f"what broke, as a report has it: {json.dumps(said)}", found == wanted, str(found))
     order = [("push", 1, "fine", None), ("schedule", 1, "unknown", None), ("push", 2, "fine", None),
              ("push", 1, "worse", None), ("workflow_dispatch", 1, "first", None),
              ("workflow_dispatch", 1, "unknown", None), ("schedule", 2, "worse", None),
@@ -895,6 +965,18 @@ def trouble(report, venv):
     faults({"call": "GET pulls/7", "error": "gh: HTTP 502: Bad Gateway", "times": 1})
     result = attempt("read-502")
     report.check("one failed read is tried again", result.code == 0 and len(project.comments()) == 1, repr(result))
+    other = project.repo/".github"/"other.yml"
+    changed = project.pull(edit=lambda: (other.parent.mkdir(), other.write_text("x\n")))
+    kept, event = event, project.pull_event(changed, 402)
+    project.check(event)
+    faults({"call": "GET contents/", "error": "gh: HTTP 502: Bad Gateway", "times": 99})
+    result = attempt("contents")
+    line = visible(project.comments()[0]["body"]).splitlines()[0] if project.comments() else ""
+    report.check("nobody can read which files the check uses: there is a comment, and each file under .github counts",
+                 result.code == 0 and line == "### TallyLock: no clear change, so this check is green, but this pull "
+                 "request changes the check itself", f"{result!r} {line}")
+    event = kept
+    project.head(topic)
     faults({"call": "POST issues/7/comments", "error": "gh: HTTP 502: Bad Gateway", "times": 1, "after": True})
     result = attempt("post-502")
     report.check("a create whose answer was lost is not repeated", result.code == 0 and len(project.comments()) == 1
@@ -1058,6 +1140,12 @@ def stops(report, venv):
                  and body.split("\n\n")[:2] == [
                      red, f"{start}: it could not read from GitHub. That can be an outage. Run this check again. [Its "
                      f"log]({log.format(976)}) says more."], f"{result!r} {body}")
+    result, done, body = stopped(977, None, None, {"check-result": "success"}, "GET actions/workflows/")
+    report.check("a word in the artifact of a check that passed counts for nothing", [result.code, done.code] == [5, 0]
+                 and body.split("\n\n")[:2] == [
+                     "### TallyLock: no answer, but this check is green", "The check left no receipt file for this "
+                     f"commit, so there is nothing to compare. Open [the log of this check]({log.format(977)})."],
+                 f"{result!r} {body}")
     broken = {"lock": "evals/run_eval.py"}
     result, done, body = stopped(976, None, broken, broken, attempt=2)
     report.check("the word of an earlier attempt does not count", [result.code, done.code] == [2, 0]
@@ -2009,9 +2097,10 @@ def two_files(report, action):
             raise action.Stop(5, None, "The GitHub API could not be read.")
         return texts[path.rsplit("/", 1)[1][:-4]] and texts[path.rsplit("/", 1)[1][:-4]].encode()
     job = "on: pull_request\njobs:\n  check:\n    {}uses: {}\n    with:\n      name: release\n".format
-    texts.update({"calls": job("", "./.github/workflows/check.yml"), "calls another": job(
-        "", "'acme/shared/.github/workflows/check.yml@v1'"), "own action": job("steps:\n    - ", "./tools/check # ours"),
-                  "calls none": job("steps:\n    - ", "actions/checkout@v7") + "# uses: ./.github/workflows/a.yml\n"})
+    step = "steps:\n    - "
+    texts.update({"calls": job("", "./.github/workflows/check.yml"), "own action": job(step, "./tools/check # ours"),
+                  "calls another": job("", "'acme/shared/.github/workflows/check.yml@v1'"),
+                  "calls none": job(step, "actions/checkout@v7") + "# uses: ./.github/workflows/a.yml\n"})
     action.content_at = there
 
     def comment(number, owner, name="release", login=action.BOT_NAME):
@@ -2146,7 +2235,8 @@ def last_look(report, action):
                 return real["Runs"].unfinished(self, item)
 
             def artifacts(self, item):
-                return item.get("made", [])
+                """GitHub's list of them, which is asked for once."""
+                return self.answers.setdefault(item.get("id"), item.get("made", []))
 
         def search(*_, **__):
             looks.append(1)
@@ -2293,6 +2383,20 @@ def base_words(report, action, state, data):
             wanted] * bool(wanted) and (not wanted or top[2] == wanted and top[3].startswith("Next: open [the log"))
             and not any("To be compared with" in line or "had not ended" in line for line in top + fold),
                      str((top, fold)))
+    os.environ["GITHUB_EVENT_NAME"] = "merge_group"
+    found = action.also_without({"base": "a" * 40, "baseline": dead}, "no results from any of the 5 runs")
+    report.check("no results here and on main, in a merge queue: nobody can bring a branch up to date there", found
+                 == f"{start} When `main` is repaired, add the pull request to the queue again.", found)
+    os.environ.pop("GITHUB_EVENT_NAME")
+    # Whoever opened a pull request from a fork cannot run a check again.
+    for fork in (False, True):
+        top, _ = shown("not compared, so the check fails", "failure", text=lock, blocks=["baseline_old_lock"],
+                       fork=fork)
+        found = [line for line in top if line.startswith("- Fails the check: The baseline does not have")]
+        report.check(f"what to do about an old lock on main, {'from a fork' if fork else 'from a branch'}", len(found)
+                     == 1 and found[0].endswith("Push a new commit, or ask somebody with write access to run this "
+                                                "check again when that run has succeeded." if fork else
+                                                " Run this check again when that run has succeeded."), str(found))
     # The check's report names something else. This comparison stands all the same, and the sentence is beside it: above
     # where the two do not agree, with what to do, and else in the fold.
     log, says = f"[the log of this check]({page}/actions/runs/500/attempts/1)", "The check's own report "
@@ -2359,7 +2463,7 @@ def two_times(report, action):
     real = {name: getattr(action, name) for name in (
         "api_or_missing", "git", "read_baseline", "content_at", "commit_of", "workflow_path", "artifact_receipt",
         "said_baseline", "fetch_commits")}
-    download, runs, asked, own = action.Runs.download, [], [], {"began": [-600], "stored": 0}
+    download, runs, asked, own = action.Runs.download, [], [], {"began": [-600], "stored": 0, "more": [], "flow": STEPS}
 
     def at(seconds):
         return (datetime(2026, 12, 24, 8) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2373,8 +2477,8 @@ def two_times(report, action):
                      and wanted.get("head_sha") in (None, run["head_sha"])]
             return {"workflow_runs": found if wanted["page"] == "1" else []}
         if parts == "actions/runs/900/artifacts":
-            return {"artifacts": [{"id": 1, "name": "tallylock-release", "created_at": at(own["stored"]),
-                                   "workflow_run": {"id": 900}}] if own["stored"] is not None else []}
+            return {"artifacts": own["more"] + ([] if own["stored"] is None else [{
+                "id": 1, "name": "tallylock-release", "created_at": at(own["stored"]), "workflow_run": {"id": 900}}])}
         if parts.endswith("/artifacts"):
             run = next((run for run in runs if run["id"] == int(parts.split("/")[2])), {"stored": None})
             return {"artifacts": [{
@@ -2422,9 +2526,11 @@ def two_times(report, action):
                           *(["other {}{}{}".format(known.get(more["other"][0], more["other"][0]), "" if more[
                               "other"][1] else "?", " gone" * more["other"][2])] if more["other"] else []),
                           *([f"{more['later'][0]} {known[more['later'][2]]}"] if more.get("later") else [])])
-    action.api_or_missing, action.read_baseline, action.Runs.download = api, read, lambda _, artifact: b"zip"
+    action.api_or_missing, action.read_baseline = api, read
+    action.Runs.download = lambda _, artifact: asked.append(f"zip {artifact['id']}") or b"zip"
     action.git = lambda *words, **_: "\n".join(letter * 40 for letter in "9abcdef"["9abcdef".index(words[2][0]):])
-    action.workflow_path, action.content_at = lambda: ".github/workflows/tallylock.yml", lambda *_, **__: STEPS.encode()
+    action.workflow_path = lambda: ".github/workflows/tallylock.yml"
+    action.content_at = lambda *_, **__: own["flow"].encode()
     action.artifact_receipt, action.fetch_commits = lambda *_: "a receipt file", lambda *_: asked.append("fetch")
     action.commit_of = lambda *_, **__: runs[0]["head_sha"] if runs[0]["name"] == "9" else "a" * 40
     ours = {"GITHUB_RUN_ID": "900", "GITHUB_RUN_ATTEMPT": "1"}
@@ -2474,6 +2580,7 @@ def two_times(report, action):
             ("a:~ b:good-900", "b", "b, going a"), ("a:~", "none", "branch_baseline_not_found, going a"),
             ("a:? b:good-900", "b", "b"), ("a:~2 b:good-900", "b", "b"), ("ha:~ b:good-900", "b", "b"),
             ("a:~ ha:good-300 b:good-900", "ha", "ha"), ("a:~ b:good-30 c:good-900", "c", "c, ended b"),
+            ("a:~ ha:worse-300", "ha", "ha"),
             # The base branch went on. That helps when the baseline is an old one, is worse or is missing.
             ("9:good-60 b:good-900", "b", "b, newest 9"), ("9:good+60 a:worse-900", "a", "a, newest 9"),
             ("9:good-60 a:dead-900", "none", "branch_without_results, empty a, newest 9"),
@@ -2488,7 +2595,32 @@ def two_times(report, action):
                      found == wanted, found)
     # One look is enough when nothing was stored since, and a good baseline of that very commit needs no second one.
     look("a:good-900 b:good-900", "a")
-    report.check("nothing is asked for twice", len(set(asked)) == len(asked) == 6 and "fetch" not in asked, str(asked))
+    report.check("nothing is asked for twice", len(set(asked)) == len(asked) == 7 and "fetch" not in asked, str(asked))
+    look("a:good-30 b:good-60 c:good-900", "c")
+    report.check("not when it searches at several times either", len(set(asked)) == len(asked) and [
+        item for item in asked if "zip" in item] == ["zip 100", "zip 99", "zip 98"], str(asked))
+    own["flow"] = "on: push\n"
+    found = look("a:~", "none")
+    report.check("a branch without any baseline, whose workflow asks for none, has no later one", found == "None"
+                 and "fetch" not in asked, f"{found} {asked}")
+    own["flow"] = STEPS
+
+    def no_fetch(*_):
+        raise action.Stop(5, None, "No.")
+    fetch, action.fetch_commits = action.fetch_commits, no_fetch
+    seen = [look("9:good-60 a:good+30 b:good-900", "b"), look("9:good-60 a:~ b:good-900", "b")]
+    report.check("the newest commit cannot be fetched: the comment goes on without it", seen == ["b, ended a", "b"],
+                 str(seen))
+    action.fetch_commits = fetch
+    # GitHub's list of the artifacts of this run: only its own ones count, and the newest of them.
+    old = {"id": 2, "name": "tallylock-release", "created_at": at(-700), "workflow_run": {"id": 900}}
+    for what, more in (("an older one", {}), ("a newer one of another run", {
+            "created_at": at(50), "workflow_run": {"id": 901}}), ("one without a time", {"created_at": "soon"}),
+                       ("a newer one of another name", {"created_at": at(50), "name": "tallylock-release-ledger"})):
+        own["more"] = [{**old, **more}]
+        found = look("a:good+30 b:good-900", "b")
+        report.check(f"the time of this check's artifact, beside {what}", found == "b, ended a", found)
+    own["more"] = []
     # The comment job alone runs again, days later: the artifact is that of the first attempt.
     own["began"], os.environ["GITHUB_RUN_ATTEMPT"] = [-600, 90000], "2"
     seen = [look("a:good+80000 b:good-900", "b"), look("a:worse-900 ha:good-300", "a")]
@@ -2502,6 +2634,36 @@ def two_times(report, action):
     own["stored"] = None
     report.check("without an artifact of this check there is one time only: now", look(
         "a:good+300 b:good-900", "b") == "a")
+    # The two numbers that the comment takes from the check's report, and nothing else.
+    temp, folder = os.environ.get("RUNNER_TEMP"), WORK/"pieces"/"said"
+    shutil.rmtree(folder, ignore_errors=True)
+    file = folder/"tallylock-comment"/"release"/"artifact"/"tallylock-release-gate.json"
+    file.parent.mkdir(parents=True)
+    os.environ["RUNNER_TEMP"] = str(folder)
+    whole = {"format": action.GATE_FORMATS[0], "candidate": {}, "context": {}}
+    for said, wanted in (
+            ({"run": 5, "attempt": 2}, (5, 2)), ({"run": None, "attempt": None}, (None, None)),
+            ({"kind": "branch_missing"}, (None, None)), ({"run": 5}, None), ({"attempt": 2}, None),
+            ({"run": "5", "attempt": 2}, None), ({"run": 5, "attempt": True}, None), ({"run": 0, "attempt": 1}, None),
+            ({"run": -5, "attempt": 1}, None), ({"run": 5.0, "attempt": 1}, None), ([5, 2], None), ("5.2", None),
+            (None, None)):
+        file.write_text(json.dumps({**whole, "action": {"branch_baseline": said}}))
+        found = real["said_baseline"]("release")
+        report.check(f"the baseline of the check's report: {json.dumps(said)}", found == wanted, str(found))
+    good = json.dumps({**whole, "action": {"branch_baseline": {"run": 5, "attempt": 2}}})
+    for what, text in (("no action", json.dumps(whole)), ("a list for an action", json.dumps({**whole, "action": [1]})),
+                       ("no JSON", "{"), ("another format", good.replace(action.GATE_FORMATS[0], "x"))):
+        file.write_text(text)
+        report.check(f"a report with {what} names no baseline", real["said_baseline"]("release") is None)
+    file.unlink()
+    seen = [real["said_baseline"]("release")]
+    (folder/"other.json").write_text(good)
+    file.symlink_to(folder/"other.json")
+    seen.append(real["said_baseline"]("release"))
+    report.check("no report, and a link in its place, name none", seen == [None, None], str(seen))
+    os.environ.pop("RUNNER_TEMP")
+    if temp is not None:
+        os.environ["RUNNER_TEMP"] = temp
     action.Runs.download = download
     for name, value in real.items():
         setattr(action, name, value)
@@ -2741,8 +2903,8 @@ def end_of_log(report, action, state):
             ("many lines", b"".join(b"%d\n" % number for number in range(40)), 15, [str(n) for n in range(25, 40)]),
             ("no room", b"one\n", 0, []), ("a line as long as it can be", f"{long}\n".encode(), 15, [long]),
             ("a longer one", f"first\n{long}y\nlast\n".encode(), 15, ["first", left_out, "last"]),
-            ("colours, a title and a tab", b"\x1b[1;31mred\x1b(B\x1b[m\tone\n\x1b]0;title\x07two\n\x1b7three\x1b8\n", 15,
-             ["red\tone", "two", "three"]), ("half of such a command", b"one\x1b(\ntwo\n", 15, [hidden, "two"]),
+            ("colours, a title and a tab", b"\x1b[1;31mred\x1b(B\x1b[m\tone\n\x1b]0;title\x07two\n\x1b7three\x1b8\n",
+             15, ["red\tone", "two", "three"]), ("half of such a command", b"one\x1b(\ntwo\n", 15, [hidden, "two"]),
             ("a progress bar", b"start\r  0%\r 50%\r100%\r\nend\r\n", 15, ["100%", "end"]),
             # GitHub hides a secret where all of it stands as it is. So a line is never changed, only left out.
             ("a secret with a sign that nobody sees", b"key=ab\x01cd\nkey=\xe2\x80\xaeabcd\n", 15, [hidden] * 2),
