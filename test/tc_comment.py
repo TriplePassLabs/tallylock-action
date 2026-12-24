@@ -731,7 +731,9 @@ def disagree(report, venv):
     report.check("when main is recorded again, the drop shows", check.code == 3 and check.outputs["reasons"]
                  == "claim_worse" and line
                  == f"### TallyLock: worse, so this check is red, against the baseline at {tip[:8]}, started by hand"
-                 and "The baseline is from run 540, attempt 2, started by hand." in body, f"{check!r} {done!r} {body}")
+                 and "The baseline is from attempt 2 of run 540, started by hand." in body
+                 and "- The baseline is from attempt 2 of run 540, started by hand.\n" in check.summary,
+                 f"{check!r} {done!r} {check.summary} {body}")
 
 
 def hostile(report, venv):
@@ -1564,7 +1566,7 @@ The pass rate fell.
 
 5 runs before and 5 now.
 
-Tested on top of `main` at bbbbbbbb. The baseline is from run 110, attempt 2, started by hand. {facts}
+Tested on top of `main` at bbbbbbbb. The baseline is from attempt 2 of run 110, started by hand. {facts}
 
 {anchor_left_out}
 
@@ -1838,46 +1840,136 @@ def no_numbers(report, action, state):
 
 
 def base_walk(report, action):
-    """Which run of the base branch is the baseline, when some gave no results: the way back over its commits, with what
-    each commit holds in place of GitHub's records."""
-    real = {name: getattr(action, name) for name in ("Runs", "git", "recorded_commits", "baseline_at", "workflow_path",
-                                                     "content_at")}
-    commits = [character * 40 for character in "abcdef"]
+    """Which run of the base branch is the baseline: the way back over its commits, a (the newest) to f, with a small
+    GitHub behind it. "a:dead b:good" is a run at a with an artifact without results, then an older run at b with a good
+    one. h stands for a run by hand, - for a finished run that has no artifact, ~ for one that is still going on, and
+    good+dead for two attempts, the newest first."""
+    real = {name: getattr(action, name) for name in ("api_or_missing", "git", "read_baseline", "content_at",
+                                                     "workflow_path")}
+    download, runs, held, files = action.Runs.download, [], {}, {}
 
-    def item(commit, event="push", state="fine", empty=None, done=0):
-        return {"kind": "branch", "branch": "main", "commit": commit, "run": commits.index(commit) + 1, "attempt": 1,
-                "event": event, "state": state, "empty": empty, "completed": done, "runs": 5}
-    good, dead, few = (lambda commit: item(commit)), (lambda commit: item(commit, empty="no_results")), (
-        lambda commit: item(commit, empty="few_results", done=2))
-    hand = (lambda commit: item(commit, "workflow_dispatch", "worse"))
-    seen = []
-    for case, holds, baseline, passed, empty in (
-            ("a good one", [good], 0, None, None), ("one without results, then a good one", [dead, good], 1, None, 0),
-            ("two of them", [few, dead, good], 2, None, 0), ("nothing else", [dead], None, None, 0),
-            ("a commit without a run between", [dead, None, few, good], 3, None, 0),
-            ("one that has expired behind it", [dead, "baseline_expired"], None, None, 0),
-            ("an expired one and a good one behind it", [dead, "baseline_expired", good], 2, None, 0),
-            ("one by hand that got worse behind it", [dead, hand, good], 2, 1, 0),
-            ("the same the other way round", [hand, dead, good], 2, 0, 1),
-            ("only one by hand", [dead, hand], 1, None, 0), ("an expired one first", ["baseline_expired", good],
-                                                              "baseline_expired", None, None)):
-        action.Runs = lambda *_: None
-        action.git = lambda *_, **__: "\n".join(commits)
-        action.recorded_commits = lambda *_, holds=holds: (commit for commit, held in zip(commits, holds) if held)
-        action.baseline_at = lambda _1, _2, _3, _4, _5, _6, commit, automatic=False, holds=holds: (
-            held if isinstance(held := holds[commits.index(commit)], str) else None if automatic and action.by_hand(
-                held(commit)) else held(commit))
-        found = action.recorded_baseline(None, {}, "release", "", "", types.SimpleNamespace(cwd=None, checkout=True),
-                                         "refs/heads/main", commits[0], commits[0])
-        chosen = found.get("behind") if found["kind"] == "branch" else None if (
-            found["reason"] == "branch_without_results") else found["reason"]
-        over = [commits.index(value["commit"]) if value else None for value in (
-            found.get("passed_over"), found.get("without_results"))]
-        seen.append([case, chosen, *over] == [case, baseline, passed, empty] or [case, chosen, *over])
+    def api(where, *_, **__):
+        parts, _, query = where.partition("?")
+        if parts.endswith("/runs"):
+            wanted = dict(item.split("=") for item in query.split("&"))
+            found = [run for run in runs if run["event"] == wanted["event"]
+                     and wanted.get("head_sha") in (None, run["head_sha"])]
+            return {"workflow_runs": found if wanted["page"] == "1" else []}
+        if parts.endswith("/artifacts"):
+            run = next(run for run in runs if run["id"] == int(parts.split("/")[2]))
+            return {"artifacts": [{
+                "id": number, "name": query[5:].split("&")[0], "expired": word == "expired", "created_at": number,
+                "workflow_run": {**run, "repository_id": 1, "head_repository_id": 1}}
+                for number, (its, word, _) in held.items() if its is run]}
+        return {"workflow_id": 77, "repository": {"id": 1}}
+
+    def read(_1, _2, _3, _4, _5, run, number):
+        word, attempt = held[number][1:]
+        if word == "refused":
+            raise action.refused_baseline()
+        empty = {"dead": "no_results", "few": "few_results"}.get(word)
+        return {"kind": "branch", "branch": "main", "commit": run["head_sha"], "run": run["id"], "attempt": attempt,
+                "event": run["event"], "state": "worse" if word == "worse" else "fine", "empty": empty, "completed": 0,
+                "runs": 5}
+
+    def walk(case, name="release"):
+        """The baseline of a case, and what is said of others: "c, a without results"."""
+        runs.clear(), held.clear()
+        for token in case.split():
+            where, _, words = token.partition(":")
+            runs.append({"id": 100 - len(runs), "head_sha": where[-1] * 40, "head_branch": "main", "workflow_id": 77,
+                         "event": "workflow_dispatch" if where[0] == "h" else "push", "head_repository": {"id": 1},
+                         "status": "in_progress" if words == "~" else "completed"})
+            words = [] if words in "-~" else words.split("+")
+            for back, word in enumerate(words):
+                held[len(held) + 1000 * (9 - back)] = (runs[-1], word, len(words) - back)
+        try:
+            found = action.recorded_baseline(None, {}, name, "", "", types.SimpleNamespace(cwd=None, checkout=True),
+                                             "refs/heads/main", "a" * 40, "a" * 40)
+        except action.Stop as stop:
+            return stop.reason
+        said = [found["commit"][0] if found["kind"] == "branch" else str(found["reason"])]
+        for key, words in (("passed_over", "over"), ("without_results", "empty"), ("without_file", "bare")):
+            if found.get(key):
+                item = found[key]
+                said.append(f"{words} {item['commit'][0]}" + "!" * (
+                    item.get("behind", "abcdef".index(item["commit"][0])) != "abcdef".index(item["commit"][0])
+                    or item["run"] not in (run["id"] for run in runs if run["head_sha"] == item["commit"])))
+        return ", ".join(said)
+    action.api_or_missing, action.read_baseline, action.Runs.download = api, read, lambda _, artifact: b"zip"
+    action.git = lambda *_, **__: "\n".join(character * 40 for character in "abcdef")
+    action.workflow_path = lambda: ".github/workflows/tallylock.yml"
+    action.content_at = lambda _, commit, *__: files.get(commit[0], STEPS).encode() if files.get(
+        commit[0], STEPS) is not None else None
+    for case, wanted in (
+            ("a:good", "a"), ("a:good b:good", "a"), ("b:good", "b"),
+            # Runs without usable results never count. The nearest one is named, whatever lies behind it.
+            ("a:dead b:good", "b, empty a"), ("a:few b:dead c:good", "c, empty a"),
+            ("a:dead c:few d:good", "d, empty a"), ("a:dead", "branch_without_results, empty a"),
+            ("a:dead a:good b:good", "a"), ("a:good a:dead", "a"),
+            # What has expired or is refused ends the search, also behind or beside one without results.
+            ("a:expired b:good", "baseline_expired"), ("a:refused b:good", "baseline_refused"),
+            ("a:dead b:expired", "baseline_expired, empty a"), ("a:dead b:expired c:good", "baseline_expired, empty a"),
+            ("a:dead a:expired b:good", "baseline_expired, empty a"),
+            ("a:expired a:dead b:good", "baseline_expired, empty a"),
+            ("a:dead+expired b:good", "baseline_expired, empty a"),
+            ("a:dead a:refused b:good", "baseline_refused"), ("a:dead b:refused c:good", "baseline_refused"),
+            ("a:expired a:good", "a"),
+            # Runs by hand that got worse give way to the nearest older automatic one, if there is one.
+            ("ha:good b:good", "a"), ("ha:worse b:good", "b, over a"), ("ha:worse", "a"), ("a:worse b:good", "a"),
+            ("a:dead hb:worse c:good", "c, over b, empty a"), ("ha:worse b:dead c:good", "c, over a, empty b"),
+            ("a:dead hb:worse", "b, empty a"), ("ha:worse b:expired", "a"), ("ha:worse hb:good c:good", "c, over a"),
+            # A finished run of a newer commit that has no artifact blocks nothing. It is named.
+            ("a:- b:good", "b, bare a"), ("a:~ b:good", "b"), ("a:- b:- c:good", "c, bare a"),
+            ("a:~ b:- c:good", "c, bare b"), ("a:- a:good b:good", "a"), ("a:good b:- c:good", "a"),
+            ("a:~ a:- b:good", "b, bare a"), ("a:- b:dead c:good", "c, empty b, bare a"),
+            ("ha:- b:good", "b, bare a"), ("a:- hb:worse", "b, bare a"), ("ha:worse b:- c:good", "c, over a, bare b"),
+            ("ha:worse b:-", "a"),
+            ("a:- a:dead b:good", "b, empty a"), ("a:-", "branch_baseline_not_found"),
+            ("a:- b:expired", "baseline_expired"), ("a:- b:dead", "branch_without_results, empty b")):
+        found = walk(case)
+        report.check(f"the baseline among the runs {case} is {wanted}", found == wanted, found)
+    # It is named only when the workflow file of that commit had this check for certain.
+    seen, tone = [], STEPS.replace("          lock:", "          name: tone\n          lock:")
+    for case, name, file, wanted in (
+            ("another check", "tone", STEPS, "b"), ("this check", "tone", tone, "b, bare a"),
+            ("no check yet", "release", "on: push\njobs:\n  test:\n    steps:\n      - run: make test\n", "b"),
+            ("a name out of an expression", "release", STEPS.replace(
+                CHECK_WITH, f"          name: ${{{{ matrix.x }}}}\n{CHECK_WITH}"), "b"),
+            ("inputs that nobody can read", "release", STEPS.replace("        with:\n", "        with: *all\n"), "b"),
+            ("no such file", "release", None, "b")):
+        files["a"] = file
+        seen.append(walk("a:- b:good", name) == wanted or [case, walk("a:- b:good", name)])
+    files.clear()
+
+    def refuse(*_, **__):
+        raise action.Stop(5, None, "The GitHub API could not be read.")
+    action.content_at = refuse
+    seen.append(walk("a:- b:good") == "b" or ["GitHub does not answer", walk("a:- b:good")])
+    action.Runs.download = download
     for name, value in real.items():
         setattr(action, name, value)
-    report.check("the nearest run of the base branch with usable results is the baseline, and the nearest without any "
-                 "is named", seen == [True] * 11, str(seen))
+    report.check("a run without an artifact is named only when that commit's workflow file had this check for certain",
+                 seen == [True] * 7, str(seen))
+    # The words for both, in the summary and in the comment.
+    main = {"kind": "branch", "branch": "main", "commit": "c" * 40, "run": 98, "attempt": 1, "event": "push",
+            "behind": 2, "state": "fine"}
+    bare = {"commit": "a" * 40, "run": 100, "behind": 0}
+    page = "https://github.com/owner/demo/actions/runs/100"
+    end = (f" [The run of `main` at aaaaaaaa]({page}), a newer commit, has finished, but GitHub holds no receipt file "
+           "of it.")
+    for more, said in (({}, "run 98, started by a push."), ({"attempt": 3}, "attempt 3 of run 98, started by hand."),
+                       ({"event": "schedule", "without_file": bare}, f"run 98, started by the schedule.{end}")):
+        found = action.baseline_run({**main, **more})
+        report.check(f"the baseline's run in words: {said}", found == f"The baseline is from {said}", found)
+    empty = {"without_results": {"commit": "a" * 40, "run": 100, "attempt": 2, "behind": 0, "empty": "no_results",
+                                 "completed": 0, "runs": 5}}
+    start = f"No run gave results in [attempt 2 of the check of `main` at aaaaaaaa]({page}), "
+    for more, said in ((main, "so the baseline is an older one, from 2 commits before it."),
+                       ({"reason": "baseline_expired"}, "and the baseline that would count in its place has expired."),
+                       ({"reason": "branch_without_results"}, "and GitHub holds no older baseline that can be used.")):
+        found = action.passed_over({"kind": "branch_missing", "branch": "main", **more, **empty})
+        report.check(f"a run without results, {said}", found == [start + said], str(found))
 
 
 def own_reasons(report, action, state):
@@ -2969,7 +3061,7 @@ def pieces(report, venv):
     for event, attempt, words in (("push", 1, "run 110, started by a push."),
                                   ("schedule", 1, "run 110, started by the schedule."),
                                   ("workflow_dispatch", 1, "run 110, started by hand."),
-                                  ("push", 2, "run 110, attempt 2, started by hand.")):
+                                  ("push", 2, "attempt 2 of run 110, started by hand.")):
         at = {"kind": "branch", "branch": "main", "run": 110, "attempt": attempt, "event": event, "commit": commit,
               "state": "fine"}
         shown = action.answer_text(state, {**data, "baseline": at})[2]

@@ -77,7 +77,7 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 - "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
 - "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
 - "started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
-- "3 commits older than the base": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared. In the second case the comment says so.
+- "3 commits older than the base": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared, or a run has finished and left no receipt file (somebody stopped it, or deleted the file). In the last two cases the comment links to the newest such run. It names one without a file only when the workflow file at that commit had this check for certain.
 - "but still worse than release `v1.0.1`, as `main` already was": the base branch had got worse than the last release before this pull request came. So that is no reason to stop this one. The comment names the cases that broke there, and links to what changed there since that release. Somebody should look for the cause, because every later pull request is compared with the lower level.
 - A word in brackets, as in "TallyLock (safety)", is the name of the check. A project can have more than one.
 

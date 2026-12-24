@@ -11,7 +11,7 @@ Implements Part 3 (A-1 to A-6) of the TallyLock 0.3 spec, r3.5. v1 rules that ar
 | store | `store` | tag | `contents: write` | no |
 | release | `attach` | tag | `contents: write` | no |
 
-Pull requests need the first two only. No job of theirs can write to the repository.
+Pull requests need the first two only. No job of theirs has `contents: write`.
 
 ## Data flow
 

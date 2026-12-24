@@ -19,7 +19,15 @@ SERVER = h.SERVER
 BRANCH = "tallylock-ledger"
 WORKFLOW = ".github/workflows/tallylock.yml"
 # What makes a missing baseline more than a first adoption: the base branch's workflow file asks for them.
-ASKS = "name: TallyLock\n# made for the tests\njobs:\n  check:\n    with:\n      baseline: branch\n"
+ASKS = """name: TallyLock
+# made for the tests
+jobs:
+  check:
+    steps:
+      - uses: TriplePassLabs/tallylock-action@v2
+        with:
+          baseline: branch
+"""
 # Timestamps off: nothing here may need the network except the install.
 OFF = {"require-timestamp": "false"}
 LOCKED = {"lock": "evals/lock.json", "command": json.dumps(h.COMMAND), "import": h.IMPORT}

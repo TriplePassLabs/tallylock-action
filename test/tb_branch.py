@@ -359,6 +359,23 @@ def runs(report, venv):
           and "worse, with a baseline 1 commit older than the base." in result.summary.splitlines()[0])
     report.check("without the newer artifacts an older baseline is used, and its age is named", ok,
                  f"{result!r} {result.summary[:200]}")
+    # Somebody can delete the artifact of a run, or run it again and stop it. Then the run has finished without one.
+    page = f"{h.SERVER}/owner/demo/actions/runs/152"
+    said = (f"The baseline is from run 110, started by a push. [The run of `main` at {two[:8]}]({page}), a newer "
+            "commit, has finished, but GitHub holds no receipt file of it.")
+    told = told_by(project)
+    result, _, body = told(bad, 174)
+    report.check("and a finished run of the newer commit is named, in the summary and in the comment", result.code == 3
+                 and result.summary.count(f"\n- {said}\n") == 1 and body.count(said) == 1
+                 and gate_report(result)["action"]["branch_baseline"]["without_file"] == {
+                     "commit": two, "run": 152, "behind": 0}, f"{result!r} {result.summary}\n{body}")
+    for case, change in (("that is still going on", lambda: project.run_record(152, status="in_progress")),
+                         ("that nobody can see any more", lambda: project.forget(152))):
+        change()
+        result, line, body = told(bad, 175)
+        report.check(f"a newer run {case} is not named", result.code == 3 and "receipt file of it" not in result.summary
+                     + body and line.endswith("worse, with a baseline 1 commit older than the base."),
+                     f"{result!r} {line} {body}")
     for case, kept in (("every artifact deleted", True),
                        ("every run deleted too, as GitHub does after 90 days", False)):
         project.forget(*(item["run"] for item in project.kept("artifacts.json", [])), runs=not kept)
@@ -536,7 +553,7 @@ def hand(report, venv):
     project.record(220)
     second = project.again(220, env=weak)
     result, at, line, body = told(230)
-    words = (f"A newer baseline was passed over: run 220, attempt 2, at {tip[:8]}. It was started by hand and had "
+    words = (f"A newer baseline was passed over: attempt 2 of run 220, at {tip[:8]}. It was started by hand and had "
              "itself got worse. So this check used the nearest older one that a push or the schedule recorded. The "
              "next push or scheduled run on the base branch gives a new baseline. A manual run or another re-run does "
              "not help while the base branch is worse than that older one. If this check stops every merge until "
@@ -1566,11 +1583,14 @@ def dead(report, venv):
     main = project.again(700)
     result, line, body = asked(healthy, 704)
     report.check("the run on main run again, with results: that attempt is the baseline", main.outputs["verdict"]
-                 == "recorded" and result.code == 0 and "The baseline is from run 700, attempt 2" in body
+                 == "recorded" and result.code == 0 and "The baseline is from attempt 2 of run 700" in body
                  and "gave results" not in body, f"{main!r} {result!r} {body}")
     # Two newer commits whose eval dies, after a good one.
     project.commit("an unrelated change")
-    project.record(705, env=crash)
+    main = project.record(705, env=crash)
+    report.check("a run without results says nothing of the baseline before it", main.code == 3
+                 and "Compared with this branch's baseline" not in main.summary
+                 and "branch_state" not in gate_report(main)["action"], f"{main!r} {main.summary}")
     third = project.commit("another one")
     project.record(709, env=crash)
     result, line, body = asked(project.pull(prompt="b"), 706)

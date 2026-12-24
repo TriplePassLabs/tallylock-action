@@ -1467,6 +1467,8 @@ class Runs:
 
     def __init__(self, token, name):
         self.token, self.name = token, f"tallylock-{name}"
+        # The commits that hold an artifact of this gate, and finished runs that hold none, as far as anybody asked.
+        self.holding, self.bare = set(), {}
         me = api_or_missing(f"actions/runs/{env('GITHUB_RUN_ID')}", token) or {}
         self.workflow, self.repository = me.get("workflow_id"), (me.get("repository") or {}).get("id")
         if type(self.workflow) is not int or type(self.repository) is not int:
@@ -1530,6 +1532,10 @@ class Runs:
         found = [item for item in value.get("artifacts") or [] if type(item.get("id")) is int
                  and item.get("name") == self.name and isinstance(item.get("workflow_run"), dict)
                  and all(item["workflow_run"].get(key) == wanted for key, wanted in own.items())]
+        if found:
+            self.holding.add(run["head_sha"])
+        elif run.get("status") == "completed":
+            self.bare.setdefault(run["head_sha"], run)
         return sorted(found, key=made_at, reverse=True)
 
     def download(self, artifact):
@@ -1615,29 +1621,32 @@ def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, b
     chain = {start: 0, **{commit: behind for behind, commit in enumerate(
         (git("rev-list", "--first-parent", start, cwd=commits.cwd) or "").split())}}
     missing, hand, empty = {"kind": "branch_missing", "branch": branch, "base": start}, None, {}
+
+    def chosen(found, **more):
+        return {**found, **more, **without_file(runs, name, chain, found["behind"], token, commits.checkout)}
     try:
         for commit in recorded_commits(runs, branch, start, chain):
             found = baseline_at(st, policy, name, tallylock, runs, branch, commit, automatic=automatic or bool(hand))
+            if isinstance(found, dict) and found["empty"]:
+                # The nearest one is named, whatever lies behind it.
+                empty = empty or {"without_results": {"behind": chain[commit], **{key: found[key] for key in (
+                    "commit", "run", "attempt", "empty", "completed", "runs")}}}
+                found = found["other"]
             if isinstance(found, dict):
                 found.update(base=start, behind=chain[commit], **empty)
-                if found["empty"]:
-                    # The nearest one is named, whatever lies behind it.
-                    empty = empty or {"without_results": {key: found[key] for key in (
-                        "commit", "run", "attempt", "behind", "empty", "completed", "runs")}}
-                elif hand:
-                    return {**found, "passed_over": {key: hand[key] for key in ("commit", "run", "attempt", "state")}}
-                elif not by_hand(found) or found["state"] in ("fine", "first"):
-                    return found
-                else:
-                    hand = found
+                if hand:
+                    return chosen(found, passed_over={key: hand[key] for key in ("commit", "run", "attempt", "state")})
+                if not by_hand(found) or found["state"] in ("fine", "first"):
+                    return chosen(found)
+                hand = found
             elif found == "baseline_refused" and not hand:
                 raise refused_baseline()
-            elif found and not hand and not empty:
-                return {**missing, "reason": found}
+            elif found and not hand:
+                return {**missing, "reason": found, **empty}
     except Unread:
         return {**missing, "reason": "branch_baseline_not_found"}
     if hand:
-        return hand
+        return chosen(hand)
     if empty:
         return {**missing, "reason": "branch_without_results", **empty}
     # GitHub deletes old runs with their artifacts, so "nothing there" is a first adoption only when the branch's own
@@ -1649,6 +1658,24 @@ def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, b
     text = before and content_at(path, before, token, commits.checkout)
     known = asks_for_branch((text or b"").decode("utf-8", "replace")) or runs.recorded()
     return {**missing, "reason": "branch_baseline_not_found" if known else None}
+
+
+def without_file(runs, name, chain, behind, token, checkout):
+    """The nearest run of the branch that has finished, is nearer than the baseline and has no artifact of this gate:
+    somebody deleted it, or ran it again and stopped it, or it never made one. That blocks nothing. It is said only
+    where the workflow file of that commit has this gate for certain."""
+    near = [(chain[commit], run) for commit, run in runs.bare.items()
+            if commit not in runs.holding and chain.get(commit, behind) < behind]
+    if not near:
+        return {}
+    away, run = min(near, key=lambda item: item[0])
+    try:
+        text = workflow_path() and content_at(workflow_path(), run["head_sha"], token, checkout)
+    except Stop:
+        text = None
+    names = [inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in action_steps((text or b"").decode(
+        "utf-8", "replace")) if not kind and inputs is not None]
+    return {"without_file": {"commit": run["head_sha"], "run": run["id"], "behind": away}} if name in names else {}
 
 
 def standing(baseline):
@@ -1681,7 +1708,9 @@ def baseline_at(st, policy, name, tallylock, runs, branch, commit, automatic=Fal
         elif not automatic or not by_hand(found):
             usable.append({**found, "made": made_at(artifact)})
     usable.sort(key=lambda item: item["made"], reverse=True)
-    return min(usable, key=standing, default=reason)
+    best = min(usable, key=standing, default=reason)
+    # A run without usable results stands for nothing. What else was there can still end the search.
+    return {**best, "other": reason} if isinstance(best, dict) and best["empty"] else best
 
 
 def recorded_at(runs, branch, commit):
@@ -2699,8 +2728,8 @@ def headline(line, word, data, good, colour=False):
 
 
 def run_words(item):
-    """The run and attempt of a branch baseline."""
-    return f"run {item['run']}" + (f", attempt {item['attempt']}" if item["attempt"] > 1 else "")
+    """The run of a branch baseline, and its attempt when it is not the first."""
+    return (f"attempt {item['attempt']} of " if item["attempt"] > 1 else "") + f"run {item['run']}"
 
 
 def linked(words, page):
@@ -2719,15 +2748,32 @@ def run_page(item):
     return repository_page() and f"{repository_page()}/actions/runs/{item['run']}"
 
 
+def baseline_run(baseline):
+    """The run that made a branch baseline, and one of a newer commit that has no receipt file. Nobody can see from
+    here why it has none."""
+    started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
+    said, bare = f"The baseline is from {run_words(baseline)}, started by {started}.", baseline.get("without_file")
+    if bare:
+        page = linked(f"The run of {safe_code(baseline['branch'])} at {bare['commit'][:8]}", run_page(bare))
+        said += f" {page}, a newer commit, has finished, but GitHub holds no receipt file of it."
+    return said
+
+
 def passed_over(baseline):
     """Why newer runs of the base branch are not the baseline, as sentences for a summary or a comment: one that gave no
     usable results, and one by hand."""
     item, empty, said = baseline.get("passed_over"), baseline.get("without_results"), []
     if empty:
-        where = linked(f"the check of {safe_code(baseline['branch'])} at {empty['commit'][:8]}", run_page(empty))
-        said.append(f"{few_words(empty)} in {where}, " + (
-            f"so the baseline is an older one, from {counted(baseline['behind'] - empty['behind'], 'commit')} before "
-            "it." if baseline["kind"] == "branch" else "and GitHub holds no older baseline that can be used."))
+        where = linked((f"attempt {empty['attempt']} of " if empty["attempt"] > 1 else "") + "the check of "
+                       f"{safe_code(baseline['branch'])} at {empty['commit'][:8]}", run_page(empty))
+        if baseline["kind"] == "branch":
+            away = counted(baseline["behind"] - empty["behind"], "commit")
+            end = f"so the baseline is an older one, from {away} before it."
+        elif baseline.get("reason") == "baseline_expired":
+            end = "and the baseline that would count in its place has expired."
+        else:
+            end = "and GitHub holds no older baseline that can be used."
+        said.append(f"{few_words(empty)} in {where}, {end}")
     if item:
         said.append(f"A newer baseline was passed over: {run_words(item)}, at {item['commit'][:8]}. It was started by "
                     f"hand and {'had itself' if item['state'] == 'worse' else 'may itself have'} got worse. So this "
@@ -2769,7 +2815,7 @@ def action_verdict(raw, blocks, summary, data, own=None):
         report["action"]["branch_baseline"] = {key: baseline.get(key) for key in (
             "commit", "base", "behind", "run", "attempt", "event", "state")}
         report["action"]["branch_baseline"].update({
-            key: baseline[key] for key in ("passed_over", "without_results") if baseline.get(key)})
+            key: baseline[key] for key in ("passed_over", "without_results", "without_file") if baseline.get(key)})
     if own:
         report["action"]["branch_state"] = own
     if data.get("changed"):
@@ -2949,7 +2995,10 @@ def check_summary(st):
         notes.append(f"The lock changed since this branch's baseline before it, at commit {data['new_lock'][:8]}, so "
                      "this run was not compared with that one. It is the first baseline since that change.")
     notes += empty_releases(data)
-    newer = passed_over(data.get("baseline") or {})
+    baseline = data.get("baseline") or {}
+    if baseline.get("kind") == "branch" and (baseline.get("attempt", 1) > 1 or baseline.get("without_file")):
+        notes.append(baseline_run(baseline))
+    newer = passed_over(baseline)
     if newer and verdict_of(data, report) == "blocked":
         first, rest = text.split("\n", 1)
         text = "\n\n".join([first, *newer]) + f"\n{rest}"
@@ -3965,9 +4014,7 @@ def answer_text(st, data):
                    f"request's code, does not. {apart or 'Find out why before you merge.'}")
         apart = ""
     facts = [f"Tested on top of {base} at {data['base'][:8]}."] if data.get("base") else []
-    if baseline.get("kind") == "branch":
-        started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
-        facts.append(f"The baseline is from {run_words(baseline)}, started by {started}.")
+    facts += [baseline_run(baseline)] if baseline.get("kind") == "branch" else []
     made_in = data.get("made_in")
     if made_in and made_in != int(env("GITHUB_RUN_ATTEMPT")):
         facts.append(f"The receipt is from attempt {made_in} of this run.")

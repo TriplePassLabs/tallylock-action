@@ -136,6 +136,7 @@ def shown_run(number, run):
     """A run as GitHub's API shows it. Repository 1 is this one."""
     return {"id": int(number), "event": run["event"], "head_branch": run["head_branch"], "head_sha": run["head_sha"],
             "workflow_id": run.get("workflow_id", 77), "repository": {"id": 1},
+            "status": run.get("status", "completed"),
             "head_repository": {"id": run.get("repository", 1)}}
 
 

@@ -109,7 +109,7 @@ If your eval calls a model, add its key to the repository's secrets (Settings, "
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-No job here can write to your repository. The last run on `main` is the baseline. The monthly run is there because GitHub usually deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity.
+No job here can change your code: the only write permission is `pull-requests: write`, for the comment. The last run on `main` is the baseline. The monthly run is there because GitHub usually deletes artifacts after 90 days. In a public repository GitHub turns a schedule off after 60 days without activity.
 
 ## When the check is red
 

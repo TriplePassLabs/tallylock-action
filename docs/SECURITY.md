@@ -44,7 +44,12 @@ What remains:
 - The comment says when a pull request changes the check, or [a file of the test](CASES.md#files-that-are-a-part-of-the-test) that it can see. Read the rest in the review.
 - Another workflow of your repository can write a comment that looks like this one. That needs a change under `.github/`, or a workflow that is already there and can be made to. The required check decides, not the comment.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
-- Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Two ways stay open. A weak run that is not clearly worse counts as fine. And when every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself. Without any run the check blocks.
+- Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Three ways stay open:
+  - A weak run that is not clearly worse counts as fine.
+  - When every older automatic run was deleted, has expired or was itself run again, the run by hand is used whatever it says of itself.
+  - When the receipt file of the newest run was deleted, or that run was run again and stopped, an older baseline counts. A run that was stopped for a good reason looks the same, so this does not block. The first line says how old the baseline is. The comment and the summary also link to the run that has finished without a file, when the workflow file at its commit had this check for certain. When the whole run was deleted, nobody can see that from here.
+
+  Without any run the check blocks.
 - For releases, people with write access are trusted. They can push to the store branch, push a tag, or publish a weak release that then becomes the anchor. The settings above make that harder.
 - A check job taken over by its eval can choose not to record, or forge the plan that `store` merges. That is why `store` accepts only a ledger that verifies and only appends to it.
 
