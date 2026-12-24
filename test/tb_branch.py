@@ -1190,19 +1190,21 @@ def anchor(report, venv):
                  and "anchor_lock_changed" in reasons(result), f"{result!r} {reasons(result)}")
 
     # Nor can the next release be compared with it. When that one is out, it is the anchor.
-    accept = {"on-lock-change": "accept"}
     h.sh(["git", "tag", "v1.1.0"], cwd=project.repo)
     h.sh(["git", "push", "-q", f"file://{project.bare}", "v1.1.0"], cwd=project.repo)
     github = project.push_event(430, ref="refs/tags/v1.1.0")
     result = project.check(github, {"baseline": "release"}, env)
-    report.check("the first release with a new lock blocks", result.code == 3
-                 and result.outputs["reasons"] == "lock_changed", f"{result!r} {reasons(result)}")
+    one = re.search("--on-lock-change (accept:[0-9a-f]{64}), which accepts this lock and no other", result.summary)
+    report.check("the first release with a new lock blocks, and the summary has the value that accepts it", one
+                 and result.code == 3 and result.outputs["reasons"] == "lock_changed",
+                 f"{result!r} {reasons(result)} {result.summary}")
+    accept = {"on-lock-change": one.group(1) if one else "accept"}
     github = project.push_event(431, ref="refs/tags/v1.1.0")
     check = project.check(github, {"baseline": "release", **accept}, env)
     store = project.store(github)
     release = project.job("attach", 431, 1, github, env).run(
         "attach/action.yml", project.base, {"store-tip": store.outputs.get("tip", ""), **pulls.OFF, **accept})
-    report.check("with on-lock-change: accept in check and attach it is published", check.code == 0
+    report.check("with that value in check and attach it is published", check.code == 0
                  and reasons(check).get("lock_changed") == "warn" and release.code == 0,
                  f"{check!r} {release!r} {release.log[-600:]}")
     result = project.check(project.pull_event(topic, 432))
