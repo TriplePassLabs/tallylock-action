@@ -2510,6 +2510,15 @@ def base_words(report, action, state, data):
             f"### TallyLock: this check {colour}, but its comparison cannot be shown here", "[The run of `main`]"
             f"({page}/actions/runs/7) that this check was compared with has no receipt file any more.{again}"]
             and not re.search("Fails the check|does not\\. |own report", str(top + fold)), str((top, fold)))
+    # The option on-no-baseline is for a branch without a baseline, and not for one whose receipt file is gone.
+    for (reason, note), option in itertools.product((
+            (None, "branch_first"), ("branch_baseline_not_found", "branch_not_found"), ("baseline_gone", None)), (
+                "block", "pass")):
+        notes, passes = [], reason is None or option == "pass" and note is not None
+        found = action.missing_baseline_blocks(types.SimpleNamespace(note=notes.append), {"on_no_baseline": option}, {
+            **missing, "reason": reason})
+        report.check(f"on-no-baseline: {option} with {reason}", (found, notes) == (
+            ([], [note]) if passes else ([reason], [])), f"{found} {notes}")
     # A report that names no run of GitHub takes no numbers away: this is a first check like any other.
     unknown = f"{says}names a run as its baseline that GitHub does not have."
     top, fold = shown("nothing to compare with yet, so the check passes", "success", baseline={
