@@ -22,7 +22,7 @@ What to do next:
 
 Also new:
 
-- Two workflow files whose checks have the same name each get a comment of their own, which says that the names are the same. Until now one replaced the other's.
+- Two workflow files whose checks have the same name each get a comment of their own, and the later one says that the names are the same. Until now one replaced the other's.
 - "This pull request changes the check itself" stands only for files that the check uses. Every other changed file under `.github/` is named and linked in the fold.
 - At most two remarks stand behind the answer in the first line. The others are sentences below it.
 

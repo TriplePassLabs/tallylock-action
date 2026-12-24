@@ -2089,19 +2089,31 @@ def two_files(report, action):
             "bases and workflow", "workflow", "nothing"] and seen == sorted(seen, key=[
                 "bases and workflow", "workflow", "nothing"].index), str(seen)[:900])
     action.workflow_path = lambda: flow("tone")
-    texts = {"none": None, "same": STEPS, **{word: STEPS.replace(
-        "          lock:", f"          name: {name}\n          lock:") for word, name in (
-            ("other name", "x"), ("a name out of an expression", "${{ x }}"))}}
+    named = {word: STEPS.replace("          lock:", f"          name: {name}\n          lock:") for word, name in (
+        ("other name", "x"), ("a name out of an expression", "${{ x }}"))}
+    texts, asked = {flow(word): text for word, text in {"same": STEPS, **named}.items()}, []
 
     def there(path, _1, _2, checkout):
-        if path == flow("down"):
+        asked.append(path)
+        if path in (flow("down"), "tools/down/action.yml"):
             raise action.Stop(5, None, "The GitHub API could not be read.")
-        return texts[path.rsplit("/", 1)[1][:-4]] and texts[path.rsplit("/", 1)[1][:-4]].encode()
+        return texts[path].encode() if path in texts else None
     job = "on: pull_request\njobs:\n  check:\n    {}uses: {}\n    with:\n      name: release\n".format
-    step = "steps:\n    - "
-    texts.update({"calls": job("", "./.github/workflows/check.yml"), "own action": job(step, "./tools/check # ours"),
-                  "calls another": job("", "'acme/shared/.github/workflows/check.yml@v1'"),
-                  "calls none": job(step, "actions/checkout@v7") + "# uses: ./.github/workflows/a.yml\n"})
+    part = "name: x\nruns:\n  using: composite\n  steps:\n    - uses: {}\n      with:\n        name: {}\n".format
+    ours = "TriplePassLabs/tallylock-action@v2"
+    texts.update({flow(word): job(*uses) for word, uses in {
+        "calls": ("", "./.github/workflows/same.yml"), "calls one without it": ("", "./.github/workflows/a.yaml"),
+        "calls another": ("", "'acme/shared/.github/workflows/check.yml@v1'"),
+        "calls none": ("steps:\n    - ", "actions/checkout@v7\n# uses: ./.github/workflows/same.yml"),
+        **{name: ("steps:\n    - ", f"./tools/{name} # ours") for name in (
+            "check", "any", "setup", "outer", "loop", "deep0", "down", "gone")},
+        "outside": ("steps:\n    - ", "./../../x")}.items()})
+    texts.update({"tools/any/action.yaml": part(ours, "${{ inputs.a }}"),
+                  ".github/workflows/a.yaml": job("steps:\n    - ", "actions/checkout@v7"),
+                  **{f"tools/{name}/action.yml": part(*uses) for name, uses in {
+                      "check": (ours, "release"), "setup": ("actions/setup-python@v6", "release"),
+                      "outer": ("./tools/check/", "x"), "loop": ("./tools/loop", "x"),
+                      **{f"deep{number}": (f"./tools/deep{number + 1}", "x") for number in range(99)}}.items()}})
     action.content_at = there
 
     def comment(number, owner, name="release", login=action.BOT_NAME):
@@ -2109,7 +2121,7 @@ def two_files(report, action):
         third = f"<!-- tallylock-action bases: workflow {quoted} -->" if owner else ""
         return {"id": number, "user": {"login": login, "type": "Bot"}, "body": "\n".join([
             action.marker(name), "<!-- tallylock-action answers: dropped=0.0 edited=0 -->", third, "text"])}
-    for what, items, ours, others in (
+    for what, items, mine, others in (
             ("none", [], [], []), ("one from an older version", [comment(5, None)], [5], []),
             ("our own", [comment(5, "tone")], [5], []),
             ("two of ours", [comment(7, "tone"), comment(5, None)], [5, 7], []),
@@ -2120,15 +2132,27 @@ def two_files(report, action):
             ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [],
              ["a name out of an expression"]),
             ("that of a file that cannot be read now", [comment(5, "down")], [], ["down"]),
-            ("that of a file that calls a workflow", [comment(5, "calls")], [], ["calls"]),
+            ("that of a file that calls a workflow with one", [comment(5, "calls")], [], ["calls"]),
+            ("that of a file that calls one without it", [comment(5, "calls one without it")], [5], []),
             ("that of a file that calls one elsewhere", [comment(5, "calls another")], [], ["calls another"]),
-            ("that of a file with an action of its own", [comment(5, "own action")], [], ["own action"]),
             ("that of a file that calls neither", [comment(5, "calls none")], [5], []),
+            ("that of a file whose own action has one", [comment(5, "check")], [], ["check"]),
+            ("that of a file whose own action has one of any name", [comment(5, "any")], [], ["any"]),
+            ("that of a file whose check moved away, with an own action", [comment(5, "setup")], [5], []),
+            ("that of a file whose own action uses another", [comment(5, "outer")], [], ["outer"]),
+            ("that of a file whose own action uses itself", [comment(5, "loop")], [5], []),
+            ("that of a file whose own actions never end", [comment(5, "deep0")], [], ["deep0"]),
+            ("that of a file whose own action cannot be read now", [comment(5, "down")], [], ["down"]),
+            ("that of a file whose own action is not there", [comment(5, "gone")], [5], []),
+            ("that of a file that names an action outside", [comment(5, "outside")], [], ["outside"]),
             ("one of another check, and one of a person", [comment(5, None, "x"), comment(6, None, login="me")], [],
              [])):
         found = action.own_comments([items], "release", "")
         report.check(f"which comment is ours, with {what}", ([item["id"] for item in found[0]], found[1]) == (
-            ours, [flow(name) for name in others]), str(found))
+            mine, [flow(name) for name in others]), str(found))
+    report.check("nothing outside the repository is asked for, and few files for one that never ends", not [
+        path for path in asked if ".." in path] and sum("deep" in path for path in asked) <= action.HUB_READS + 2,
+                 str(asked))
     text = "### TallyLock: better, so this check is green\n\nThe rest.\n\nThis is for commit aaaaaaaa.\n"
     said = (" workflow files use the name `release` for a TallyLock check: {}. Give each a name of its own: the input "
             "`name`, in the step of the check and in the step of its comment.")
@@ -2147,24 +2171,43 @@ def under_github(report, action):
     action.workflow_path = lambda: ".github/workflows/tallylock.yml"
     run, scripts = "jobs:\n  check:\n    steps:\n      - run: {}\n", ".github/scripts"
     use = "jobs:\n  check:\n    steps:\n      - uses: {}\n"
-    files = {f"{scripts}/a.sh": "set -e\n. .github/scripts/lib/b.sh\n", f"{scripts}/lib/b.sh": "echo\n",
-             f"{scripts}/c.py": "print()\n", ".github/actions/setup/action.yml": "runs:\n  steps:\n    - run: x\n",
+    files = {f"{scripts}/a.py": "import helpers\nopen('.github/data/b.csv')\n", f"{scripts}/lib/helpers.py": "open(\"'",
+             ".github/data/b.csv": "1\n", ".github/data/c.csv": "2\n", ".github/my tools/d.py": "print()\n",
+             ".github/actions/setup/action.yml": "runs:\n  steps:\n    - run: x\n",
              ".github/actions/setup/run.sh": "echo\n", ".github/workflows/eval.yml": run.format("bash .github/x.sh"),
              ".github/x.sh": "echo\n", ".github/CODEOWNERS": "* @a\n", "ci/act/action.yaml": run.format(
                  "bash .github/x.sh"), ".github/workflows/other.yml": "on: push\n"}
     every = sorted(path for path in files if path.startswith(".github/"))
-    a, b, c, setup, x = (f"{scripts}/a.sh", f"{scripts}/lib/b.sh", f"{scripts}/c.py", [
-        ".github/actions/setup/action.yml", ".github/actions/setup/run.sh"], ".github/x.sh")
+    a, b, c, x, setup = f"{scripts}/a.py", ".github/data/b.csv", ".github/data/c.csv", ".github/x.sh", [
+        ".github/actions/setup/action.yml", ".github/actions/setup/run.sh"]
+    data, script = [b, c], [a, f"{scripts}/lib/helpers.py", b, c]
     for what, text, wanted in (
             ("names nothing", run.format("python evals/run.py"), []),
-            ("names a script, which names another", run.format(f"bash {a}"), [a, b]),
-            ("names it from the workspace", run.format(f'bash "$GITHUB_WORKSPACE/{c}"'), [c]),
-            ("names a folder", f"{run.format('bash a.sh')}        working-directory: {scripts}/\n", [a, c, b]),
+            ("names a file, which counts with its folder", run.format(f"cat {b}"), data),
+            ("names a script, which names a file elsewhere", run.format(f"python {a}"), script),
+            ("names it from the workspace", run.format(f'cat "$GITHUB_WORKSPACE/{b}"'), data),
+            ("names a folder", f"{run.format('python a.py')}        working-directory: {scripts}/\n", script),
+            ("names it in another way", run.format("cat .github//scripts/../data/./b.csv"), data),
+            ("names a file whose line goes on", run.format(f"|\n          python {scripts}/a.py\\\n            --fast"),
+             script), ("names a folder whose line goes on", run.format(
+                 "|\n          cat .github/data/\\\n          b.csv"), data),
+            ("names a file in one line with its end", run.format(f'"cat {b}\\n"'), data),
+            ("names a file with a blank", run.format('python ".github/my tools/d.py"'), [".github/my tools/d.py"]),
+            ("names a file that is not there", run.format("python a.py > .github/data/out.txt"), data),
+            ("names a file right under .github", run.format(f"bash {x}"), [x]),
+            ("names another workflow file", run.format("cat .github/workflows/eval.yml"),
+             [".github/workflows/eval.yml", x]),
             ("uses an action", use.format("./.github/actions/setup"), setup),
+            ("names a file of an action", run.format("bash .github/actions/setup/run.sh"), setup),
             ("uses an action elsewhere, which names a script", use.format("./ci/act"), [x]),
             ("calls a workflow, which names a script", "jobs:\n  check:\n    uses: './.github/workflows/eval.yml'\n",
              [".github/workflows/eval.yml", x]),
-            ("names a glob", run.format(f"cat {scripts}/*.sh"), [a, b]), ("names a path with a variable", run.format(
+            ("names a file beside an action of another repository", use[:-3].replace("uses: ", "") + "{uses: "
+             f"actions/setup-python@v6, with: {{cache-dependency-path: {x}}}}}\n", [x]),
+            ("names two files in a list", run.format("x") + f"        env: {{A: [{x}, {b}]}}\n", [b, c, x]),
+            ("names a path with a choice", run.format("cat .github/{x,y}.sh"), every),
+            ("uses an action of a repository with that name", use.format("acme/.github/actions/x@v1"), []),
+            ("names a glob", run.format("cat .github/data/*.csv"), data), ("names a path with a variable", run.format(
                 f"bash {scripts}/$NAME.sh"), every), ("names a path with an expression", run.format(
                     f"bash {scripts}/${{{{ matrix.name }}}}.sh"), every),
             ("names all of .github", run.format("cp -r .github out"), every),
@@ -2183,10 +2226,11 @@ def under_github(report, action):
     found = action.used_there([".github/CODEOWNERS"], {*texts}, lambda path: asked.append(path) or texts[path].encode())
     report.check("a check reads few files for that, and then every one belongs to it", found == [".github/CODEOWNERS"]
                  and len(asked) == action.HUB_READS, f"{found} {len(asked)}")
-    found = action.used_there([f"{scripts}/gone.sh"], {".github/workflows/tallylock.yml"}, lambda _: run.format(
-        f"bash {scripts}/gone.sh").encode())
-    report.check("a file that is taken away and is still named belongs to it", found == [f"{scripts}/gone.sh"],
-                 str(found))
+    gone = [f"{scripts}/gone.py", f"{scripts}/helpers.py"]
+    found = action.used_there([".github/CODEOWNERS", *gone], {".github/workflows/tallylock.yml"}, lambda _: run.format(
+        f"python {gone[0]}").encode())
+    report.check("a file that is taken away and is still named belongs to it, and so does what was beside it",
+                 found == gone, str(found))
     action.workflow_path = real
     # The words, with links.
     pull = {"number": 7}
@@ -2335,8 +2379,8 @@ def base_words(report, action, state, data):
     lock = "2 new cases are not in the lock"
     for what, line, result, more, wanted in (
             ("nothing", green[0], "success", {}, f"no clear change, so this check is green, but {lock}"),
-            ("an older run", green[0], "success", {"baseline": {**at, "behind": 1}}, "no clear change, so this check is "
-             f"green, but it was compared with an older run of `main`, and {lock}"),
+            ("an older run", green[0], "success", {"baseline": {**at, "behind": 1}}, "no clear change, so this check "
+             f"is green, but it was compared with an older run of `main`, and {lock}"),
             ("an older run that got worse, and a changed check", green[0], "success", {
                 "baseline": {**at, "behind": 1, "state": "worse"}, "changed": ["the lock"]}, "no clear change, so this "
              "check is green, but this pull request changes the check itself, and `main` itself got worse earlier, and "
@@ -2460,16 +2504,19 @@ def base_words(report, action, state, data):
     # There is nothing else to compare with.
     missing = {"kind": "branch_missing", "branch": "main", "base": "a" * 40, "reason": "baseline_gone"}
     for result, colour in (("success", "is green"), ("failure", "is red"), ("cancelled", "was cancelled")):
-        for named, sentence in (
-                ([7, True, True], f"[The run of `main`]({page}/actions/runs/7) that this check was compared with has "
-                 "no receipt file any more."),
-                ([7, False, True], f"{says}names a run as its baseline that GitHub does not have.")):
-            top, fold = shown("nothing to compare with yet, so the check passes", result, "blocked", baseline=missing,
-                              blocks=["baseline_gone"], other=named)
-            report.check(f"no receipt file of main is left, and the check {colour}, {named}", top[:2] == [
-                f"### TallyLock: this check {colour}, but its comparison cannot be shown here", f"{sentence}{again}"]
-                and "Fails the check" not in str(top + fold) and "does not. " not in str(top)
-                and str(top + fold).count("own report") == (not named[1]), str((top, fold)))
+        top, fold = shown("nothing to compare with yet, so the check passes", result, "blocked", baseline=missing,
+                          blocks=["baseline_gone"], other=[7, True, True])
+        report.check(f"no receipt file of main is left, and the check {colour}", top[:2] == [
+            f"### TallyLock: this check {colour}, but its comparison cannot be shown here", "[The run of `main`]"
+            f"({page}/actions/runs/7) that this check was compared with has no receipt file any more.{again}"]
+            and not re.search("Fails the check|does not\\. |own report", str(top + fold)), str((top, fold)))
+    # A report that names no run of GitHub takes no numbers away: this is a first check like any other.
+    unknown = f"{says}names a run as its baseline that GitHub does not have."
+    top, fold = shown("nothing to compare with yet, so the check passes", "success", baseline={
+        **missing, "reason": None}, other=[7, False, True])
+    report.check("nothing to compare with, and a report that names a run that GitHub does not have", top[0]
+                 == "### TallyLock: nothing to compare with yet, so this check is green" and unknown in fold
+                 and "own report" not in str(top), str((top, fold)))
 
 
 def two_times(report, action):
@@ -2591,7 +2638,10 @@ def two_times(report, action):
             ("a:refused-300 b:gone-900", "b", "baseline_refused"),
             # Only when nothing else is there, there is nothing to compare with.
             ("a:-", "a", "baseline_gone, other a gone"), ("a:gone-300 b:good-900", "a", "baseline_gone, other a gone"),
-            ("a:dead-300", "x", "baseline_gone, other 5? gone"),
+            # A report can name any number. One of a run that GitHub does not have takes nothing away.
+            ("a:dead-300", "x", "branch_without_results, empty a, other 5? gone"),
+            ("a:~", "x", "branch_baseline_not_found, other 5? gone, going a"),
+            ("a:gone-300 b:good-900", "x", "baseline_expired, other 5? gone"),
             # A number that is no run of this workflow on the base branch chooses nothing, and gets no link.
             ("a:good-300", "y", "a, other 6?"), ("a:good-30 b:good-900", "y", "a, other 6?"),
             # The run of that commit has not ended, or nobody knows when it will.

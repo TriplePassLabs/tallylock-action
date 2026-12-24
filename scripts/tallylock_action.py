@@ -1392,12 +1392,13 @@ def own_parts(inp):
         ("the baseline file", baseline)) if path}
 
 
-# A path under .github/ in a workflow file, an action or a script, up to a blank, a quote or a sign of a shell. A step
-# that uses something of this repository, and a line that uses something of another one.
-HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),]*)?""")
-USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#]+)""")
-USES_THERE = re.compile(r"""^.*\buses["']?\s*:\s*["']?(?!\./)[^\s"'#]+@.*$""", re.M)
-# How many files a check reads to see what its workflow uses.
+# A path under .github/ in a workflow file, an action or a script, up to a blank, a quote, a sign of a shell or the end
+# of a list. What a step uses of this repository, and of another one. A line that is only a comment.
+HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),\\{}\[\]]*(?:[{\[]\S*)?)?""")
+USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#,{}]+)""")
+USES_THERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#,{}]+@[^\s"'#,{}]*""")
+COMMENT_LINE = re.compile(r"^\s*#.*$", re.M)
+# How many files are read to see what a workflow uses.
 HUB_READS = 12
 
 
@@ -1405,14 +1406,24 @@ def hub_names(text):
     """The paths in this repository that the text of a workflow file, an action or a script uses: any under .github/
     that it names, and actions elsewhere. Nothing of a comment line, of another repository or of the filters of on:."""
     text = re.sub(r"""(?m)^(["']?)on\1:.*\n(?:[ \t#].*\n|\n)*""", "", f"{text}\n")
-    text = re.sub(r"(?m)^\s*#.*$", "", USES_THERE.sub("", text))
-    return {name.rstrip("/") for name in [*HUB_PATH.findall(text), *USES_HERE.findall(text)]}
+    text = USES_THERE.sub("", COMMENT_LINE.sub("", text))
+    return {posixpath.normpath(name) for name in [*HUB_PATH.findall(text), *USES_HERE.findall(text)]}
+
+
+def counts_with(name, there):
+    """What a name stands for: a folder, or a file with the folder that it lies in, because a script can use what is
+    beside it. .github/ and .github/workflows/ hold files of every kind, so there it is the file alone. A name that is
+    not there can be the beginning of one with a blank."""
+    if any(path.startswith(f"{name}/") for path in there):
+        return [name]
+    folder = posixpath.dirname(name)
+    return [name if name in there else f"{name}*"] + [folder] * (folder not in (".github", ".github/workflows"))
 
 
 def used_there(changed, there, read):
     """The changed files under .github/ that this check uses: those that its workflow file names, or a file that it
-    names in turn. A folder counts whole, and an action is one. A name with an expression or a variable in it, or a file
-    that cannot be read, can stand for every one."""
+    names in turn, with all that counts with them. An action is a folder. A name with an expression or a variable in it,
+    or a file that cannot be read, can stand for every one."""
     names, queue, seen = set(), [workflow_path()], set()
     while queue:
         path = queue.pop(0)
@@ -1423,13 +1434,14 @@ def used_there(changed, there, read):
         if text is None:
             return changed
         found = hub_names(text.decode("utf-8", "replace")) - names
-        if any(re.search(r"[${}\[]", name) or name == ".github" for name in found):
+        if any(re.search(r"[${\[]", name) or name == ".github" for name in found):
             return changed
         names |= found
         for name in sorted(found):
             actions = [f"{name}/{end}" for end in ("action.yml", "action.yaml") if f"{name}/{end}" in there]
             queue += actions or ([name] if name in there else sorted(matching([name], there)))
-    return [path for path in changed if path in matching(names, changed)]
+    used = matching([item for name in names for item in counts_with(name, there)], changed)
+    return [path for path in changed if path in used]
 
 
 # The fixed words for such a file. The comment has its name.
@@ -4004,7 +4016,7 @@ def as_checked(st, inp, token, tallylock, commits, base, base_ref):
         run = api_or_missing(f"actions/runs/{said[0]}", token)
         known = bool(run) and any(runs.counts(run, event, branch) for event in RECORDING)
         other = [said[0], known, not run or known and lost(runs, said)]
-        if other[2] and found["kind"] != "branch":
+        if known and other[2] and found["kind"] != "branch":
             return {"kind": "branch_missing", "branch": branch, "base": base, "reason": "baseline_gone"}, {
                 "other": other}
     return found, {"other": other, "later": until and later_run(
@@ -4332,8 +4344,9 @@ def yaml_value(text):
 
 
 def action_steps(text):
-    """[[kind, job, {input: value}], ...]: the steps of a workflow file that use this action. kind is "" for the check
-    and "/comment" for the comment. An input is None when its value is not known, and so is the whole of them."""
+    """[[kind, job, {input: value}], ...]: the steps of a workflow file, or of an action, that use this action. kind is
+    "" for the check and "/comment" for the comment. An input is None when its value is not known, and so is the whole
+    of them."""
     steps, jobs, level, job, step = [], False, None, None, None
     for line in text.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -4341,7 +4354,7 @@ def action_steps(text):
         indent, match = len(line) - len(line.lstrip(" ")), YAML_LINE.fullmatch(line.rstrip())
         dash, key, value = match.group(1, 3, 4) if match else ("", None, None)
         if indent == 0:
-            jobs, level, job, step = key == "jobs", None, None, None
+            jobs, level, job, step = key in ("jobs", "runs"), None, None, None
         elif jobs and (level is None or indent <= level):
             level, job, step = indent, key, None
         elif jobs and (step is None or indent <= step["at"]):
@@ -4691,10 +4704,9 @@ def answer_text(st, data):
             also = also_without(data, word)
             lines, late = [], [] if also else lines
         elif gone:
-            run, known, _ = data["other"]
-            word, lines, other = "not compared", [(
-                f"{main_run(baseline, 'The run of {}', run)} that this check was compared with has no receipt file any "
-                "more." if known else other) + f" {again(data)}"], ""
+            word, lines, other = "not compared", [
+                f"{main_run(baseline, 'The run of {}', data['other'][0])} that this check was compared with has no "
+                f"receipt file any more. {again(data)}"], ""
         elif blocks:
             word, said = "not compared", ("so",)
         elif baseline.get("reason") and word.startswith("nothing to compare"):
@@ -4906,17 +4918,31 @@ def own_comments(pages, name, token):
     return [item for item in items if owner_of(item["body"]) not in others], sorted(others)
 
 
-# A line of a workflow file that uses another workflow, or an action of the same repository. It can hold any step.
-CALLS = re.compile(r"""^[^#\n]*\buses["']?\s*:\s*["']?(?:\./|[^\s"'#]+/\.github/workflows/)""", re.M)
+# A job that calls a workflow of another repository. That can hold any step.
+CALLS = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#]+/\.github/workflows/""")
 
 
 def has_check(path, name, token):
-    """Whether a workflow file has a check of this name at the tested commit, or may have one."""
-    try:
-        text = content_at(path, env("GITHUB_SHA"), token, False)
-    except Stop:
-        return True
-    return bool({name, None} & {*check_names(text)} or CALLS.search((text or b"").decode("utf-8", "replace")))
+    """Whether a workflow file has a check of this name at the tested commit, itself or in an action or a workflow of
+    this repository that it uses, or may have one."""
+    queue, seen = [path], set()
+    while queue:
+        path = posixpath.normpath(queue.pop(0))
+        if path in seen:
+            continue
+        seen.add(path)
+        if path.startswith("..") or len(seen) > HUB_READS:
+            return True
+        try:
+            text = (content_at(path, env("GITHUB_SHA"), token, False) or b"").decode("utf-8", "replace")
+        except Stop:
+            return True
+        text = COMMENT_LINE.sub("", text)
+        if {name, None} & {*check_names(text.encode())} or CALLS.search(text):
+            return True
+        for used in USES_HERE.findall(text):
+            queue += [used] if used.endswith((".yml", ".yaml")) else [f"{used}/action.yml", f"{used}/action.yaml"]
+    return False
 
 
 def post_once(st, token, name, pull, answer, text, listed):
