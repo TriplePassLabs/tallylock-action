@@ -51,7 +51,7 @@ The check is red:
 - **not enough runs**: this check might not have noticed if cases had broken outright. An option can let it pass.
 - **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.
 - **not compared**: there was nothing to compare with, and the comment says why. It is green when an option allows that, such as `on-lock-change` or `on-no-baseline`, and in a first check with a TallyLock before 0.3.7.
-- **this check is green, but its comparison cannot be shown here** (or "is red"): somebody deleted the receipt file of `main` that the check had compared with, or ran that run again. Run the check again.
+- **this check is green, but its comparison cannot be shown here** (or "is red"): somebody deleted the receipt file of `main` that the check had compared with, and there is no other one. Run the check again.
 - **no answer**: the check stopped before it ran the eval, or the job that writes the comment stopped early. The comment says why when it knows, for example a wrong option or a lock file that is not there. Otherwise it says which log to open. It is green when only the comment has no answer.
 
 The check is green:
@@ -93,6 +93,7 @@ At most two of these stand in the first line. The others are sentences below it.
 - "The check of `main` at 1a2b3c4d gave no results either": the base branch has the same trouble, so the cause may lie there. This check tests your changes on top of that commit, also when somebody runs it again. So wait for the repair, and bring your branch up to date then.
 - "To be compared with the newest `main`, bring your branch up to date": the base branch has a newer run by now. Merge the base branch into yours, with "Update branch" or in git. A new run of the same check would still test the old commit.
 - "The check of `main` at 1a2b3c4d ended after this check had looked for its baseline", or "had not ended when this comment was written": run this check again, and it is compared with that run.
+- "The check's own report names another run of `main` as its baseline": this comment and the check did not compare with the same run. Most often somebody has deleted a run of `main`, or ran it again, in between. Run the check again when the two do not agree.
 - "Two workflow files use the name `tone`": somebody copied a workflow file and left the name of its check. Then nobody can tell the two comments apart. Give each check a `name` of its own.
 
 - "The baseline's runs were timestamped 45 days before the new ones": in that time something outside the code may have changed, such as the model behind an API. So a loss need not come from this pull request. The next push to the base branch that runs this check records a newer baseline. Update the pull request after that, with "Update branch" or a new commit. Then both sides are from about the same time. A scheduled run on the same commit can be enough too: run this check again after it. But when that run got worse itself, the older one can stay the baseline.

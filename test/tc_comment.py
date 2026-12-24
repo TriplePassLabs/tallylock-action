@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import re
@@ -1978,6 +1979,12 @@ def two_files(report, action):
         found = [action.owner_of(body), action.read_answers(body)["answers"], released.read_answers(body)["answers"]]
         report.check(f"the comment of {name[:20]}.yml says so in its hidden line, and keeps its answers", found == [
             flow(name), [answer], [answer[:5]]] and body.count("-->") == 3 and body.endswith(" -->\ntext\n"), body)
+    for path in ("../../pulls", ".github/workflows/../tone.yml", ".github/workflows/a/tone.yml", ".github/tone.yml",
+                 "tone.yml", "/.github/workflows/tone.yml", ".github/workflows/tone.txt", ".github/workflows/.yml",
+                 ".github/workflows/to\nne.yml", ".github/workflows/tone.yml\n"):
+        body = body.replace(body.split("workflow ")[1].split(" ")[0], urllib.parse.quote(path, safe=""))
+        report.check(f"no owner of a comment: {path!r}", action.owner_of(body) is None and urllib.parse.quote(
+            path, safe="") in body, body)
     old = "\n".join([action.marker("release"), "<!-- tallylock-action answers: dropped=0.0 edited=0" + "".join(
         f"; {number}.1 {commit} pass better" for number in (2, 3)) + " -->",
         f"<!-- tallylock-action bases: 2.1 {'b' * 60}; 3.1 {'c' * 60} -->", ""])
@@ -2001,6 +2008,10 @@ def two_files(report, action):
         if path == flow("down"):
             raise action.Stop(5, None, "The GitHub API could not be read.")
         return texts[path.rsplit("/", 1)[1][:-4]] and texts[path.rsplit("/", 1)[1][:-4]].encode()
+    job = "on: pull_request\njobs:\n  check:\n    {}uses: {}\n    with:\n      name: release\n".format
+    texts.update({"calls": job("", "./.github/workflows/check.yml"), "calls another": job(
+        "", "'acme/shared/.github/workflows/check.yml@v1'"), "own action": job("steps:\n    - ", "./tools/check # ours"),
+                  "calls none": job("steps:\n    - ", "actions/checkout@v7") + "# uses: ./.github/workflows/a.yml\n"})
     action.content_at = there
 
     def comment(number, owner, name="release", login=action.BOT_NAME):
@@ -2019,6 +2030,10 @@ def two_files(report, action):
             ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [],
              ["a name out of an expression"]),
             ("that of a file that cannot be read now", [comment(5, "down")], [], ["down"]),
+            ("that of a file that calls a workflow", [comment(5, "calls")], [], ["calls"]),
+            ("that of a file that calls one elsewhere", [comment(5, "calls another")], [], ["calls another"]),
+            ("that of a file with an action of its own", [comment(5, "own action")], [], ["own action"]),
+            ("that of a file that calls neither", [comment(5, "calls none")], [5], []),
             ("one of another check, and one of a person", [comment(5, None, "x"), comment(6, None, login="me")], [],
              [])):
         found = action.own_comments([items], "release", "")
@@ -2278,33 +2293,61 @@ def base_words(report, action, state, data):
             wanted] * bool(wanted) and (not wanted or top[2] == wanted and top[3].startswith("Next: open [the log"))
             and not any("To be compared with" in line or "had not ended" in line for line in top + fold),
                      str((top, fold)))
-    # The check was compared with something else.
-    log = f"[the log of this check]({page}/actions/runs/500/attempts/1)"
-    other = f"The check's own report names [another run of `main`]({page}/actions/runs/7) as its baseline."
+    # The check's report names something else. This comparison stands all the same, and the sentence is beside it: above
+    # where the two do not agree, with what to do, and else in the fold.
+    log, says = f"[the log of this check]({page}/actions/runs/500/attempts/1)", "The check's own report "
+    again, any_run = " Run this check again.", f"[another run of `main`]({page}/actions/runs/7)"
+    gone, same = ", and that one has no receipt file any more.", f"[this run of `main`]({page}/actions/runs/110)"
+    late = [("newest", newest), ("ended", ended.format("Run this check again to be compared with it."))]
     for named, sentence in (
-            (None, None), ([7, True], other), ([7, False], "The check's own report names another baseline."),
-            ([None, False], "The check's own report says that it had no baseline.")):
+            (None, None), ([7, True, False], f"{says}names {any_run} as its baseline."),
+            ([7, True, True], f"{says}names {any_run} as its baseline{gone}"),
+            ([110, True, False], f"{says}names another attempt of {same} as its baseline."),
+            ([110, True, True], f"{says}names another attempt of {same} as its baseline{gone}"),
+            ([7, False, False], f"{says}names another baseline."),
+            ([7, False, True], f"{says}names a run as its baseline that GitHub does not have."),
+            ([None, False, False], f"{says}says that it had no baseline.")):
         top, _ = shown(green[0], "failure", other=named)
         why = "GitHub says that the check job ended as failure"
-        report.check(f"red, and nothing here says why, with another baseline {named}", top[1] == (
+        report.check(f"red, and nothing here says why, with another baseline {named}", top[0].startswith(
+            "### TallyLock: no clear change, but this check is red") and top[1] == (
             f"{why}, and this comparison does not show why. Open {log}." if not named else
-            f"{why}. {sentence} Run this check again."), str(top))
+            f"{why}. {sentence}{again}"), str(top))
         top, _ = shown(red[0], "success", other=named)
         why = ("The check job passed, but the same comparison, made again outside the job that ran this pull request's "
                "code, does not. ")
-        report.check(f"green, and worse here, with another baseline {named}", top[1] == why + (
-            f"{sentence} Run this check again." if named else "Find out why before you merge."), str(top))
-    # The receipt file that it was compared with is gone.
+        report.check(f"green, and worse here, with another baseline {named}", top[0].startswith(
+            "### TallyLock: worse, but this check is green") and top[1] == why + (
+            f"{sentence}{again}" if named else "Find out why before you merge."), str(top))
+        for line, result in (red, green):
+            top, fold = shown(line, result, other=named)
+            report.check(f"{result}, as here, with another baseline {named}: said in the fold, with nothing to do",
+                         "own report" not in str(top) and [text for text in fold if "own report" in text]
+                         == [sentence] * bool(named), str((top, fold)))
+        # The check itself was not compared with this older run then, or nobody knows it.
+        top, _ = shown(green[0], "failure", other=named, baseline={**at, "behind": 1})
+        report.check(f"an older run, with another baseline {named}: the first line says who was compared with it",
+                     top[0] == "### TallyLock: no clear change, but this check is red, and "
+                     f"{'this comment compares' if named else 'it was compared'} with an older run of `main`", top[0])
+        # Two sentences about what to do next would not agree.
+        for (what, sent), (line, result) in itertools.product(late * bool(named), (
+                (green[0], "failure"), (red[0], "success"))):
+            top, fold = shown(line, result, other=named, later=[what, "d" * 40, 120])
+            report.check(f"{result}, not as here, with another baseline {named} and a later run ({what}): one advice",
+                         top[1].endswith(f". {sentence}") and top.count(sent) == 1 and sent not in fold, str(top))
+    # There is nothing else to compare with.
     missing = {"kind": "branch_missing", "branch": "main", "base": "a" * 40, "reason": "baseline_gone"}
     for result, colour in (("success", "is green"), ("failure", "is red"), ("cancelled", "was cancelled")):
-        for named, link in (([7, True], f"[The run of `main`]({page}/actions/runs/7)"),
-                            ([7, False], "The run of `main`")):
+        for named, sentence in (
+                ([7, True, True], f"[The run of `main`]({page}/actions/runs/7) that this check was compared with has "
+                 "no receipt file any more."),
+                ([7, False, True], f"{says}names a run as its baseline that GitHub does not have.")):
             top, fold = shown("nothing to compare with yet, so the check passes", result, "blocked", baseline=missing,
                               blocks=["baseline_gone"], other=named)
-            report.check(f"the receipt file of main is gone, and the check {colour}, {named}", top[:2] == [
-                f"### TallyLock: this check {colour}, but its comparison cannot be shown here",
-                f"{link} that this check was compared with has no receipt file any more. Run this check again."]
-                and "Fails the check" not in str(top + fold) and "does not. " not in str(top), str((top, fold)))
+            report.check(f"no receipt file of main is left, and the check {colour}, {named}", top[:2] == [
+                f"### TallyLock: this check {colour}, but its comparison cannot be shown here", f"{sentence}{again}"]
+                and "Fails the check" not in str(top + fold) and "does not. " not in str(top)
+                and str(top + fold).count("own report") == (not named[1]), str((top, fold)))
 
 
 def two_times(report, action):
@@ -2376,8 +2419,8 @@ def two_times(report, action):
         return ", ".join([known[found["run"]] if found["kind"] == "branch" else str(found["reason"]),
                           *(f"{words} {found[key]['commit'][0]}" for key, words in (
                               ("without_results", "empty"), ("without_file", "bare")) if found.get(key)),
-                          *(["other {}{}".format(known.get(more["other"][0], more["other"][0]), "" if more["other"][1]
-                                                 else "?")] if more["other"] else []),
+                          *(["other {}{}{}".format(known.get(more["other"][0], more["other"][0]), "" if more[
+                              "other"][1] else "?", " gone" * more["other"][2])] if more["other"] else []),
                           *([f"{more['later'][0]} {known[more['later'][2]]}"] if more.get("later") else [])])
     action.api_or_missing, action.read_baseline, action.Runs.download = api, read, lambda _, artifact: b"zip"
     action.git = lambda *words, **_: "\n".join(letter * 40 for letter in "9abcdef"["9abcdef".index(words[2][0]):])
@@ -2414,11 +2457,17 @@ def two_times(report, action):
             ("a:refused-30 b:good-900", "nothing", "baseline_refused"),
             ("a:refused-300 b:good-900", "b", "baseline_refused"), ("a:dead+30 b:good-900", "b", "b"),
             ("a:dead-30 b:good-900", "b", "b, empty a"),
-            # The receipt that the check had is gone: deleted, expired or made again. No other one takes its place.
-            ("a:- b:good-900", "a", "baseline_gone, other a"), ("a:gone-300 b:good-900", "a", "baseline_gone, other a"),
-            ("a:good2-30 b:good-900", "a", "baseline_gone, other a"),
-            ("a:good2+30 b:good-900", "a", "baseline_gone, other a"),
-            ("a:good-300", "x", "baseline_gone, other 5?"),
+            # The receipt that the check had is gone: deleted, expired or made again. The comparison is made all the
+            # same, with what the search finds, because anybody can write such a report.
+            ("a:- b:good-900", "a", "b, bare a, other a gone"),
+            ("a:good2-30 b:good-900", "a", "a, other a gone"),
+            ("a:good2+30 b:good-900", "a", "b, other a gone, ended a"),
+            ("a:good-300", "x", "a, other 5? gone"), ("a:good-300 c:gone-9000", "c", "a, other c gone"),
+            ("a:refused-300 b:good-900", "x", "baseline_refused"),
+            ("a:refused-300 b:gone-900", "b", "baseline_refused"),
+            # Only when nothing else is there, there is nothing to compare with.
+            ("a:-", "a", "baseline_gone, other a gone"), ("a:gone-300 b:good-900", "a", "baseline_gone, other a gone"),
+            ("a:dead-300", "x", "baseline_gone, other 5? gone"),
             # A number that is no run of this workflow on the base branch chooses nothing, and gets no link.
             ("a:good-300", "y", "a, other 6?"), ("a:good-30 b:good-900", "y", "a, other 6?"),
             # The run of that commit has not ended, or nobody knows when it will.
@@ -2685,17 +2734,22 @@ def end_of_log(report, action, state):
     folder.mkdir(parents=True)
     file = folder/"output.log"
     long, tail = "x" * action.LONG_LINE, action.OUTPUT_TAIL
-    left_out = "(a line that is too long to show here)"
+    left_out, hidden = "(a line that is too long to show here)", "(a line with characters that cannot be shown here)"
     for what, data, count, wanted in (
             ("few lines", b"one\n\ntwo\n", 15, ["one", "two"]), ("no last line end", b"one\ntwo", 15, ["one", "two"]),
             ("nothing", b"", 15, []), ("only blanks", b" \n\t\n\r\n", 15, []),
             ("many lines", b"".join(b"%d\n" % number for number in range(40)), 15, [str(n) for n in range(25, 40)]),
             ("no room", b"one\n", 0, []), ("a line as long as it can be", f"{long}\n".encode(), 15, [long]),
             ("a longer one", f"first\n{long}y\nlast\n".encode(), 15, ["first", left_out, "last"]),
-            ("colours, a title and a tab", b"\x1b[1;31mred\x1b[0m\tone\n\x1b]0;title\x07two\x1b(\n", 15,
-             ["red\tone", "two ("]),
+            ("colours, a title and a tab", b"\x1b[1;31mred\x1b(B\x1b[m\tone\n\x1b]0;title\x07two\n\x1b7three\x1b8\n", 15,
+             ["red\tone", "two", "three"]), ("half of such a command", b"one\x1b(\ntwo\n", 15, [hidden, "two"]),
             ("a progress bar", b"start\r  0%\r 50%\r100%\r\nend\r\n", 15, ["100%", "end"]),
-            ("signs that turn or hide text", "a\u202eb\u200b\x07\x00c\u2028d\n".encode(), 15, ["a b   c d"]),
+            # GitHub hides a secret where all of it stands as it is. So a line is never changed, only left out.
+            ("a secret with a sign that nobody sees", b"key=ab\x01cd\nkey=\xe2\x80\xaeabcd\n", 15, [hidden] * 2),
+            *((f"a line with {char!r}", f"one\n{char}two{char}\n".encode(), 15, ["one", hidden]) for char in (
+                "\0", "\x07", "\x0b", "\x7f", "\x85", "\x9b", "\u200b", "\u202e", "\u2028", "\ue000")),
+            ("other blanks, and some at the end", "  10\u00a0%\u3000\u00e9 \t \n".encode(), 15, [
+                "  10\u00a0%\u3000\u00e9 \t "]),
             ("bytes that are no text", b"\xff\xfe\n", 15, ["\ufffd\ufffd"]),
             ("more than is read", b"KEY" + b"k" * tail + b"\nend\n", 15, ["end"]),
             ("one line, and more than is read", b"KEY" + b"k" * tail, 15, [left_out]),
@@ -2771,8 +2825,9 @@ def end_of_log(report, action, state):
             ("stopped for a reason", {"code": 3, "reasons": ["candidate_dirty"], "said": "x"},
              f"TallyLock release check: blocked.\n- {action.SENTENCES['candidate_dirty']}\n"),
             ("stopped, and nobody knows why", {"code": 2}, f"{stopped}See the step log.\n"),
-            ("was refused by TallyLock", {"code": 2, "said": "No.", "told": ["cannot open\x1b[1m 'a`b'\n::x"]},
-             f"{stopped}No.\n    cannot open 'a`b' ::x\n"),
+            ("was refused by TallyLock", {"code": 2, "said": "No.", "told": [
+                "cannot open\x1b[1m 'a`b'\n\n::x\n", "a\x07"]},
+             f"{stopped}No.\n    cannot open 'a`b'\n    ::x\n    {hidden}\n"),
             ("lost its receipt file", {**usual, "code": 2, "receipt": "none.json"}, f"{stopped}See the step log.\n")):
         ledger(crash)
         state.save(data)

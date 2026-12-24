@@ -24,6 +24,7 @@ import tarfile
 import time
 import urllib.parse
 import traceback
+import unicodedata
 import zipfile
 import zlib
 from datetime import datetime, timedelta
@@ -176,8 +177,8 @@ SENTENCES = {
     "baseline_expired": "The artifact with the base branch's baseline has expired, which happens after 90 days by "
                         "default. Run this workflow on the base branch (Actions, Run workflow), then run this check "
                         "again.",
-    "baseline_gone": "The run of the base branch that this check was compared with has no receipt file any more. Run "
-                     "this check again.",
+    "baseline_gone": "The baseline that the check's report names has no receipt file on GitHub any more, and there is "
+                     "no other one. Run this check again.",
     "baseline_refused": "The artifact of the base branch's run is not what this check makes there, so it is not used "
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
@@ -1361,11 +1362,14 @@ def git_paths(args, cwd):
     return set(result.stdout.decode("utf-8", "replace").split("\0")) - {""}
 
 
+FLOW_FILE = re.compile(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml")
+
+
 def workflow_path():
     """This workflow's file, from GITHUB_WORKFLOW_REF: OWNER/REPO/PATH@refs/.... The name of a file can hold an @, but
     no slash, so the first "@refs/" ends it."""
     path = env("GITHUB_WORKFLOW_REF").removeprefix(env("GITHUB_REPOSITORY") + "/").split("@refs/")[0]
-    return path if re.fullmatch(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml", path) else None
+    return path if FLOW_FILE.fullmatch(path) else None
 
 
 def comment_lacks_files(inp):
@@ -2917,7 +2921,7 @@ def headline(line, word, data, good):
         said.append("this pull request changes the check itself")
     elif good and any(own for _, own in test):
         said.append("this pull request may change the test itself")
-    ours, limits = bool(said), limits_of(data.get("baseline") or {}, word) if compared(word) else []
+    ours, limits = bool(said), limits_of(data, word) if compared(word) else []
     said += limits
     if good and test and not ours:
         said.append(f"the test itself may have changed since {'then' if limits else 'the baseline'}")
@@ -2926,16 +2930,17 @@ def headline(line, word, data, good):
     return line, " ".join(f"{words[0].upper()}{words[1:]}." for words in said[IN_LINE:])
 
 
-def limits_of(baseline, word):
+def limits_of(data, word):
     """What an answer against a branch baseline cannot know, in fixed words. Worse than something that had got worse
     itself is worse."""
+    baseline, who = data.get("baseline") or {}, "this comment compares" if data.get("other") else "it was compared"
     if baseline.get("kind") != "branch":
         return []
     name, state = safe_code(baseline["branch"]), "fine" if word == "worse" else baseline.get("state")
     more = " and ".join(["that was started by hand"] * by_hand(baseline) + ["whose own comparison gave no clear answer"]
                         * (state == "unknown" and bool(baseline.get("against"))))
     run = f"{'an older' if baseline.get('behind') else 'a'} run of {name}" + f" {more}" * bool(more)
-    return [f"{name} itself got worse earlier"] * (state == "worse") + [f"it was compared with {run}"] * bool(
+    return [f"{name} itself got worse earlier"] * (state == "worse") + [f"{who} with {run}"] * bool(
         more or baseline.get("behind"))
 
 
@@ -3318,29 +3323,33 @@ def check_paths(st):
 # how much of a file is read for that.
 LAST_LINES, LAST_RUNS, LONG_LINE, OUTPUT_TAIL = 15, 3, 1000, 1 << 18
 # What a terminal does not show: colours and other commands to it.
-ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])")
+ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[0-~])")
+TOO_LONG = "(a line that is too long to show here)"
 
 
 def plain_line(text):
-    """A line of an output without anything that is no text. Of one that was written again and again, such as a progress
-    bar, the last."""
+    """A line of an output without the commands to a terminal. Of one that was written again and again, such as a
+    progress bar, the last. Nothing else is changed or cut, because GitHub hides a secret in the log only where all of
+    it stands. So a line that is very long, or has a character that nobody sees, is left out."""
     text = ESCAPES.sub("", text).rstrip("\r")
-    return "".join(char if char.isprintable() or char == "\t" else " " for char in text[text.rfind("\r") + 1:]).rstrip()
+    text = text[text.rfind("\r") + 1:]
+    if len(text) > LONG_LINE:
+        return TOO_LONG
+    seen = all(char.isprintable() or char == "\t" or unicodedata.category(char) == "Zs" for char in text)
+    return text if seen else "(a line with characters that cannot be shown here)"
 
 
 def last_lines(path, count):
-    """The last lines with text in a file, at most count, or None without the file. No line is cut, and a very long one
-    is left out: GitHub hides a secret in the log only where all of it stands."""
+    """The last lines with text in a file, at most count, or None without the file."""
     if path.is_symlink() or not path.is_file():
         return None
     with open(path, "rb") as handle:
         size = handle.seek(0, 2)
         handle.seek(max(0, size - OUTPUT_TAIL))
         text = handle.read(OUTPUT_TAIL).decode("utf-8", "replace")
-    left_out = "(a line that is too long to show here)"
     lines = (text if size <= OUTPUT_TAIL else text.partition("\n")[2]).split("\n")
-    lines = [line for line in map(plain_line, lines) if line.strip()] or [left_out] * (size > OUTPUT_TAIL)
-    return [line if len(line) <= LONG_LINE else left_out for line in lines[len(lines) - min(count, len(lines)):]]
+    lines = [line for line in map(plain_line, lines) if line.strip()] or [TOO_LONG] * (size > OUTPUT_TAIL)
+    return lines[len(lines) - min(count, len(lines)):]
 
 
 def dead_runs(data):
@@ -3371,7 +3380,7 @@ def log_end(st, data, report):
     results printed last."""
     lines = [outcome(st, data, report)] + [f"- {text}" for text in map(sentence, block_codes(data, report))]
     lines = [line.replace("`", "") for line in lines + [f"- {stopped_with(data)}"] * (len(lines) == 1)]
-    lines += [f"    {plain_line(line)}" for line in data.get("told", [])]
+    lines += [f"    {line}" for text in data.get("told", []) for line in map(plain_line, text.split("\n")) if line]
     try:
         lines += dead_runs(data) if data.get("receipt") and data.get("plan_id") else []
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
@@ -3961,13 +3970,15 @@ LAST_LOOK = 120
 
 
 def as_checked(st, inp, token, tallylock, commits, base, base_ref):
-    """(the baseline that the check had, more). other: [the run that its report names when it is not that one, whether
-    GitHub knows it as one of the base branch], or twice None when it names none. later: see later_run().
+    """(the baseline that the check had, more). other: [the run that its report names when it is not that one, or None
+    when it names none, whether GitHub knows it as one of the base branch, whether its receipt file is gone]. later: see
+    later_run().
 
     This job can begin minutes after the check, and a run of the base branch can have ended in between. GitHub says
     when it stored an artifact. What it stored after the check's own was not there for the check, and what it stored
     more than two minutes before that was. In between the check's report says which run it was, by two numbers. That
-    report comes from a job that ran the pull request's code, so it only chooses among what the search finds."""
+    report comes from a job that ran the pull request's code, so it only chooses among what the search finds, and takes
+    nothing of that away."""
     runs, name, branch = Runs(token, inp["name"]), inp["name"], base_ref.removeprefix("refs/heads/")
 
     def search(before=None):
@@ -3985,17 +3996,17 @@ def as_checked(st, inp, token, tallylock, commits, base, base_ref):
         if any(time >= until for time, _ in runs.stored):
             found = search(until)
         found = view_as_said(runs, search, found, said, until, base)
-    other = None if said in (None, which_run(found)) else said
-    if other and other[0]:
-        # A report can name any run. Only one that GitHub knows as a run of this workflow on that branch gets a link.
-        run = api_or_missing(f"actions/runs/{other[0]}", token)
-        known = bool(run) and any(runs.counts(run, event, branch) for event in RECORDING)
-        other = [other[0], known]
-        if known and lost(runs, said) or not run:
-            return {"kind": "branch_missing", "branch": branch, "base": base, "reason": "baseline_gone"}, {
-                "other": other}
     if isinstance(found, Stop):
         raise found
+    other = None if said in (None, which_run(found)) else [None, False, False]
+    if other and said[0]:
+        # A report can name any run. Only one that GitHub knows as a run of this workflow on that branch gets a link.
+        run = api_or_missing(f"actions/runs/{said[0]}", token)
+        known = bool(run) and any(runs.counts(run, event, branch) for event in RECORDING)
+        other = [said[0], known, not run or known and lost(runs, said)]
+        if other[2] and found["kind"] != "branch":
+            return {"kind": "branch_missing", "branch": branch, "base": base, "reason": "baseline_gone"}, {
+                "other": other}
     return found, {"other": other, "later": until and later_run(
         st, inp, token, tallylock, commits, base, branch, runs, now, found)}
 
@@ -4625,12 +4636,16 @@ def stopped_words(data):
 
 def other_words(data):
     """That the check's report names another baseline than this comment has, or nothing."""
-    run, known = data.get("other") or (None, False)
+    run, known, gone = data.get("other") or (None, False, False)
     if not data.get("other"):
         return ""
-    return ("The check's own report " + (
-        "says that it had no baseline." if not run else "names another baseline." if not known else
-        f"names {main_run(data['baseline'], 'another run of {}', run)} as its baseline.") + f" {again(data)}")
+    same = known and run == data["baseline"].get("run")
+    named = main_run(data["baseline"], f"{'this' if same else 'another'} run of {{}}", run)
+    return "The check's own report " + (
+        "says that it had no baseline." if not run else "names another baseline." if not known and not gone else
+        "names a run as its baseline that GitHub does not have." if not known else
+        f"names {'another attempt of ' * same}{named} as its baseline"
+        f"{', and that one has no receipt file any more' * gone}.")
 
 
 # The gate's own line about another lock, when it fails the check.
@@ -4645,6 +4660,8 @@ def answer_text(st, data):
     base, blocks = safe_code(pull["base_ref"].removeprefix("refs/heads/")), data.get("blocks") or []
     noted = [key for key in data.get("notes", []) if key not in OLDER_NOTES or not knows(data, 0, 3, 7)]
     ran, by_gate, said, own, repair, gone, late, also = False, False, (), False, False, False, [], ""
+    # What to do about another baseline is said once: by the sentence about a later run, when there is one.
+    other, advice = other_words(data), "" if data.get("later") else f" {again(data)}"
     if data.get("stopped"):
         verdict, word = "blocked", "not compared"
         body = f"- Fails the check: {SENTENCES[data['stopped']]}"
@@ -4667,9 +4684,10 @@ def answer_text(st, data):
             also = also_without(data, word)
             lines, late = [], [] if also else lines
         elif gone:
-            run = main_run(baseline, "The run of {}", data["other"][1] and data["other"][0])
-            word, lines = "not compared", [
-                f"{run} that this check was compared with has no receipt file any more. {again(data)}"]
+            run, known, _ = data["other"]
+            word, lines, other = "not compared", [(
+                f"{main_run(baseline, 'The run of {}', run)} that this check was compared with has no receipt file any "
+                "more." if known else other) + f" {again(data)}"], ""
         elif blocks:
             word, said = "not compared", ("so",)
         elif baseline.get("reason") and word.startswith("nothing to compare"):
@@ -4698,15 +4716,15 @@ def answer_text(st, data):
     apart = other_options(data) if ran else ""
     if verdict == "pass" and not passed:
         verdict = "blocked"
-        why = "" if apart else other_words(data)
-        top.append(f"GitHub says that the check job ended as {result}" + (f". {why}" if why else (
-            ", and this comparison does not show why. "
-            f"{apart or 'Open ' + linked('the log of this check', data.get('log') or run_url()) + '.'}")))
-        apart = ""
+        top.append(f"GitHub says that the check job ended as {result}" + (
+            f". {other}{advice}" if other and not apart else ", and this comparison does not show why. "
+            f"{apart or 'Open ' + linked('the log of this check', data.get('log') or run_url()) + '.'}"))
+        apart, other = "", other if apart else ""
     elif verdict == "blocked" and passed and not gone:
         top.append("The check job passed, but the same comparison, made again outside the job that ran this pull "
-                   f"request's code, does not. {apart or other_words(data) or 'Find out why before you merge.'}")
-        apart = ""
+                   f"request's code, does not. "
+                   f"{apart or other and other + advice or 'Find out why before you merge.'}")
+        apart, other = "", other if apart else ""
     facts = [f"Tested on top of {base} at {data['base'][:8]}."] if data.get("base") else []
     facts += [baseline_run(baseline)] if baseline.get("kind") == "branch" else []
     made_in = data.get("made_in")
@@ -4715,12 +4733,12 @@ def answer_text(st, data):
     loose, others = chosen_options(inp["raw"])
     if others:
         facts.append(f"Options that are not the default: {', '.join(others)}.")
-    details = [" ".join(facts), *(NOTES[key] for key in FOLD_NOTES if key in noted), *empty_releases(data),
+    details = [" ".join(facts), other, *(NOTES[key] for key in FOLD_NOTES if key in noted), *empty_releases(data),
                *other_hub(data)]
     (top if (verdict == "blocked" or baseline.get("kind") == "branch_missing") and not own else details).extend(
         passed_over(baseline))
     (top if compared(word) and word != "worse" else details).append(got_worse(baseline))
-    (details if passed or own else top).append("" if also else later_words(data))
+    (details if own or passed and verdict == "pass" else top).append("" if also else later_words(data))
     fold, title = FOLD.search(f"{body}\n"), "More: the commits, the baseline and the options"
     if fold:
         body, title = body[:fold.start()].rstrip("\n"), fold.group(1)
@@ -4773,7 +4791,8 @@ def owner_of(body):
     and those versions pass over it."""
     named = BASES_RE.fullmatch([*body.replace("\r", "").split("\n"), "", ""][2])
     found = [OWNER_RE.fullmatch(item) for item in named.group(1).split("; ")] if named else []
-    return next((urllib.parse.unquote(item.group(1)) for item in found if item), None)
+    found = [urllib.parse.unquote(item.group(1)) for item in found if item]
+    return next(filter(FLOW_FILE.fullmatch, found), None)
 
 
 def earlier_checks(body, commit):
@@ -4879,13 +4898,17 @@ def own_comments(pages, name, token):
     return [item for item in items if owner_of(item["body"]) not in others], sorted(others)
 
 
+# A line of a workflow file that uses another workflow, or an action of the same repository. It can hold any step.
+CALLS = re.compile(r"""^[^#\n]*\buses["']?\s*:\s*["']?(?:\./|[^\s"'#]+/\.github/workflows/)""", re.M)
+
+
 def has_check(path, name, token):
     """Whether a workflow file has a check of this name at the tested commit, or may have one."""
     try:
         text = content_at(path, env("GITHUB_SHA"), token, False)
     except Stop:
         return True
-    return bool({name, None} & {*check_names(text)})
+    return bool({name, None} & {*check_names(text)} or CALLS.search((text or b"").decode("utf-8", "replace")))
 
 
 def post_once(st, token, name, pull, answer, text, listed):

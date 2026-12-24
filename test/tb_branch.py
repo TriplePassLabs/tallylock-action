@@ -732,12 +732,14 @@ def race(report, venv):
                  and body.startswith("### TallyLock: no clear change, so this check is green\n")
                  and again not in body, shown)
     result, at, body, shown = told(1406, change, between=lambda: project.forget(1404, runs=False))
-    report.check("the receipt file of main that the check had is gone: the comment takes no other one", result.code == 0
-                 and at["run"] == 1404 and body.startswith(
-                     "### TallyLock: this check is green, but its comparison cannot be shown here\n\n"
-                     f"[The run of `main`]({page}/1404) that this check was compared with has no receipt file any "
-                     "more. Run this check again.\n")
-                 and "The check job passed, but" not in body and "Fails the check" not in body, shown)
+    parts = body.split("\n\n")
+    report.check("the receipt file of main that the check had is gone: the comment compares with the one that is left, "
+                 "and says so", result.code == 0 and at["run"] == 1404 and parts[:2] == [
+                     "### TallyLock: not compared, but this check is green",
+                     "The check job passed, but the same comparison, made again outside the job that ran this pull "
+                     f"request's code, does not. The check's own report names [another run of `main`]({page}/1404) as "
+                     f"its baseline, and that one has no receipt file any more. {again.split(' to be')[0]}."]
+                 and "The baseline is from run 1401" in body, shown)
     # Main's run at that commit left nothing that counts. Main went on, and its newest run is a good one.
     result, at, body, shown = told(1407, change)
     report.check("while main has nothing newer, there is nothing more to do than its sentence says", result.code == 3
