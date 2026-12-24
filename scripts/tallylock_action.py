@@ -112,11 +112,11 @@ SENTENCES = {
                             "wrong.",
     "no_results": "No run of this version gave results, so there is nothing to compare. The step log says for each "
                   "run what was wrong.",
-    "mostly_errors": "More than half of the results of this version are errors, so there is nothing to compare. The "
-                     "step log holds what the eval printed.",
+    "mostly_errors": "More than half of the results of this version are errors or missing, so there is nothing to "
+                     "compare. The step log holds what the eval printed.",
     "baseline_no_results": "No run of the baseline gave results, so there is nothing to compare with.",
-    "baseline_mostly_errors": "More than half of the baseline's results are errors, so there is nothing to compare "
-                              "with.",
+    "baseline_mostly_errors": "More than half of the baseline's results are errors or missing, so there is nothing to "
+                              "compare with.",
     "few_results": "Fewer than 3 runs gave results, and an answer needs at least 3 on each side.",
     "candidate_no_lock": "This commit's runs were recorded without a lock, so there is no rule for worse. Use a "
                          "lock, or set score-direction to compare the plain score.",
@@ -2601,19 +2601,30 @@ def named_changes(data):
 # commit, which is not what changed since then.
 SINCE = re.compile(r"^(Next: look for the cause in )(what changed since commit) (?:([0-9a-f]{8})|" + HELD
                    + r")(?=, or in )", re.M)
+ON_BRANCH = re.compile(r"^(Look for the cause in )(what changed on " + HELD + r" since commit) " + HELD
+                       + r"(?=, or in )", re.M)
 
 
 def with_comparison(text, data):
-    """The gate's text with a link to what changed between the baseline and the newest commit of the pull request."""
-    known = {item["commit"][:8]: item["commit"] for item in (data.get("baseline"), data.get("anchor"))
-             if item and item.get("commit")}
+    """The gate's text with links to what changed: between the baseline and the newest commit of the pull request, and,
+    when the base branch was worse than the last release already, between that release and the baseline."""
+    baseline, anchor = data.get("baseline") or {}, data.get("anchor") or {}
+    known = {item["commit"][:8]: item["commit"] for item in (baseline, anchor) if item.get("commit")}
 
     def linked(match, held):
         start, words, short, place = match.groups()
         short = short or held[int(place)].strip("`")
         page = f"{repository_page()}/compare/{known.get(short)}...{data['pull']['head']}"
         return f"{start}[{words} {short}]({page})" if short in known and repository_page() else match.group()
-    return reworded(text, lambda words, held: SINCE.sub(lambda match: linked(match, held), words))
+
+    def between(match, held):
+        start, words, branch, short = match.groups()
+        ours = (safe_code(baseline.get("branch") or ""), f"`{(anchor.get('commit') or '')[:8]}`")
+        page = f"{repository_page()}/compare/{anchor.get('commit')}...{baseline.get('commit')}"
+        return f"{start}[{words} {ours[1].strip('`')}]({page})" if repository_page() and ours == (
+            held[int(branch)], held[int(short)]) else match.group()
+    return reworded(text, lambda words, held: ON_BRANCH.sub(lambda match: between(match, held), SINCE.sub(
+        lambda match: linked(match, held), words)))
 
 
 # What the gate says at the end of its words about an old baseline.
@@ -2693,7 +2704,8 @@ def linked(words, page):
 
 def few_words(item):
     """What the runs of a receipt file gave when no comparison can use them."""
-    return {"no_results": "No run gave results", "mostly_errors": "More than half of the results were errors"}.get(
+    return {"no_results": "No run gave results",
+            "mostly_errors": "More than half of the results were errors or missing"}.get(
         item["empty"], f"Only {item['completed']} of {counted(item['runs'], 'run')} gave results")
 
 
@@ -3655,10 +3667,10 @@ def gate_answer(text, name):
     return found and found.groups()
 
 
-def already_worse(data, word):
+def already_worse(data, word, link):
     """The end of a first line when the base branch was worse than the last release already, from the action's facts."""
     tag, branch = (data.get("anchor") or {}).get("tag"), (data.get("baseline") or {}).get("branch")
-    return f", {'and' if ', but ' in word else 'but'} still worse than " + (
+    return f", {'and' if ', but ' in word or link == 'but' else 'but'} still worse than " + (
         f"release {safe_code(tag)}" if tag else "the anchor") + f", as {safe_code(branch or '')} already was"
 
 
@@ -3924,7 +3936,8 @@ def answer_text(st, data):
     seen = data
     if len(said) == 3 and said[2]:
         # What the last run of the base branch said of itself is no news beside that.
-        said, seen = (*said[:2], already_worse(data, word)), {**data, "baseline": {**baseline, "state": "fine"}}
+        said = (*said[:2], already_worse(data, word, said[0]))
+        seen = {**data, "baseline": {**baseline, "state": "fine"}}
     if not compared(word):
         data = {**data, "test": [], "named": []}
     result, passed = inp["check_result"], inp["check_result"] == "success"

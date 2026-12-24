@@ -1650,6 +1650,21 @@ def whole_comment(report, action, state, data):
                          f"{CODE} This pull request changes {diff_link('p.txt')}, which the check's command names: "
                          "look at that change. `c.py` changed after the baseline, outside this pull request: look at "
                          "that change.")), found)
+    # What changed on the base branch since the last release, when it was worse than that already.
+    cause = "Look for the cause in {}, or in something outside the code, such as the model itself."
+    for branch, words, start, linked in (
+            ("main", "what changed on `main` since commit `dddddddd`", "", True),
+            ("a`b", "what changed on ``a`b`` since commit `dddddddd`", "", True),
+            ("main", "what changed on `other` since commit `dddddddd`", "", False),
+            ("main", "what changed on `main` since commit `cccccccc`", "", False),
+            ("main", "what changed on `main` since commit `dddddddd`", "- ", False)):
+        text = f"{start}{cause.format(words)}\n"
+        found = action.with_comparison(text, {**data, "pull": pull, "baseline": {**at, "branch": branch}, "anchor": {
+            "commit": "d" * 40}})
+        page = f"https://github.invalid/owner/demo/compare/{'d' * 40}...{'c' * 40}"
+        link = f"[{words.replace('`dddddddd`', 'dddddddd')}]({page})"
+        report.check(f"{start}{words}, on {branch}: {'a link, from release to baseline' if linked else 'no link'}",
+                     found == (text.replace(words, link) if linked else text), found)
     long, odd, lines_two = f"evals/{'x' * 200}.py", "evals/\ufffd.py", "evals/a\nb`.py"
     found = action.first_looks({**data, "inputs": inputs, "pull": pull, "test": [[path, True] for path in (
         long, odd, lines_two, "evals/z.py", "evals/zz.py")]})
@@ -1793,6 +1808,118 @@ def no_numbers(report, action, state):
             os.environ[key] = value
 
 
+def base_walk(report, action):
+    """Which run of the base branch is the baseline, when some gave no results: the way back over its commits, with what
+    each commit holds in place of GitHub's records."""
+    real = {name: getattr(action, name) for name in ("Runs", "git", "recorded_commits", "baseline_at", "workflow_path",
+                                                     "content_at")}
+    commits = [character * 40 for character in "abcdef"]
+
+    def item(commit, event="push", state="fine", empty=None, done=0):
+        return {"kind": "branch", "branch": "main", "commit": commit, "run": commits.index(commit) + 1, "attempt": 1,
+                "event": event, "state": state, "empty": empty, "completed": done, "runs": 5}
+    good, dead, few = (lambda commit: item(commit)), (lambda commit: item(commit, empty="no_results")), (
+        lambda commit: item(commit, empty="few_results", done=2))
+    hand = (lambda commit: item(commit, "workflow_dispatch", "worse"))
+    seen = []
+    for case, holds, baseline, passed, empty in (
+            ("a good one", [good], 0, None, None), ("one without results, then a good one", [dead, good], 1, None, 0),
+            ("two of them", [few, dead, good], 2, None, 0), ("nothing else", [dead], None, None, 0),
+            ("a commit without a run between", [dead, None, few, good], 3, None, 0),
+            ("one that has expired behind it", [dead, "baseline_expired"], None, None, 0),
+            ("an expired one and a good one behind it", [dead, "baseline_expired", good], 2, None, 0),
+            ("one by hand that got worse behind it", [dead, hand, good], 2, 1, 0),
+            ("the same the other way round", [hand, dead, good], 2, 0, 1),
+            ("only one by hand", [dead, hand], 1, None, 0), ("an expired one first", ["baseline_expired", good],
+                                                              "baseline_expired", None, None)):
+        action.Runs = lambda *_: None
+        action.git = lambda *_, **__: "\n".join(commits)
+        action.recorded_commits = lambda *_, holds=holds: (commit for commit, held in zip(commits, holds) if held)
+        action.baseline_at = lambda _1, _2, _3, _4, _5, _6, commit, automatic=False, holds=holds: (
+            held if isinstance(held := holds[commits.index(commit)], str) else None if automatic and action.by_hand(
+                held(commit)) else held(commit))
+        found = action.recorded_baseline(None, {}, "release", "", "", types.SimpleNamespace(cwd=None, checkout=True),
+                                         "refs/heads/main", commits[0], commits[0])
+        chosen = found.get("behind") if found["kind"] == "branch" else None if (
+            found["reason"] == "branch_without_results") else found["reason"]
+        over = [commits.index(value["commit"]) if value else None for value in (
+            found.get("passed_over"), found.get("without_results"))]
+        seen.append([case, chosen, *over] == [case, baseline, passed, empty] or [case, chosen, *over])
+    for name, value in real.items():
+        setattr(action, name, value)
+    report.check("the nearest run of the base branch with usable results is the baseline, and the nearest without any "
+                 "is named", seen == [True] * 11, str(seen))
+
+
+def own_reasons(report, action, state):
+    """The reasons that the action adds for runs without results. A TallyLock before 0.3.7 only counts those that
+    completed, and lets max-failed-runs pass a check in which none did."""
+    def result(code, done, *codes):
+        return types.SimpleNamespace(returncode=code, stdout=json.dumps({
+            "format": action.GATE_FORMATS[0], "verdict": "pass", "candidate": {"completed": done, "runs": 5},
+            "context": {}, "claims": {}, "reasons": [{"code": item, "severity": "warn"} for item in codes]}).encode())
+    here = {"kind": "branch"}
+    seen = []
+    for case, given, push, wanted in (
+            ("none completed", result(0, 0), False, ["no_results"]),
+            ("none on main", result(0, 0), True, ["no_results"]),
+            ("two completed", result(0, 2), False, []), ("two on main", result(0, 2), True, ["few_results"]),
+            ("three on main", result(0, 3), True, []),
+            ("the gate said it itself", result(3, 0, "no_results"), True, []),
+            ("the gate warns on main", result(0, 5, "few_results"), True, ["few_results"]),
+            ("the gate warns in a pull request", result(0, 5, "few_results"), False, []),
+            ("no number at all", result(0, None), True, [])):
+        found = action.own_blocks(state, {"branch_push": push, "on_no_baseline": "pass"}, here, given, [])
+        seen.append(found == wanted or [case, found])
+    report.check("runs without results block whatever the options say, and on the base branch too few do as well",
+                 seen == [True] * 9, str(seen))
+    # attach asks the gate once more, and an old one would let such a release pass.
+    real = {name: getattr(action, name) for name in ("resolve_baseline", "gate_run", "Commits")}
+    action.resolve_baseline, action.Commits = lambda *_, **__: ({"kind": "none"}, None), lambda *_: None
+    seen = []
+    for done in (5, 0):
+        action.gate_run = lambda *_, done=done, **__: result(0, done)
+        try:
+            action.regate(state, {"name": "release", "policy": {}, "tag": "v1"}, "", "", "", "a" * 40, {"claims": {}})
+            seen.append("passed")
+        except action.Stop as stop:
+            seen.append(stop.code)
+    for name, value in real.items():
+        setattr(action, name, value)
+    report.check("attach makes no release whose eval never ran", seen == ["passed", 3], str(seen))
+    # The releases that nothing was compared with.
+    found = [action.empty_releases({"empty_releases": tags}) for tags in (
+        [], ["v1"], ["v1", "v`2"], ["a", "b", "c", "d"])]
+    end = "their receipt files have no usable results."
+    report.check("releases without results are named", found == [
+        [], ["Nothing was compared with release `v1`: its receipt file has no usable results."],
+        [f"Nothing was compared with releases `v1` and ``v`2``: {end}"],
+        [f"Nothing was compared with releases `a`, `b`, `c` and 1 more: {end}"]], str(found))
+
+
+def check_page(report, action):
+    """The link to the log: the job that failed, when it is the only one, and else the run."""
+    usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")}
+    os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo"})
+    real, run, seen, asked = action.gh_json, "https://github.invalid/owner/demo/actions/runs/500", [], []
+    red, green, busy = ({"id": number, "conclusion": end} for number, end in (
+        (7, "failure"), (8, "success"), (9, None)))
+    for answer, page in (({"jobs": [green, red, busy]}, f"{run}/job/7"), ({"jobs": [red, {**red, "id": 6}]}, None),
+                         ({"jobs": [green, busy]}, None), ({"jobs": []}, None), (None, None), ([], None),
+                         ({"jobs": [{**red, "id": "7/../x"}]}, None), ({"jobs": ["x"]}, None)):
+        action.gh_json = lambda args, _, answer=answer: asked.append(args[1]) or answer
+        found = action.check_log("")
+        seen.append(found == (page or f"{run}/attempts/1") or found)
+    action.gh_json = real
+    report.check("the link to the log goes to the job that failed, and to the run when that is not certain", seen
+                 == [True] * 8 and set(asked) == {"repos/owner/demo/actions/runs/500/attempts/1/jobs?per_page=100"},
+                 f"{seen} {asked}")
+    for key, value in usual.items():
+        os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
+
+
 def no_baseline(report, action, state, data):
     """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows
     that it got none. The gate's own words are those of 0.3.6 and of 0.3.7."""
@@ -1816,7 +1943,7 @@ def no_baseline(report, action, state, data):
     os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo"})
     page, seen = "https://github.invalid/owner/demo/actions/runs/120", []
     for empty, done, words in (("no_results", 0, "No run gave results"),
-                               ("mostly_errors", 5, "More than half of the results were errors"),
+                               ("mostly_errors", 5, "More than half of the results were errors or missing"),
                                ("few_results", 2, "Only 2 of 5 runs gave results"),
                                ("few_results", 1, "Only 1 of 5 runs gave results")):
         item = {"commit": "d" * 40, "run": 120, "attempt": 1, "behind": 1, "empty": empty, "completed": done, "runs": 5}
@@ -2140,6 +2267,7 @@ def no_results(report, action, state, data):
     for word in ("every case ended in an error in all 5 runs", "no results from any of the 5 candidate runs",
                  "every case ended in an error in the one run that finished",
                  "no case passed or failed in either of the 2 runs", "most results are errors (48 of 80)",
+                 "most results are missing (75 of 80)", "most results are errors or missing (50 of 80)",
                  "only 2 of the 5 runs gave results", "no results from the only run", "no run was recorded",
                  "no results from any of the 5 runs before", "only 1 of the 5 runs in the baseline gave results"):
         own = " before" not in word and "in the baseline" not in word
@@ -2173,8 +2301,11 @@ def no_results(report, action, state, data):
             ("better", "so", "v1.0.1", "but still worse than release `v1.0.1`, as `main` already was"),
             ("no clear change", "so", None, "but still worse than the anchor, as `main` already was"),
             ("no clear change overall, but 2 cases broke", "and", "v`1",
-             "and still worse than release ``v`1``, as `main` already was")):
-        text = GATE_TEXT.replace("{}", f"{word}, {link} the check passes, {end}")
+             "and still worse than release ``v`1``, as `main` already was"),
+            ("the baseline runs disagree with each other", "but", "v1.0.1",
+             "and still worse than release `v1.0.1`, as `main` already was")):
+        theirs = end.replace("main", "other").replace("v1.0.1", "v9")
+        text = GATE_TEXT.replace("{}", f"{word}, {link} the check passes, {theirs}")
         ours = f"### TallyLock: {word}, {link} this check is green, {end}"
         plain = {"verdict": "pass", "anchor": {"tag": tag, "commit": "e" * 40}, "changed": [], "test": []}
         found = [shown(text, result, **{**plain, "changed": changed})[1][0] for result, changed in (
@@ -2750,6 +2881,7 @@ def pieces(report, venv):
         shown = action.answer_text(state, {**data, "baseline": at})[2]
         report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
     own_states(report, action)
+    base_walk(report, action)
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
     report.check("a reason that this script does not know passes through under its own name", said == [
@@ -2817,6 +2949,8 @@ def pieces(report, venv):
     no_results(report, action, state, {**data, "lost": []})
     workflow_file(report, action, data)
     one_lock(report, action)
+    own_reasons(report, action, state)
+    check_page(report, action)
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):

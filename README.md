@@ -118,7 +118,7 @@ The first line of the comment says why. [COMMENT.md](COMMENT.md) explains each o
 | What the comment says | What to do |
 |---|---|
 | Worse | Look at the cases that broke and at what changed. The comment links to both. Push a fix. When you accept the loss, a person who may bypass the rule merges it. |
-| No results from any of the 5 runs, only 2 of the 5 runs gave results, or most results are errors | Your eval did not run, or it got no answer. The comment links to the check's log, which says for each run what was wrong. Repair it and push again. After an outage, run the check again. |
+| No results from any of the 5 runs, only 2 of the 5 runs gave results, or most results are errors or missing | Your eval did not run, or it got no answer. The comment links to the check's log, which says for each run what was wrong. Repair it and push again. After an outage, run the check again. |
 | Not enough runs | You asked for too few runs to tell, or you have few cases. Raise `repeat`, or add cases: [how many](docs/CASES.md#how-many-cases-and-runs). |
 | Not compared: the lock changed | A person decides whether that is right. The comment has the line that accepts this one lock: [when your cases change](docs/CASES.md#when-your-cases-change). |
 | `main` has no run with usable results | Open the run on `main`, repair what is wrong and choose "Re-run all jobs". When the pull request is itself the repair, a person who may bypass the check merges it: [more](docs/BASELINES.md#a-run-of-main-without-results). |

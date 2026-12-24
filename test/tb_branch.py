@@ -1565,22 +1565,24 @@ def dead(report, venv):
     report.check("the run on main run again, with results: that attempt is the baseline", main.outputs["verdict"]
                  == "recorded" and result.code == 0 and "The baseline is from run 700, attempt 2" in body
                  and "gave results" not in body, f"{main!r} {result!r} {body}")
-    # A newer commit whose eval dies, after a good one.
-    second = project.commit("an unrelated change")
+    # Two newer commits whose eval dies, after a good one.
+    project.commit("an unrelated change")
     project.record(705, env=crash)
+    third = project.commit("another one")
+    project.record(709, env=crash)
     result, line, body = asked(project.pull(prompt="b"), 706)
-    where = (f"No run gave results in [the check of `main` at {second[:8]}]({page}/705), so the baseline is an older "
-             "one, from 1 commit before it.")
-    report.check("a good older baseline takes the place of a run without results, and the comment says so",
+    where = (f"No run gave results in [the check of `main` at {third[:8]}]({page}/709), so the baseline is an older "
+             "one, from 2 commits before it.")
+    report.check("a good older baseline takes the place of runs without results, and the comment names the newest",
                  result.code == 0 and result.outputs["baseline-commit"] == first and where in body
-                 and where in result.summary and line.endswith(" 1 commit older than the base"),
-                 f"{result!r} {line}\n{body}")
+                 and where in result.summary and line.endswith(" 2 commits older than the base")
+                 and body.count("gave results") == 1, f"{result!r} {line}\n{body}")
     # The same commit by the schedule.
     main = project.record(707, event="schedule")
     result, line, body = asked(project.pull(prompt="b"), 708)
     report.check("a scheduled run of the same commit that has results counts", main.outputs["verdict"] == "recorded"
-                 and result.outputs["baseline-commit"] == second and "The baseline is from run 707" in body
-                 and "gave results" not in body, f"{main!r} {result!r} {body}")
+                 and result.outputs["baseline-commit"] == third and "The baseline is from run 707" in body
+                 and "gave results" not in body and line.endswith("so this check is green"), f"{main!r} {line} {body}")
 
 
 def partly(report, venv):
@@ -1596,7 +1598,8 @@ def partly(report, venv):
     report.check("2 of 5 runs on main have results: red, and no baseline", main.code == 3
                  and main.outputs["reasons"] == "few_results" and main.outputs["verdict"] == "blocked"
                  and "Only 2 of 5 runs gave results, so this commit is no baseline" in main.summary
-                 and main.summary.count("few_results") == 1, f"{main!r} {main.summary}")
+                 and main.summary.count("few_results") == 1 and "\n\n- Blocked: `few_results`. Only 2 of the 5 "
+                 "candidate runs gave results, and an answer needs" in main.summary, f"{main!r} {main.summary}")
     result, _, body = told(project.pull(prompt="b"), 712, five, {})
     report.check("a pull request after it is compared with the 3 runs before", result.code == 0
                  and result.outputs["baseline-commit"] == first and f"Only 2 of 5 runs gave results in [the check of "

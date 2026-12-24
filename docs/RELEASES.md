@@ -119,7 +119,7 @@ In place of `release` stands the `name` of your check, and `1a2b3c4d` is the sta
 
 ## Which release is the baseline
 
-The newest earlier published release whose tag commit is an ancestor of yours. Nothing can be compared with a release whose eval gave no results, or whose results are mostly errors. It is passed over for the one before it, and the job summary says so.
+The newest earlier published release whose tag commit is an ancestor of yours. Nothing can be compared with a release whose eval gave no results, or in which more than half of the results are errors or missing. It is passed over for the one before it, and the job summary says so.
 
 Prereleases count for `release` only with `baseline-prereleases: true`. Two matching files on the chosen release is exit 2 `baseline_ambiguous`. With no baseline, the first release of a gate passes with a warning only when no release of any kind carries a receipt for this gate and no stored gate report for it passed. Otherwise it blocks under the default `on-no-baseline: first-only`.
 

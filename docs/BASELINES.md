@@ -29,7 +29,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 
 ## A run of `main` without results
 
-Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
+Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors or missing. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
 
 1. When another run of the same commit has usable results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
 2. Otherwise the nearest older run with usable results counts. The comment names the run that was passed over, and how much older the baseline is.
