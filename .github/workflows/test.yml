@@ -8,6 +8,11 @@ on:
       - 'v*.*.*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      newest:
+        description: Take the newest promptfoo, DeepEval and Inspect AI, not the tested ones
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -221,6 +226,10 @@ jobs:
       - name: Install promptfoo as EVAL_TOOLS.md does
         run: npm install -g promptfoo@0.128.0 # zizmor: ignore[adhoc-packages]
 
+      - name: Take the newest promptfoo, when this run was started for it
+        if: inputs.newest
+        run: npm install -g promptfoo@latest && promptfoo --version # zizmor: ignore[adhoc-packages]
+
       - name: Run T-C tools with it
         env:
           PARTS: tools
@@ -251,6 +260,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/one" && "$RUNNER_TEMP/one/bin/pip" install -q deepeval==4.3.7 # zizmor: ignore[adhoc-packages]
           python3 -m venv "$RUNNER_TEMP/two" && "$RUNNER_TEMP/two/bin/pip" install -q inspect-ai==0.3.298 # zizmor: ignore[adhoc-packages]
           ln -s "$RUNNER_TEMP/one/bin/deepeval" "$RUNNER_TEMP/two/bin/inspect" "$RUNNER_TEMP/tools/"
+
+      - name: Take the newest of both, when this run was started for them
+        if: inputs.newest
+        run: |
+          "$RUNNER_TEMP/one/bin/pip" install -q -U deepeval && "$RUNNER_TEMP/one/bin/pip" show deepeval | head -n 2 # zizmor: ignore[adhoc-packages]
+          "$RUNNER_TEMP/two/bin/pip" install -q -U inspect-ai && "$RUNNER_TEMP/two/bin/pip" show inspect-ai | head -n 2 # zizmor: ignore[adhoc-packages]
 
       - name: Run T-C others with them
         env:
