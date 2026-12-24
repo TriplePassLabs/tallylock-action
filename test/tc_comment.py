@@ -2199,6 +2199,21 @@ def workflow_file(report, action, data):
     report.check("two gates in one file: the gate is named, and only in the job of its own comment", found == [
         f"of the gate `release` {here}", unknown, "of the gate `tone` in the jobs `check-tone` and `comment-tone` of "
         "`.github/workflows/tallylock.yml`"], str(found))
+    os.environ["GITHUB_JOB"] = "check"
+    found = place(STEPS.replace("  comment:\n    needs: check\n    steps:\n", ""))
+    os.environ["GITHUB_JOB"] = "comment"
+    report.check("both steps in one job: the job is named once", found == "in the step of this check and in the step "
+                 "of its comment, both in the job `check` of `.github/workflows/tallylock.yml`", found)
+    seen = []
+    for ref, path in (("tallylock.yml@refs/heads/main", "tallylock.yml"), ("a@b.yml@refs/pull/7/merge", "a@b.yml"),
+                      ("x.yml@y.yml@refs/tags/v1", "x.yml@y.yml"), ("x.yml@refs/heads/a@refs/b.yml", "x.yml"),
+                      ("x.yml@refs@refs/heads/main", None), ("x.txt@refs/heads/x.yml", None), ("x.yml", "x.yml"),
+                      ("a/x.yml@refs/heads/main", None), ("", None)):
+        os.environ["GITHUB_WORKFLOW_REF"] = f"owner/demo/.github/workflows/{ref}"
+        found = action.workflow_path()
+        seen.append(found == (path and f".github/workflows/{path}") or [ref, found])
+    os.environ["GITHUB_WORKFLOW_REF"] = "owner/demo/.github/workflows/tallylock.yml@refs/pull/7/merge"
+    report.check("the workflow's file is known by its whole name, also with an @ in it", seen == [True] * 9, str(seen))
     swap, ours, dash = STEPS.replace, "TriplePassLabs/tallylock-action@", "      - uses: "
     whole = f"{dash}{ours}" + STEPS.split(f"{dash}{ours}")[1].split("\n  comment:")[0]
     for case, text, known in (

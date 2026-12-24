@@ -1294,8 +1294,9 @@ def git_paths(args, cwd):
 
 
 def workflow_path():
-    """This workflow's file, from GITHUB_WORKFLOW_REF: OWNER/REPO/PATH@REF."""
-    path = env("GITHUB_WORKFLOW_REF").removeprefix(env("GITHUB_REPOSITORY") + "/").split("@")[0]
+    """This workflow's file, from GITHUB_WORKFLOW_REF: OWNER/REPO/PATH@refs/.... The name of a file can hold an @, but
+    no slash, so the first "@refs/" ends it."""
+    path = env("GITHUB_WORKFLOW_REF").removeprefix(env("GITHUB_REPOSITORY") + "/").split("@refs/")[0]
     return path if re.fullmatch(r"\.github/workflows/[^/\x00-\x1f]{1,200}\.ya?ml", path) else None
 
 
@@ -3881,8 +3882,11 @@ def option_place(data):
     if not found:
         return "in the step of this check and in the step of its comment"
     gates = {inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in data["steps"] if not kind}
-    return (f"{f'of the gate `' + data['inputs']['name'] + '` ' if len(gates) > 1 else ''}in the jobs `{found[0][1]}` "
-            f"and `{found[1][1]}` of {safe_code(workflow_path())}")
+    gate, (check, comment) = f"of the gate `{data['inputs']['name']}` " if len(gates) > 1 else "", [
+        job for _, job, _ in found]
+    jobs = f"in the jobs `{check}` and `{comment}`" if check != comment else (
+        f"in the step of this check and in the step of its comment, both in the job `{check}`")
+    return f"{gate}{jobs} of {safe_code(workflow_path())}"
 
 
 # What the gate says in front of a line for the workflow file, since 0.3.7. It does not know the file. It knows only
