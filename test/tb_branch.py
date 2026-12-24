@@ -184,8 +184,9 @@ def branch(report, venv):
     result = project.check(project.pull_event(later, 130))
     ok = (result.code == 0 and result.outputs["baseline-commit"] == one
           and f"recorded by this repository's own run on main at {one[:8]}" in result.summary
-          and "no clear change, with a baseline 2 commits older than the base." in result.summary.splitlines()[0])
-    report.check("the nearest recorded ancestor is used, and the headline says how old it is", ok,
+          and "no clear change, but it was compared with an older run of `main`." in result.summary.splitlines()[0]
+          and "- The baseline is from run 110, started by a push, 2 commits older than the base.\n" in result.summary)
+    report.check("the nearest recorded ancestor is used, and the summary says how old it is", ok,
                  f"{result!r} {result.summary[:1500]}")
 
     # A run of another branch, at a commit that main merges later.
@@ -357,13 +358,13 @@ def runs(report, venv):
     project.forget(152, runs=False)
     result = project.check(project.pull_event(bad, 172))
     ok = (result.code == 3 and result.outputs["baseline-commit"] == one
-          and "worse, with a baseline 1 commit older than the base." in result.summary.splitlines()[0])
+          and "worse, and it was compared with an older run of `main`." in result.summary.splitlines()[0])
     report.check("without the newer artifacts an older baseline is used, and its age is named", ok,
                  f"{result!r} {result.summary[:200]}")
     # Somebody can delete the artifact of a run, or run it again and stop it. Then the run has finished without one.
     page = f"{h.SERVER}/owner/demo/actions/runs/152"
-    said = (f"The baseline is from run 110, started by a push. [The run of `main` at {two[:8]}]({page}), a newer "
-            "commit, has finished, but GitHub holds no receipt file of it.")
+    said = (f"The baseline is from run 110, started by a push, 1 commit older than the base. [The run of `main` at "
+            f"{two[:8]}]({page}), a newer commit, has finished, but GitHub holds no receipt file of it.")
     told = told_by(project)
     result, _, body = told(bad, 174)
     report.check("and a finished run of the newer commit is named, in the summary and in the comment", result.code == 3
@@ -375,7 +376,7 @@ def runs(report, venv):
         change()
         result, line, body = told(bad, 175)
         report.check(f"a newer run {case} is not named", result.code == 3 and "receipt file of it" not in result.summary
-                     + body and line.endswith("worse, with a baseline 1 commit older than the base."),
+                     + body and line.endswith("worse, and it was compared with an older run of `main`."),
                      f"{result!r} {line} {body}")
     for case, kept in (("every artifact deleted", True),
                        ("every run deleted too, as GitHub does after 90 days", False)):
@@ -390,15 +391,15 @@ def runs(report, venv):
           and result.outputs["baseline-commit"] == two and "claim_worse" in reasons(result))
     report.check("a manual run on main is a new baseline, and says that it was compared with nothing", ok,
                  f"{refresh!r} {result!r}")
-    better = project.commit("better", fail=[])
+    project.commit("better", fail=[])
     project.forget(180)
     project.record(182, env={"FIXTURE_FAIL": json.dumps(SIX)})
     topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("x\n"))
     result = project.check(project.pull_event(topic, 183))
     line = result.summary.splitlines()[0]
-    report.check("better than such a baseline is said with that limit", line == "## TallyLock release check: passed, "
-                 f"better, against the baseline at {better[:8]}, with no older one to compare it with.",
-                 f"{result!r} {line}")
+    report.check("better than such a baseline: the summary says that nothing vouches for it", line
+                 == "## TallyLock release check: passed, better." and "- The baseline is from run 182, started by a "
+                 "push. There was no older one to compare it with.\n" in result.summary, f"{result!r} {line}")
 
     # 120 newer runs without an artifact on the way, most of them of commits that are not on main.
     project.record(190)
@@ -470,15 +471,16 @@ def order(report, venv):
     result, at, line = used(165)
     report.check("without one of those, a manual run that did not get worse is used, and the first line says so",
                  at[0] == 151 and result.code == 3 and line
-                 == f"## TallyLock release check: blocked, worse, against the baseline at {tip[:8]}, started by hand.",
+                 == "## TallyLock release check: blocked, worse, and it was compared with a run of `main` that was "
+                    "started by hand.",
                  f"{at} {line}")
 
     # Only a run that got worse is left. Every answer but worse says so.
     project.forget(151)
-    limit = f"against the baseline at {tip[:8]}, started by hand, which had itself got worse"
+    limit = "`main` itself got worse earlier, and it was compared with a run of `main` that was started by hand"
     result, at, line = used(166)
     ok = (result.code == 0 and at == (150, 1, "workflow_dispatch", "worse")
-          and line == f"## TallyLock release check: passed, no clear change, {limit}.")
+          and line == f"## TallyLock release check: passed, no clear change, but {limit}.")
     report.check("no clear change against a weak baseline is said with that limit", ok, f"{result!r} {at} {line}")
     project.record(110)
     project.again(110)
@@ -502,7 +504,7 @@ def order(report, venv):
     result, at, line = used(172)
     ok = (gate_report(monthly)["action"]["branch_state"] == {"state": "worse", "commit": worse}
           and at == (171, 1, "schedule", "worse")
-          and line.endswith(f", against the baseline at {worse[:8]}, which had itself got worse."))
+          and line.endswith(", but `main` itself got worse earlier."))
     report.check("a repeated run of a commit that got worse keeps that state", ok, f"{at} {line}")
 
     # A push that got worse on a bad day, and a good manual run after it.
@@ -548,7 +550,7 @@ def hand(report, venv):
 
     def passed_over(run, attempt, state):
         return {"commit": tip, "run": run, "attempt": attempt, "state": state}
-    blocked = "## TallyLock release check: blocked, worse, with a baseline 1 commit older than the base."
+    blocked = "## TallyLock release check: blocked, worse, and it was compared with an older run of `main`."
 
     # The reviewer's steps: the push run is run again until six cases fail, then a pull request breaks the same six.
     project.record(220)
@@ -569,9 +571,9 @@ def hand(report, venv):
     report.check("and the summary and the comment say which run was passed over, why, and what to do, directly under "
                  "the first line", lines[1:4] == ["", words, ""] and said_there[4:7] == ["", words, ""]
                  and result.summary.count(words) == body.count(words) == 1
-                 and "The baseline is from run 210, started by a push." in body
-                 and said_there[3] == "### TallyLock: worse, so this check is red, with a baseline 1 commit older than "
-                 "the base",
+                 and "The baseline is from run 210, started by a push, 1 commit older than the base." in body
+                 and said_there[3] == "### TallyLock: worse, so this check is red, and it was compared with an older "
+                 "run of `main`",
                  f"{result.summary} {body}")
     result, at, line, body = told(229, good)
     lines, said_there = result.summary.splitlines(), body.splitlines()
@@ -605,7 +607,8 @@ def hand(report, venv):
         result, at, line, body = told(number)
         report.check(f"one that is {state} is used, and the first line says that it was started by hand", at["run"]
                      == 221 and "passed_over" not in at and line == "## TallyLock release check: passed, no clear "
-                     f"change, against the baseline at {tip[:8]}, started by hand.", f"{result!r} {at} {line}")
+                     "change, but it was compared with a run of `main` that was started by hand.",
+                     f"{result!r} {at} {line}")
 
     # No automatic run is left before it. An older one by hand does not count.
     said("worse")
@@ -613,8 +616,10 @@ def hand(report, venv):
     project.record(211, event="workflow_dispatch", sha=older)
     result, at, line, body = told(235)
     report.check("without an older automatic run it is used, with both limits in the first line", at["run"] == 221
-                 and result.code == 0 and line == "## TallyLock release check: passed, no clear change, against the "
-                 f"baseline at {tip[:8]}, started by hand, which had itself got worse.", f"{result!r} {at} {line}")
+                 and result.code == 0
+                 and line == "## TallyLock release check: passed, no clear change, but `main` itself "
+                 "got worse earlier, and it was compared with a run of `main` that was started by hand.",
+                 f"{result!r} {at} {line}")
 
 
 def far(report, venv):
@@ -675,6 +680,78 @@ def far(report, venv):
     asked = [number for number in range(3000, 3130) if f"actions/runs/{number}/artifacts" in calls]
     report.check("they hide no older automatic run", result.code == 3 and at == (410, 2), shown)
     report.check("and no more than 100 manual ones are asked", len(asked) == 100, str(len(asked)))
+
+
+def race(report, venv):
+    """Right after a merge the run of main is still going while a pull request is checked on top of that merge."""
+    project = pulls.Project(WORK, "race", venv)
+    project.commit("the workflow, and six cases fail", edit=project.workflow, fail=SIX)
+    project.record(1400)
+    merged = project.commit("the repair", fail=[])
+    project.record(1401)
+    page, again = f"{h.SERVER}/owner/demo/actions/runs", "Run this check again to be compared with it."
+
+    def told(run_id, pull, **more):
+        """The check of a pull request, the run that it was compared with, and its comment."""
+        event = project.pull_event(pull, run_id, more.pop("attempt", 1))
+        result = project.check(event)
+        between = more.pop("between", None)
+        if between:
+            between()
+        comment = project.comment(event)
+        body = project.comments()[-1]["body"].split("\n", 3)[3]
+        return result, gate_report(result)["action"]["branch_baseline"], body, repr((result, comment, body))
+    # Compared with the older run, a pull request that breaks the six cases again is as good as that.
+    project.not_yet(1401, asked=1)
+    result, at, body, shown = told(1402, project.pull(fail=SIX))
+    report.check("the check waits for main's run of the commit that it is tested on top of", result.code == 3
+                 and at["run"] == 1401 and f"The run of the base branch at {merged[:8]} has not ended." in result.log
+                 and "The wait is over." in result.log and body.startswith(
+                     "### TallyLock: worse, so this check is red\n") and "older than the base" not in body
+                 and again not in body, f"{at} {shown} {result.log}")
+    result, at, body, shown = told(1403, project.pull(prompt="b"))
+    report.check("when that run has ended, there is one look only", result.code == 0 and at["run"] == 1401
+                 and "Look again" not in str(result.steps) and "has not ended" not in result.log, f"{at} {shown}")
+    # Main gets another lock. The check ends before GitHub even lists that run, and the comment is made after it.
+    locked = project.commit("another lock", edit=lambda: project.make_lock("a second set"))
+    project.record(1404)
+    change = project.pull(prompt="b")
+    result, at, body, shown = told(1405, change, between=project.not_yet(1404))
+    line, first = body.split("\n\n")[:2]
+    report.check("a run of main that came after the check: the comment compares as the check did, and says what to do",
+                 result.code == 3 and result.outputs["reasons"] == "lock_changed baseline_old_lock"
+                 and at["run"] == 1401 and any("Look again" in name for name, _ in result.steps)
+                 and "has not ended" not in result.log
+                 and line == "### TallyLock: not compared, so this check is red"
+                 and first == f"[The check of `main` at {locked[:8]}]({page}/1404) ended after this check had looked "
+                 f"for its baseline. {again}" and "\n\n- Fails the check: The lock changed since the baseline " in body
+                 and body.count("Fails the check") == 1 and "The baseline is from run 1401" in body
+                 and "does not show why" not in body, shown)
+    result, at, body, shown = told(1405, change, attempt=2)
+    report.check("the check that runs again is compared with it", result.code == 0 and at["run"] == 1404
+                 and body.startswith("### TallyLock: no clear change, so this check is green\n")
+                 and again not in body, shown)
+    result, at, body, shown = told(1406, change, between=lambda: project.forget(1404, runs=False))
+    report.check("the receipt file of main that the check had is gone: the comment takes no other one", result.code == 0
+                 and at["run"] == 1404 and body.startswith(
+                     "### TallyLock: this check is green, but its comparison cannot be shown here\n\n"
+                     f"[The run of `main`]({page}/1404) that this check was compared with has no receipt file any "
+                     "more. Run this check again.\n")
+                 and "The check job passed, but" not in body and "Fails the check" not in body, shown)
+    # Main's run at that commit left nothing that counts. Main went on, and its newest run is a good one.
+    result, at, body, shown = told(1407, change)
+    report.check("while main has nothing newer, there is nothing more to do than its sentence says", result.code == 3
+                 and at["run"] == 1401 and "bring your branch up to date" not in body, shown)
+    project.commit("an unrelated change")
+    project.record(1408)
+    newest = (f"To be compared with [the newest `main`]({page}/1408), bring your branch up to date (merge `main` into "
+              "it). Running this check again is not enough.")
+    result, at, body, shown = told(1409, change)
+    report.check("main went on: the comment says that a new run of the check is not enough", result.code == 3
+                 and at["run"] == 1401 and f"\n\n{newest}\n\n" in body and again not in body, shown)
+    result, at, body, shown = told(1410, project.pull(prompt="b"))
+    report.check("on top of the newest commit it is compared with that", result.code == 0 and at["run"] == 1408
+                 and at["behind"] == 0 and "bring your branch" not in body, shown)
 
 
 def steps(report, venv):
@@ -883,8 +960,8 @@ def weak(report, venv):
     result = project.check(project.pull_event(topic, 302))
     line = result.summary.splitlines()[0]
     report.check("a pull request that repairs it is better, against a baseline that had itself got worse", result.code
-                 == 0 and line == f"## TallyLock release check: passed, better, against the baseline at {worse[:8]}, "
-                                  "which had itself got worse.", f"{result!r} {line}")
+                 == 0 and line == "## TallyLock release check: passed, better, but `main` itself got worse earlier.",
+                 f"{result!r} {line}")
 
     # One very bad run of the baseline hides three broken cases, so nobody knows whether this push got worse.
     project = pulls.Project(WORK, "disagree", venv)
@@ -1302,7 +1379,7 @@ def added(report, venv):
     other = project.pull(edit=lambda: note.write_text("another change\n"))
     result, line, body = told(other, 804)
     report.check("the next pull request need not wait for main's run", result.code == 0 and body.startswith(
-        "### TallyLock: no clear change, so this check is green, but with a baseline 1 commit older than the base, and "
+        "### TallyLock: no clear change, so this check is green, but it was compared with an older run of `main`, and "
         "the test itself may have changed since then\n\n`evals/lock.json` and `evals/names.json` changed after the "
         "baseline, outside this pull request. So the two sides may not have had the same test.\n\n")
         and "with 30 cases each." in body and "may_change_test" not in gate_report(result)["action"],
@@ -1416,7 +1493,7 @@ def removed(report, venv):
         report.check("a pull request that leaves the lock alone waits for that run" + (
             f", also with {inputs['on-lock-change'][:15]}" if inputs else ""), result.code == 3
             and result.outputs["reasons"] == codes and body.startswith(
-                "### TallyLock: not compared, so this check is red, with a baseline 1 commit older than the base\n")
+                "### TallyLock: not compared, so this check is red\n")
             and body.splitlines()[2] == f"- Fails the check: {said}"
             and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
             f"{result!r} {result.summary[:900]} {body}")
@@ -1445,8 +1522,8 @@ def removed(report, venv):
     result, line, body = told(other, 830)
     report.check("a second attempt of that run is a first baseline too, and the first line says by hand",
                  gate_report(again)["action"]["branch_state"]["state"] == "first" and result.code == 0 and line
-                 == f"## TallyLock release check: passed, no clear change, against the baseline at {merged[:8]}, "
-                    "started by hand.", f"{again!r} {result!r} {line}")
+                 == "## TallyLock release check: passed, no clear change, but it was compared with a run of `main` "
+                    "that was started by hand.", f"{again!r} {result!r} {line}")
     project.commit("the next change", edit=lambda: note.write_text("the next change\n"))
     state = gate_report(project.record(831))["action"]["branch_state"]
     report.check("and the next run of main is compared with it", state == {"state": "fine", "commit": merged},
@@ -1691,7 +1768,7 @@ def dead(report, venv):
              "one, from 2 commits before it.")
     report.check("a good older baseline takes the place of runs without results, and the comment names the newest",
                  result.code == 0 and result.outputs["baseline-commit"] == first and where in body
-                 and where in result.summary and line.endswith(" 2 commits older than the base")
+                 and where in result.summary and line.endswith(" with an older run of `main`")
                  and body.count("gave results") == 1, f"{result!r} {line}\n{body}")
     # The same commit by the schedule.
     main = project.record(707, event="schedule")
@@ -1876,7 +1953,7 @@ def main():
     report = h.Report("T-B")
     venv = pulls.make_venv(WORK)
     parts = {"inputs": inputs, "branch": branch, "runs": runs, "order": order, "hand": hand, "far": far,
-             "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
+             "race": race, "steps": steps, "asks": asks, "planted": planted, "weak": weak, "own": own, "forged": forged,
              "history": history, "anchor": anchor, "added": added, "removed": removed, "stamps": stamps,
              "older": older, "empty": empty, "dead": dead, "partly": partly, "sent": sent, "plain": plain,
              "many": many, "limit": limit}

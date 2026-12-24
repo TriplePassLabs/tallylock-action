@@ -137,7 +137,7 @@ class Project:
         run = runs.setdefault(str(run_id), {})
         if github:
             run.update(event=github["GITHUB_EVENT_NAME"], head_branch=github["GITHUB_REF_NAME"],
-                       head_sha=github["GITHUB_SHA"])
+                       head_sha=github["GITHUB_SHA"], run_attempt=int(github["GITHUB_RUN_ATTEMPT"]))
         run.update(values)
         self.keep("runs.json", runs)
 
@@ -171,9 +171,7 @@ class Project:
             data = out.getvalue()
         items, run = self.kept("artifacts.json", []), self.kept("runs.json", {})[str(run_id)]
         # On GitHub a newer artifact can have a lower ID. Here it always has.
-        self.published += 1
-        number = 50000 - self.published
-        made = f"2026-12-01T{self.published // 3600:02d}:{self.published // 60 % 60:02d}:{self.published % 60:02d}Z"
+        made, number = self.clock(), 50000 - self.published
         (self.gh/"zips").mkdir(exist_ok=True)
         (self.gh/"zips"/str(number)).write_bytes(data)
         items.append({"id": number, "run": int(run_id), "name": f"tallylock-{name}", "size_in_bytes": len(data),
@@ -182,6 +180,29 @@ class Project:
                           "id": int(run_id), "repository_id": 1, "head_repository_id": run.get("repository", 1),
                           "head_branch": run["head_branch"], "head_sha": run["head_sha"], **(record or {})}, **values})
         self.keep("artifacts.json", items)
+
+    def clock(self):
+        """The time of the next thing that GitHub stores, one second later each time."""
+        self.published += 1
+        return f"2026-12-01T{self.published // 3600:02d}:{self.published // 60 % 60:02d}:{self.published % 60:02d}Z"
+
+    def not_yet(self, run_id, asked=0):
+        """GitHub before this run has ended. With asked it is going, and ends when somebody has asked for it that often.
+        Else GitHub does not list it yet, and it ends with a call of what comes back."""
+        items, runs = self.kept("artifacts.json", []), self.kept("runs.json", {})
+        self.keep("artifacts.json", [item for item in items if item["run"] != run_id])
+        if asked:
+            self.keep("runs.json", {**runs, str(run_id): {**runs[str(run_id)], "status": "in_progress"}})
+            self.keep("later.json", {"path": f"actions/runs/{run_id}", "asked": asked, "runs": runs,
+                                     "artifacts": items})
+        else:
+            self.forget(run_id)
+
+        def ends():
+            self.run_record(run_id, **runs[str(run_id)])
+            self.keep("artifacts.json", [*self.kept("artifacts.json", []), *(
+                {**item, "created_at": self.clock()} for item in items if item["run"] == run_id)])
+        return ends
 
     def release(self, tag, run_id):
         """A published release with the files that the check of a run left, whatever that check said."""

@@ -279,6 +279,7 @@ runs:
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check install
     - name: Resolve the baseline
+      id: baseline
       shell: bash
       env:
         TL_NAME: ${{ inputs.name }}
@@ -322,6 +323,15 @@ runs:
       run: |
         set -euo pipefail
         bash "$GITHUB_ACTION_PATH/scripts/run.sh" check verify
+    - name: Look again for the run of the base branch that was still going
+      if: steps.baseline.outputs.again == 'true'
+      shell: bash
+      env:
+        TL_NAME: ${{ inputs.name }}
+        TL_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/scripts/run.sh" check look
     - name: Compare with the baseline
       shell: bash
       env:

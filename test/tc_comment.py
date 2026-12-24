@@ -2,7 +2,9 @@
 
 Usage: python3 test/tc_comment.py [WORK_DIR]
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import subprocess
 import sys
 import textwrap
 import types
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -428,7 +431,7 @@ def review(report, venv):
     project.commit("not recorded", edit=lambda: run_eval.write_text(f"{run_eval.read_text()}\n"))
     topic = project.pull(fail=[])
     result, line, body = shown(topic, 521)
-    old = f"against the baseline at {worse[:8]}, which had itself got worse, 1 commit older than the base"
+    old = "`main` itself got worse earlier, and it was compared with an older run of `main`"
     since = "and the test itself may have changed since then"
     report.check("better than a weak push says so in the first line, and the gate's own table stays as it is",
                  line == f"### TallyLock: better, so this check is green, but {old}, {since}" and "| better |" in body,
@@ -731,7 +734,8 @@ def disagree(report, venv):
     check, done, line, body = told(543)
     report.check("when main is recorded again, the drop shows", check.code == 3 and check.outputs["reasons"]
                  == "claim_worse" and line
-                 == f"### TallyLock: worse, so this check is red, against the baseline at {tip[:8]}, started by hand"
+                 == "### TallyLock: worse, so this check is red, and it was compared with a run of `main` that was "
+                    "started by hand"
                  and "The baseline is from attempt 2 of run 540, started by hand." in body
                  and "- The baseline is from attempt 2 of run 540, started by hand.\n" in check.summary,
                  f"{check!r} {done!r} {check.summary} {body}")
@@ -1337,7 +1341,7 @@ def tools(report, venv):
     report.check("promptfoo: and on main: its run is red, and the next pull request takes the run before it", first.code
                  == 3 and "- Blocked: `mostly_errors`. 50 of 50 candidate results are errors" in first.summary
                  and result.code == 0 and body.startswith("### TallyLock: no clear change, so this check is green, but "
-                                                          "with a baseline 1 commit older than the base\n")
+                                                          "it was compared with an older run of `main`\n")
                  and "\n\nMore than half of the results were errors or missing in [the check of `main` at " in body,
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
@@ -1449,9 +1453,12 @@ def first_lines(report, action):
     broke = ("better overall, but 1 case broke", "no clear change overall, but 12 cases now always need a human",
              "better overall, but 1 case has no result", "no clear change overall, but 2 cases have no result",
              "no clear change overall, but 1 case gave only errors or no result")
-    worse = ("worse", "worse than the anchor", "the cost is not known")
-    others = ("it may be worse", "it may be worse than the anchor", "not enough runs", "not compared",
+    worse = ("worse", "worse than release `v1.0.1`", "the cost is not known", "worse than the older release",
+             "worse than the anchor")
+    others = ("it may be worse", "it may be worse than release `v1.0.1`", "not enough runs", "not compared",
               "the runs disagree with each other", "the baseline runs disagree with each other",
+              "the runs of release `v1.0.1` disagree with each other", "it may be worse than the older release",
+              "the runs of the older release disagree with each other", "it may be worse than the anchor",
               "the anchor runs disagree with each other")
 
     def shown(text, verdict, result):
@@ -1477,18 +1484,40 @@ def first_lines(report, action):
                              and action.shown_safely(text, "release"), str(found))
             heading = action.HEADING.match(f"## TallyLock release check: passed, {word}.")
             report.check(f"and so is the summary's: {word}", heading and heading.group(2) == word, str(heading))
+    # What the gate says last: that new cases are not in the lock. A red check has its own words for that further down.
+    for line, green, red in (
+            ("no clear change, so the check passes, but 2 new cases are not in the lock",
+             "so this check is green, but 2 new cases are not in the lock", "but this check is red"),
+            ("better, so the check passes, but still worse than release `v1.0.1`, as `main` already was, and 1 new "
+             "case is not in the lock", "so this check is green, but still worse than release `v1.0.1`, as `main` "
+             "already was, and 1 new case is not in the lock", "but this check is red"),
+            ("no clear change overall, but 12 cases broke, and the check passes, and still worse than release "
+             "`v1.1.1`, as `main` already was, and 2 new cases are not in the lock",
+             "and this check is green, and still worse than release `v1.1.1`, as `main` already was, and 2 new cases "
+             "are not in the lock",
+             "and this check is red"),
+            ("not compared, but the check passes, and 3 new cases are not in the lock",
+             "but this check is green, and 3 new cases are not in the lock", "but this check is red")):
+        text = f"### TallyLock: {line}\n\nThe text.\n"
+        found = [shown(text, "pass", result)[1] for result in ("success", "failure")]
+        report.check(f"what the gate says last stays last: {line}", found == [green, red]
+                     and action.shown_safely(text, "release"), str(found))
     # COMMENT.md is the page that every comment links to.
     page = document("COMMENT.md")
     red = page.split("\nThe check is red:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
     green = page.split("\nThe check is green:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
-    reds = [*worse, others[0], *others[2:4], "no answer", "no results from any of the 5 runs",
+    reds = [*worse[:3], others[0], *others[2:4], "no answer",
+            "this check is green, but its comparison cannot be shown here", "no results from any of the 5 runs",
             "only 2 of the 5 runs gave results", "most results are errors (48 of 80)", "`main` has no usable results"]
     greens = [*good[:3], *others[4:6], "nothing to compare with yet"]
     parts = ["this pull request changes the check itself", "this pull request may change the test itself",
-             "the test itself may have changed since the baseline", *(doubt[2:] for doubt in action.DOUBTS.values()),
-             "started by hand", "commits older than the base",
+             "the test itself may have changed since the baseline", "`main` itself got worse earlier",
+             "it was compared with an older run of `main`",
+             "it was compared with a run of `main` that was started by hand",
+             "whose own comparison gave no clear answer", "commits older than the base", "no older one to compare it",
              "but this check is red for another reason", "but this check is green", "looser than the default",
-             "exit code 3", "the anchor runs", "than the anchor", "a real rise", "cases broke", "no file matches",
+             "exit code 3", "the runs of release `v1.0.1`", "than the anchor", "a real rise", "cases broke",
+             "are not in the lock", "but its comparison cannot be shown here", "no file matches",
              "of the input check-files", "which the check's command names: look at that change", "`github-actions`",
              "days before the new ones", "that runs this check records a newer baseline", "github's label \"bot\"",
              "every case ended in an error", "no case passed or failed", "\"5 runs before\"",
@@ -1610,8 +1639,8 @@ def whole_comment(report, action, state, data):
     report.check("the gate knows whether its answer is the reason, and its word stays", found
                  == "### TallyLock: the runs disagree with each other, but this check is red for another reason", found)
     found = shown(baseline={**at, "behind": 1})[2].splitlines()[0]
-    report.check("what limits a red answer is no objection to it", found
-                 == "### TallyLock: worse, so this check is red, with a baseline 1 commit older than the base", found)
+    report.check("what limits a red answer is no objection to it", found == "### TallyLock: worse, so this check is "
+                 "red, and it was compared with an older run of `main`", found)
     found = shown(text="### TallyLock: {}\n\nThe pass rate fell.\n")[2]
     own = "<details><summary>More: the commits, the baseline and the options</summary>"
     wanted = RED.replace("- `a`\n\n", "").replace("5 runs before and 5 now.\n\n", "").replace(
@@ -1622,8 +1651,8 @@ def whole_comment(report, action, state, data):
     files = {"test": [["evals/b.py", False], ["evals/run_eval.py", True]], "named": [["c.py", False], ["p.txt", True]]}
     found = shown("no clear change, so the check passes", loose, "success", verdict="pass", **files, made_in=3,
                   notes=["anchor_left_out", "no_score"], baseline={**at, "attempt": 2, "behind": 1})[2]
-    wanted = GREEN.format(limits="and it was compared with the baseline at cccccccc, started by hand, 1 commit older "
-                          "than the base", facts=(
+    wanted = GREEN.replace("started by hand. {facts}", "started by hand, 1 commit older than the base. {facts}").format(
+        limits="and it was compared with an older run of `main` that was started by hand", facts=(
         "The receipt is from attempt 3 of this run. Options that are not the default: `require-timestamp: false`, "
         "`on-unclear: block`."), **action.NOTES) + END.format(
             f"{CODE} This pull request changes `p.txt`, which the check's command names: look at that change. `c.py` "
@@ -1759,7 +1788,8 @@ def whole_comment(report, action, state, data):
                      == f"### TallyLock: {first}\n\n{said}\n\n{END.format('')}", found)
     for text, verdict, result, said in (
             ("better, so the check passes", "pass", "failure", "GitHub says that the check job ended as failure, and "
-             "this comparison does not show why. See the job's log and summary."),
+             "this comparison does not show why. Open [the log of this check](https://github.com/owner/demo/actions/"
+             "runs/500/attempts/1)."),
             ("worse, so the check fails", "blocked", "success", "The check job passed, but the same comparison, made "
              "again outside the job that ran this pull request's code, does not. Find out why before you merge.")):
         found = shown(text, result=result, verdict=verdict)
@@ -1844,6 +1874,361 @@ def no_numbers(report, action, state):
         report.check(f"an old baseline, {kind}, {name}: the summary says how to get a newer one", f"\n\nOld. {way}\n"
                      in text, text)
     for key, value in (("GITHUB_EVENT_NAME", event), ("GITHUB_STEP_SUMMARY", usual)):
+        os.environ.pop(key)
+        if value is not None:
+            os.environ[key] = value
+
+
+def last_look(report, action):
+    """The check looks for its baseline again after its runs. It waits for a run of the base branch only when that run
+    began by itself, is the first attempt, and can still leave a receipt file."""
+    names = ("Runs", "find_baseline", "api_or_missing", "content_at", "workflow_path", "time")
+    real, base = {name: getattr(action, name) for name in names}, "a" * 40
+    run, at = {"id": 7, "event": "push", "run_attempt": 1, "status": "in_progress", "head_sha": base}, {
+        "candidate": "c" * 40, "base": base, "pull": {"base_ref": "refs/heads/main"}, "inputs": {"name": "release"}}
+
+    def look(found, states=(), event="pull_request", text=STEPS, error=None, **more):
+        """(waits, looks, what the summary gets to know, the log) when the search finds these commits one after the
+        other, and GitHub says these states of the run one after the other."""
+        waits, looks, later, states, found = [], [], {}, list(states), list(found)
+
+        class Runs:
+            def __init__(self, *_):
+                self.answers = {}
+
+            def pages(self, *_):
+                return [[{**run, **more}] * bool(states or more)]
+
+            def unfinished(self, item):
+                return real["Runs"].unfinished(self, item)
+
+            def artifacts(self, item):
+                return item.get("made", [])
+
+        def search(*_, **__):
+            looks.append(1)
+            if error:
+                raise action.Stop(*error)
+            return {"commit": found.pop(0) if found else None}
+
+        def asked(where, *_, **__):
+            state = states.pop(0) if len(states) > 1 else states[0]
+            return state and {**run, **(state if isinstance(state, dict) else {"status": state})}
+        action.Runs, action.find_baseline, action.api_or_missing = Runs, search, asked
+        action.content_at, action.workflow_path = lambda *_: text and text.encode(), lambda: "x.yml"
+        action.time = types.SimpleNamespace(sleep=waits.append)
+        before, os.environ["GITHUB_EVENT_NAME"] = os.environ.get("GITHUB_EVENT_NAME"), event
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                action.check_look(types.SimpleNamespace(load=lambda: at, update=later.update))
+        except action.Stop as stop:
+            return stop.reason
+        finally:
+            os.environ.pop("GITHUB_EVENT_NAME")
+            if before is not None:
+                os.environ["GITHUB_EVENT_NAME"] = before
+        return waits, len(looks), later, out.getvalue()
+    old, going = "b" * 40, "in_progress"
+    start = ("The run of the base branch at aaaaaaaa has not ended. This check waits for its receipt file, for 3 "
+             "minutes at most.\n")
+    over, late = "The wait is over.\n", "It is not there yet, so this check goes on without it.\n"
+    sent, stays = [{"id": 9}], "The baseline that was found before stays: No answer.\n"
+    for what, wanted, args in (
+            ("it ends in the third pause", ([15] * 3, 2, {}, start + over),
+             ([old, base], [going, "queued", "completed"])),
+            ("its receipt file comes first", ([15] * 2, 2, {}, start + over), ([old, base], [going, {"made": sent}])),
+            ("it never ends", ([15] * 11, 2, {"later": ["going", base, 7]}, start + late), ([old, old], [going])),
+            ("its receipt file comes at the last moment", ([15] * 11, 2, {}, start + late), ([old, base], [going])),
+            ("somebody deletes it", ([15], 2, {}, start + over), ([None, old], [None])),
+            ("it gave results by now", ([], 1, {}, ""), ([base], [going])),
+            ("no run of that commit is there", ([], 1, {}, ""), ([old], []))):
+        found = look(*args)
+        report.check(f"the last look: {what}", found == wanted, str(found))
+    for what, more in (("a merge queue", {"event": "merge_group"}), ("a run by hand", {"event_": "workflow_dispatch"}),
+                       ("a second attempt", {"run_attempt": 2}),
+                       ("a run that waits for an approval", {"status": "waiting"}),
+                       ("a run that has its artifact", {"made": sent}), ("a workflow without this check", {
+                           "text": "on: push\njobs:\n  test:\n    steps:\n      - run: make test\n"}),
+                       ("no workflow file at that commit", {"text": None})):
+        by_hand = {"event": "workflow_dispatch"} if more.pop("event_", None) else {}
+        kept, run = run, {**run, **by_hand}
+        found = look([old], [going], **more)
+        run = kept
+        report.check(f"the last look does not wait for {what}", found == ([], 1, {}, ""), str(found))
+    found = [look([old], [going], error=error) for error in ((5, None, "No answer."), (3, "baseline_refused", ""))]
+    report.check("when GitHub does not answer, the baseline from before stays, and a refused one blocks", found == [
+        ([], 1, {}, stays), "baseline_refused"], str(found))
+    for name, value in real.items():
+        setattr(action, name, value)
+
+
+def base_words(report, action, state, data):
+    """What the comment says about the base branch: that it got worse or gives no results, that a later run of it
+    counts, and that the check was compared with something else. Each once, where a person needs it."""
+    page = "https://github.com/owner/demo"
+    at = {"kind": "branch", "branch": "main", "run": 110, "attempt": 1, "event": "push", "commit": "c" * 40,
+          "state": "fine", "against": "b" * 40, "behind": 0, "direct": True}
+    data = {**data, "baseline": at, "base": "a" * 40, "anchor": None, "changed": [], "test": [], "named": [],
+            "lost": [], "earlier": [], "steps": [],
+            "pull": {"head": "9" * 40, "base_ref": "refs/heads/main", "fork": False}}
+
+    def shown(line, result, verdict=None, text=GATE_TEXT, fork=False, **more):
+        """(the paragraphs above the fold, those in it) of the comment for this first line of the gate."""
+        state.path("comment.md").write_text(text.replace("{}", line))
+        inputs = {**data["inputs"], "raw": {**action.POLICY_INPUTS, "baseline": "branch"}, "check_result": result}
+        values = {"verdict": verdict or ("pass" if "passes" in line else "blocked"), "inputs": inputs, **more}
+        body = action.answer_text(state, {**data, **values, "pull": {**data["pull"], "fork": fork}})[2]
+        above, _, rest = body.partition("<details>")
+        return above.strip().split("\n\n"), rest.partition("</details>")[0].strip().split("\n\n")
+    red, green, none = ("worse, so the check fails", "failure"), ("no clear change, so the check passes", "success"), (
+        "no results from any of the 5 runs, so the check fails", "failure")
+    unknown = ("the runs disagree with each other, so the check fails", "failure")
+    # The base branch got worse.
+    worse = {**at, "state": "worse", "broke": ["refund-time"], "more": 0}
+    said = f"`main` got worse with [cccccccc]({page}/commit/{'c' * 40}): `refund-time` broke there."
+    for what, (line, result), above, first in (
+            ("a green one", green, True, "no clear change, so this check is green, but `main` itself got worse "
+             "earlier"),
+            ("a red one", unknown, True, "the runs disagree with each other, so this check is red, and `main` itself "
+             "got worse earlier"),
+            ("one that is worse than that", red, False, "worse, so this check is red")):
+        top, fold = shown(line, result, baseline=worse)
+        report.check(f"main got worse: {what} says since when {'under the first line' if above else 'in the fold'}",
+                     top[0] == f"### TallyLock: {first}" and (top[1] == said, said in fold) == (above, not above),
+                     str((top, fold)))
+    # A later run of it counts.
+    run = f"{page}/actions/runs/120"
+    ended = (f"[The check of `main` at dddddddd]({run}) ended after this check had looked for its baseline. {{}}")
+    going = (f"[The check of `main` at dddddddd]({run}) had not ended when this comment was written. When it has ended "
+             "with results, {}")
+    newest = (f"To be compared with [the newest `main`]({run}), bring your branch up to date (merge `main` into it). "
+              "Running this check again is not enough.")
+    fork = "ush a new commit, or ask somebody with write access to run this check again."
+    for what, wanted, theirs in (
+            ("ended", ended.format("Run this check again to be compared with it."), ended.format(f"P{fork}")),
+            ("going", going.format("run this check again to be compared with it."), going.format(f"p{fork}")),
+            ("newest", newest, newest)):
+        later = {"later": [what, "d" * 40, 120]}
+        for case, (line, result), above, more, sentence in (
+                ("a red check", red, True, {}, wanted), ("a green one", green, False, {}, wanted),
+                ("a red one from a fork", red, True, {"fork": True}, theirs)):
+            top, fold = shown(line, result, **more, **later)
+            report.check(f"a later run of main, {what}: {case} says it {'above' if above else 'in the fold'}",
+                         (top.count(sentence), fold.count(sentence)) == (above, not above), str((top, fold)))
+    # Another lock: the gate's own line is enough when it is said what to do.
+    lock = GATE_TEXT.replace("The pass rate fell.", "- Fails the check: The lock changed since the baseline (its "
+                             "name), so nothing was compared.")
+    old = f"- Fails the check: {action.SENTENCES['baseline_old_lock']}"
+    for later, count in ((["ended", "d" * 40, 120], 0), (None, 1)):
+        top, fold = shown("not compared, so the check fails", "failure", text=lock, blocks=["baseline_old_lock"],
+                          later=later)
+        report.check(f"an old lock on main, with {later}: the long sentence stands {count} times", top.count(old)
+                     == count and sum(line.startswith("- Fails the check: The lock changed") for line in top) == 1,
+                     str(top))
+    # Neither main nor this pull request gives results.
+    empty = {"commit": "a" * 40, "run": 120, "attempt": 1, "behind": 0, "empty": "no_results", "completed": 0,
+             "runs": 5}
+    dead = {**at, "commit": "b" * 40, "behind": 1, "without_results": empty}
+    text = ("### TallyLock: {}\n\nIn 5 of 5 runs, the results file was missing.\n\nNext: open the log of this check. "
+            "It says for each run what was wrong.\n\nThe rest.\n")
+    start = (f"[The check of `main` at aaaaaaaa]({run}) gave no results either, so the cause may not be in this pull "
+             "request.")
+    end = ("your branch up to date (merge `main` into it). Running this check again would only test the old `main` "
+           "again.")
+    broken = f"{start} If `main` is broken, it has to be repaired first. Then bring {end}"
+    for what, more, wanted in (
+            ("nothing newer", {}, broken), ("a run that is going", {"later": ["going", "a" * 40, 120]}, broken),
+            ("a newer one", {"later": ["newest", "d" * 40, 121]},
+             f"{start} A newer check of `main` has results: bring {end}"),
+            ("too few results there", {"baseline": {**dead, "without_results": {**empty, "empty": "few_results"}}},
+             broken.replace("gave no results", "gave no usable results")),
+            ("another commit", {"baseline": {**dead, "without_results": {**empty, "commit": "e" * 40}}}, None)):
+        top, fold = shown(*none, text=text, **{"baseline": dead, "blocks": ["no_results"], **more})
+        found = [line for line in top if "either, so the cause" in line]
+        report.check(f"no results here and on main, with {what}: said right before the next step", found == [
+            wanted] * bool(wanted) and (not wanted or top[2] == wanted and top[3].startswith("Next: open [the log"))
+            and not any("To be compared with" in line or "had not ended" in line for line in top + fold),
+                     str((top, fold)))
+    # The check was compared with something else.
+    log = f"[the log of this check]({page}/actions/runs/500/attempts/1)"
+    other = f"The check's own report names [another run of `main`]({page}/actions/runs/7) as its baseline."
+    for named, sentence in (
+            (None, None), ([7, True], other), ([7, False], "The check's own report names another baseline."),
+            ([None, False], "The check's own report says that it had no baseline.")):
+        top, _ = shown(green[0], "failure", other=named)
+        why = "GitHub says that the check job ended as failure"
+        report.check(f"red, and nothing here says why, with another baseline {named}", top[1] == (
+            f"{why}, and this comparison does not show why. Open {log}." if not named else
+            f"{why}. {sentence} Run this check again."), str(top))
+        top, _ = shown(red[0], "success", other=named)
+        why = ("The check job passed, but the same comparison, made again outside the job that ran this pull request's "
+               "code, does not. ")
+        report.check(f"green, and worse here, with another baseline {named}", top[1] == why + (
+            f"{sentence} Run this check again." if named else "Find out why before you merge."), str(top))
+    # The receipt file that it was compared with is gone.
+    missing = {"kind": "branch_missing", "branch": "main", "base": "a" * 40, "reason": "baseline_gone"}
+    for result, colour in (("success", "is green"), ("failure", "is red"), ("cancelled", "was cancelled")):
+        for named, link in (([7, True], f"[The run of `main`]({page}/actions/runs/7)"),
+                            ([7, False], "The run of `main`")):
+            top, fold = shown("nothing to compare with yet, so the check passes", result, "blocked", baseline=missing,
+                              blocks=["baseline_gone"], other=named)
+            report.check(f"the receipt file of main is gone, and the check {colour}, {named}", top[:2] == [
+                f"### TallyLock: this check {colour}, but its comparison cannot be shown here",
+                f"{link} that this check was compared with has no receipt file any more. Run this check again."]
+                and "Fails the check" not in str(top + fold) and "does not. " not in str(top), str((top, fold)))
+
+
+def two_times(report, action):
+    """The check looks for its baseline, and minutes later the comment job does. A run of the base branch can end in
+    between. "a:good+30 b:good-900": GitHub stored the artifact of the run at a 30 seconds after that of this run's
+    check, and the one at b 15 minutes before it. This run began 10 minutes before that time. 9 is a commit of the base
+    branch that came after a, the one that the change is tested on top of. h: a run by hand. 2 behind a word: the second
+    attempt. ~ a run that is going, ? one that waits for an approval, - one that ended without an artifact."""
+    real = {name: getattr(action, name) for name in (
+        "api_or_missing", "git", "read_baseline", "content_at", "commit_of", "workflow_path", "artifact_receipt",
+        "said_baseline", "fetch_commits")}
+    download, runs, asked, own = action.Runs.download, [], [], {"began": [-600], "stored": 0}
+
+    def at(seconds):
+        return (datetime(2026, 12, 24, 8) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def api(where, *_, **__):
+        asked.append(where)
+        parts, _, query = where.partition("?")
+        wanted = dict(item.split("=") for item in query.split("&")) if query else {}
+        if parts.endswith("/runs"):
+            found = [run for run in runs if run["event"] == wanted["event"]
+                     and wanted.get("head_sha") in (None, run["head_sha"])]
+            return {"workflow_runs": found if wanted["page"] == "1" else []}
+        if parts == "actions/runs/900/artifacts":
+            return {"artifacts": [{"id": 1, "name": "tallylock-release", "created_at": at(own["stored"]),
+                                   "workflow_run": {"id": 900}}] if own["stored"] is not None else []}
+        if parts.endswith("/artifacts"):
+            run = next((run for run in runs if run["id"] == int(parts.split("/")[2])), {"stored": None})
+            return {"artifacts": [{
+                "id": run["id"], "name": "tallylock-release", "expired": run["word"] == "gone",
+                "created_at": at(run["stored"]), "workflow_run": {**run, "repository_id": 1, "head_repository_id": 1}}
+                ] if run["stored"] is not None else []}
+        if "/attempts/" in parts:
+            return {"run_started_at": at(own["began"][int(parts.split("/")[-1]) - 1])}
+        number = int(parts.split("/")[-1])
+        return {"workflow_id": 77, "repository": {"id": 1}} if number == 900 else {
+            **runs[0], "id": 6, "event": "pull_request"} if number == 6 else next(
+                (run for run in runs if run["id"] == number), None)
+
+    def read(_1, _2, _3, _4, _5, run, _6):
+        if run["word"] == "refused":
+            raise action.refused_baseline()
+        return {"kind": "branch", "branch": "main", "commit": run["head_sha"], "run": run["id"],
+                "attempt": run["run_attempt"], "event": run["event"], "completed": 0, "runs": 5,
+                "state": "worse" if run["word"] == "worse" else "fine",
+                "empty": {"dead": "no_results"}.get(run["word"])}
+
+    def look(case, said):
+        """The baseline of the comment, whether the report named another one, and the later run."""
+        runs.clear(), asked.clear()
+        for token in case.split():
+            where, word, attempt, stored = re.fullmatch(r"(h?[9a-f]):([a-z]*|[-~?])(2?)([+-][0-9]+)?", token).groups()
+            runs.append({"id": 100 - len(runs), "head_sha": where[-1] * 40, "head_branch": "main", "workflow_id": 77,
+                         "event": "workflow_dispatch" if where[0] == "h" and len(where) > 1 else "push",
+                         "head_repository": {"id": 1}, "word": word, "name": where, "run_attempt": int(attempt or 1),
+                         "status": {"~": "in_progress", "?": "waiting"}.get(word, "completed"),
+                         "stored": int(stored) if stored else None})
+        names = {run["name"]: (run["id"], 1) for run in runs}
+        action.said_baseline = lambda _: {"none": (None, None), "nothing": None, "x": (5, 1), "y": (6, 1)}.get(
+            said, names.get(said))
+        try:
+            found, more = action.as_checked(None, {"name": "release"}, "", "", types.SimpleNamespace(
+                cwd=None, checkout=True, ancestor=lambda one, _: one[0] != "9"), "a" * 40,
+                "refs/heads/main")
+        except action.Stop as stop:
+            return stop.reason
+        known = {run["id"]: run["name"] for run in runs}
+        return ", ".join([known[found["run"]] if found["kind"] == "branch" else str(found["reason"]),
+                          *(f"{words} {found[key]['commit'][0]}" for key, words in (
+                              ("without_results", "empty"), ("without_file", "bare")) if found.get(key)),
+                          *(["other {}{}".format(known.get(more["other"][0], more["other"][0]), "" if more["other"][1]
+                                                 else "?")] if more["other"] else []),
+                          *([f"{more['later'][0]} {known[more['later'][2]]}"] if more.get("later") else [])])
+    action.api_or_missing, action.read_baseline, action.Runs.download = api, read, lambda _, artifact: b"zip"
+    action.git = lambda *words, **_: "\n".join(letter * 40 for letter in "9abcdef"["9abcdef".index(words[2][0]):])
+    action.workflow_path, action.content_at = lambda: ".github/workflows/tallylock.yml", lambda *_, **__: STEPS.encode()
+    action.artifact_receipt, action.fetch_commits = lambda *_: "a receipt file", lambda *_: asked.append("fetch")
+    action.commit_of = lambda *_, **__: runs[0]["head_sha"] if runs[0]["name"] == "9" else "a" * 40
+    ours = {"GITHUB_RUN_ID": "900", "GITHUB_RUN_ATTEMPT": "1"}
+    before = {key: os.environ.get(key) for key in ours}
+    os.environ.update(ours)
+    for case, said, wanted in (
+            # Stored after the check's own artifact: the check cannot have had it, whatever its report says.
+            ("a:good+30 b:good-900", "b", "b, ended a"), ("a:good+30 b:good-900", "nothing", "b, ended a"),
+            ("a:good+0 b:good-900", "b", "b, ended a"), ("a:good+30 b:good-900", "a", "b, other a, ended a"),
+            ("a:good+30", "none", "branch_baseline_not_found, ended a"),
+            ("a:good+60 b:good+30 c:good-900", "c", "c, ended a"),
+            ("a:- b:good+30 c:good-900", "c", "c, bare a, ended b"),
+            # Stored in the two minutes before: the check may have had it or not, and its report says which.
+            ("a:good-30 b:good-900", "b", "b, ended a"), ("a:good-30 b:good-900", "a", "a"),
+            ("a:good-120 b:good-900", "b", "b, ended a"), ("a:good-30", "none", "branch_baseline_not_found, ended a"),
+            ("a:good-30 b:good-60 c:good-900", "c", "c, ended a"),
+            ("a:good-30 b:good-60 c:good-900", "b", "b, ended a"),
+            ("a:good-30 b:good-60 c:good-900", "a", "a"), ("a:good+30 b:good-60 c:good-900", "c", "c, ended a"),
+            # A report that nobody can read, or that names what the search never finds, chooses nothing.
+            ("a:good-30 b:good-900", "nothing", "a"), ("a:good-30 b:good-60 c:good-900", "none", "a, other None?"),
+            # Stored earlier: the check has had it, however long its eval took and whatever its report says.
+            ("a:good-121 b:good-900", "b", "a, other b"), ("a:good-121 b:good-900", "none", "a, other None?"),
+            ("a:good-121 b:good-900", "a", "a"), ("a:good-30 b:good-300 c:good-900", "c", "a, other c"),
+            # At the very commit that the change is tested on top of, the first look may have been the last one.
+            ("a:worse-900 ha:good-300", "a", "a, ended ha"), ("a:worse-900 ha:good-300", "ha", "ha"),
+            ("a:worse-900 ha:good-300", "nothing", "ha"), ("a:worse-900 ha:good-700", "a", "ha, other a"),
+            ("a:worse-900 ha:good-600", "a", "a, ended ha"), ("ha:good-300 b:good-900", "b", "ha, other b"),
+            # Another commit is no later result, and neither is a run without one.
+            ("a:refused+30 b:good-900", "b", "b"), ("a:refused-30 b:good-900", "b", "b"),
+            ("a:refused-30 b:good-900", "nothing", "baseline_refused"),
+            ("a:refused-300 b:good-900", "b", "baseline_refused"), ("a:dead+30 b:good-900", "b", "b"),
+            ("a:dead-30 b:good-900", "b", "b, empty a"),
+            # The receipt that the check had is gone: deleted, expired or made again. No other one takes its place.
+            ("a:- b:good-900", "a", "baseline_gone, other a"), ("a:gone-300 b:good-900", "a", "baseline_gone, other a"),
+            ("a:good2-30 b:good-900", "a", "baseline_gone, other a"),
+            ("a:good2+30 b:good-900", "a", "baseline_gone, other a"),
+            ("a:good-300", "x", "baseline_gone, other 5?"),
+            # A number that is no run of this workflow on the base branch chooses nothing, and gets no link.
+            ("a:good-300", "y", "a, other 6?"), ("a:good-30 b:good-900", "y", "a, other 6?"),
+            # The run of that commit has not ended, or nobody knows when it will.
+            ("a:~ b:good-900", "b", "b, going a"), ("a:~", "none", "branch_baseline_not_found, going a"),
+            ("a:? b:good-900", "b", "b"), ("a:~2 b:good-900", "b", "b"), ("ha:~ b:good-900", "b", "b"),
+            ("a:~ ha:good-300 b:good-900", "ha", "ha"), ("a:~ b:good-30 c:good-900", "c", "c, ended b"),
+            # The base branch went on. That helps when the baseline is an old one, is worse or is missing.
+            ("9:good-60 b:good-900", "b", "b, newest 9"), ("9:good+60 a:worse-900", "a", "a, newest 9"),
+            ("9:good-60 a:dead-900", "none", "branch_without_results, empty a, newest 9"),
+            ("9:worse-60 b:good-900", "b", "b, newest 9"),
+            ("9:dead-60 b:good-900", "b", "b"), ("9:~ b:good-900", "b", "b"),
+            ("9:good-60 a:good-900", "a", "a"), ("9:good-60 a:good+30 b:good-900", "b", "b, newest 9"),
+            ("9:good-60 a:~ b:good-900", "b", "b, newest 9"), ("9:dead-60 a:good+30 b:good-900", "b", "b, ended a"),
+            ("9:dead-60 a:~ b:good-900", "b", "b, going a"),
+            ("9:good-60 a:~", "none", "branch_baseline_not_found, newest 9")):
+        found = look(case, said)
+        report.check(f"with the runs {case} and a check that names {said} the comment has {wanted}",
+                     found == wanted, found)
+    # One look is enough when nothing was stored since, and a good baseline of that very commit needs no second one.
+    look("a:good-900 b:good-900", "a")
+    report.check("nothing is asked for twice", len(set(asked)) == len(asked) == 6 and "fetch" not in asked, str(asked))
+    # The comment job alone runs again, days later: the artifact is that of the first attempt.
+    own["began"], os.environ["GITHUB_RUN_ATTEMPT"] = [-600, 90000], "2"
+    seen = [look("a:good+80000 b:good-900", "b"), look("a:worse-900 ha:good-300", "a")]
+    # The check ran again too: what the first attempt could not see, it had.
+    own["stored"] = 90600
+    seen += [look("a:good+80000 b:good-900", "a"), look("a:good+80000 b:good-900", "b"),
+             look("a:good+90590 b:good-900", "b"), look("a:worse-900 ha:good+80000", "a"),
+             look("a:worse-900 ha:good+90300", "a")]
+    report.check("the times are those of the attempt that made the artifact", seen == [
+        "b, ended a", "a, ended ha", "a", "a, other b", "b, ended a", "ha, other a", "a, ended ha"], str(seen))
+    own["stored"] = None
+    report.check("without an artifact of this check there is one time only: now", look(
+        "a:good+300 b:good-900", "b") == "a")
+    action.Runs.download = download
+    for name, value in real.items():
+        setattr(action, name, value)
+    for key, value in before.items():
         os.environ.pop(key)
         if value is not None:
             os.environ[key] = value
@@ -1968,8 +2353,13 @@ def base_walk(report, action):
     page = "https://github.com/owner/demo/actions/runs/100"
     end = (f" [The run of `main` at aaaaaaaa]({page}), a newer commit, has finished, but GitHub holds no receipt file "
            "of it.")
-    for more, said in (({}, "run 98, started by a push."), ({"attempt": 3}, "attempt 3 of run 98, started by hand."),
-                       ({"event": "schedule", "without_file": bare}, f"run 98, started by the schedule.{end}")):
+    old, alone = ", 2 commits older than the base", " There was no older one to compare it with."
+    for more, said in (({}, f"run 98, started by a push{old}."), ({"behind": 0}, "run 98, started by a push."),
+                       ({"attempt": 3}, f"attempt 3 of run 98, started by hand{old}."),
+                       ({"event": "schedule", "without_file": bare}, f"run 98, started by the schedule{old}.{end}"),
+                       ({"state": "unknown", "behind": 1}, "run 98, started by a push, 1 commit older than the base."
+                        f"{alone}"), ({"state": "unknown", "against": "d" * 40, "behind": 0}, "run 98, started by a "
+                                                                                              "push.")):
         found = action.baseline_run({**main, **more})
         report.check(f"the baseline's run in words: {said}", found == f"The baseline is from {said}", found)
     empty = {"without_results": {"commit": "a" * 40, "run": 100, "attempt": 2, "behind": 0, "empty": "no_results",
@@ -2480,7 +2870,7 @@ def no_results(report, action, state, data):
                      and action.shown_safely(text, "release"), f"{found[0]}\n{both[0]}")
         heading = action.HEADING.match(f"## TallyLock release check: blocked, {word}.")
         line = heading and action.headline("T", heading.group(2), {**looks, "baseline": main}, False)
-        report.check(f"and so is the summary's: {word!r}", line == "T", str(line))
+        report.check(f"and so is the summary's: {word!r}", line == ("T", ""), str(line))
     # The first check of a repository.
     green = ["### TallyLock: nothing to compare with yet, so this check is green", *FIRST.split("\n\n")[1:3], changes]
     found = shown(FIRST, "success", verdict="pass", baseline=missing, notes=["branch_first"])[1]
@@ -2501,7 +2891,7 @@ def no_results(report, action, state, data):
     # The base branch was worse than the last release already.
     for word, link, tag, end in (
             ("better", "so", "v1.0.1", "but still worse than release `v1.0.1`, as `main` already was"),
-            ("no clear change", "so", None, "but still worse than the anchor, as `main` already was"),
+            ("no clear change", "so", None, "but still worse than the older release, as `main` already was"),
             ("no clear change overall, but 2 cases broke", "and", "v`1",
              "and still worse than release ``v`1``, as `main` already was"),
             ("the baseline runs disagree with each other", "but", "v1.0.1",
@@ -2512,11 +2902,10 @@ def no_results(report, action, state, data):
         plain = {"verdict": "pass", "anchor": {"tag": tag, "commit": "e" * 40}, "changed": [], "test": []}
         found = [shown(text, result, **{**plain, "changed": changed})[1][0] for result, changed in (
             ("success", []), ("success", ["the lock"]), ("failure", []))]
-        old = "2 commits older than the base"
+        old = "it was compared with an older run of `main`"
         report.check(f"{word}, but main was worse than the release already: that ends the first line", found == [
-            f"{ours}, with a baseline {old}",
-            f"{ours}, and this pull request changes the check itself, and the baseline is {old}",
-            f"### TallyLock: {word}, {'and' if link == 'and' else 'but'} this check is red, with a baseline {old}"],
+            f"{ours}, and {old}", f"{ours}, and this pull request changes the check itself, and {old}",
+            f"### TallyLock: {word}, {'and' if link == 'and' else 'but'} this check is red, and {old}"],
                      str(found))
         report.check("and such a line is safe to show", action.shown_safely(text, "release"), text)
     # A piece of a file or a command in the gate's text.
@@ -2832,93 +3221,123 @@ def first_line_ends(report, action):
     """What follows the answer and the colour in a first line: what the pull request does to the check or to the test,
     and what the baseline is worth. In a job summary, "passed" and "blocked" stand before the answer."""
     itself, may = "this pull request changes the check itself", "this pull request may change the test itself"
-    since, old = "the test itself may have changed since", "1 commit older than the base"
-    to, met = "against the baseline at aaaaaaaa", "and it was compared with the baseline at aaaaaaaa"
-    had, alone, unknown = ("which had itself got worse", "with no older one to compare it with",
-                           "whose own comparison gave no clear answer")
+    since, had, run = ("the test itself may have changed since", "`main` itself got worse earlier",
+                       "it was compared with ")
+    old, hand, unknown = (f"{run}an older run of `main`", f"{run}a run of `main` that was started by hand",
+                          f"{run}a run of `main` whose own comparison gave no clear answer")
     lock, mine, theirs = ["the lock"], [["a.py", True]], [["b.py", False]]
     worse, late, first = {"state": "worse"}, {"behind": 1}, {"state": "unknown", "against": None}
-    ends = {"green": ("T: {}, so this check is green", True, True), "passed": ("T: passed, {}", True, False),
-            "red": ("T: {}, so this check is red", False, True), "blocked": ("T: blocked, {}", False, False)}
-    good, anchor = ("better", "green"), ("worse than the anchor", "red")
+    ends = {"green": ("T: {}, so this check is green", True), "passed": ("T: passed, {}", True),
+            "red": ("T: {}, so this check is red", False), "blocked": ("T: blocked, {}", False)}
 
-    def told(line, word, passed, colour, more=(), changed=(), test=()):
+    def told(line, word, passed, more=(), changed=(), test=(), below=False):
         at = {"kind": "branch", "branch": "main", "commit": "a" * 40, "base": "b" * 40, "behind": 0, "run": 7,
               "attempt": 1, "event": "push", "state": "fine", "against": "b" * 40, **dict(more)}
         line = line.format(word)
-        found = action.headline(line, word, {"baseline": at, "changed": changed, "test": test}, passed, colour)
-        return found.removeprefix(line) if found.startswith(line) else found
-    for what, baseline, changed, test, green, passed, red in (
-            ("nothing", {}, [], [], "", "", ""),
-            ("the first baseline", {"state": "first", "against": None}, [], [], "", "", ""),
-            ("the lock", {}, lock, [], f", but {itself}", f", but {itself}", f", and {itself}"),
-            ("the lock and the test", {}, lock, mine + theirs, f", but {itself}", f", but {itself}", f", and {itself}"),
-            ("the test", {}, [], mine, f", but {may}", f", but {may}", ""),
-            ("the test, by both", {}, [], theirs + mine, f", but {may}", f", but {may}", ""),
-            ("the test, by somebody else", {}, [], theirs, f", but {since} the baseline", f", but {since} the baseline",
-             ""),
-            ("a worse baseline", worse, [], [], f", but {to}, {had}", f", {to}, {had}", f", {to}, {had}"),
-            ("one of unknown worth", {"state": "unknown"}, [], [], f", but {to}, {unknown}", f", {to}, {unknown}",
-             f", {to}, {unknown}"),
-            ("one that stands alone", first, [], [], f", but {to}, {alone}", f", {to}, {alone}", f", {to}, {alone}"),
-            ("one by hand", {"event": "workflow_dispatch"}, [], [], f", but {to}, started by hand",
-             f", {to}, started by hand", f", {to}, started by hand"),
-            ("a worse one by hand", {**worse, "attempt": 2}, [], [], f", but {to}, started by hand, {had}",
-             f", {to}, started by hand, {had}", f", {to}, started by hand, {had}"),
-            ("an older one", late, [], [], f", but with a baseline {old}", f", with a baseline {old}",
-             f", with a baseline {old}"),
-            ("an older and worse one", {**worse, **late}, [], [], f", but {to}, {had}, {old}", f", {to}, {had}, {old}",
-             f", {to}, {had}, {old}"),
-            ("the lock, a worse one", worse, lock, [], f", but {itself}, {met}, {had}", f", but {itself}, {met}, {had}",
-             f", and {itself}, {met}, {had}"),
-            ("the lock, an older one", late, lock, [], f", but {itself}, and the baseline is {old}",
-             f", but {itself}, and the baseline is {old}", f", and {itself}, and the baseline is {old}"),
-            ("the test, an older and worse one", {**worse, **late}, [], mine, f", but {may}, {met}, {had}, {old}",
-             f", but {may}, {met}, {had}, {old}", f", {to}, {had}, {old}"),
-            ("the test by somebody else, a worse one", worse, [], theirs, f", but {to}, {had}, and {since} then",
-             f", {to}, {had}, and {since} then", f", {to}, {had}"),
-            ("the test by somebody else, an older one", late, [], theirs, f", but with a baseline {old}, and {since} "
-             "then", f", with a baseline {old}, and {since} then", f", with a baseline {old}")):
-        for (word, _), colours in ((good, {"green": green, "passed": passed}), (anchor, {"red": red, "blocked": red})):
-            for colour, wanted in colours.items():
-                line, ok, said = ends[colour]
-                found = told(line, word, ok, said, baseline, changed, test)
-                report.check(f"the first line, {colour}, with {what}: {wanted or 'nothing more'}", found == wanted,
-                             found)
+        found, rest = action.headline(line, word, {"baseline": at, "changed": changed, "test": test}, passed)
+        return rest if below else found.removeprefix(line) if found.startswith(line) else found
+    for what, baseline, changed, test, good, bad in (
+            ("nothing", {}, [], [], "", ""),
+            ("the first baseline", {"state": "first", "against": None}, [], [], "", ""),
+            ("the lock", {}, lock, [], f", but {itself}", f", and {itself}"),
+            ("the lock and the test", {}, lock, mine + theirs, f", but {itself}", f", and {itself}"),
+            ("the test", {}, [], mine, f", but {may}", ""),
+            ("the test, by both", {}, [], theirs + mine, f", but {may}", ""),
+            ("the test, by somebody else", {}, [], theirs, f", but {since} the baseline", ""),
+            ("a worse baseline", worse, [], [], f", but {had}", f", and {had}"),
+            ("one of unknown worth", {"state": "unknown"}, [], [], f", but {unknown}", f", and {unknown}"),
+            ("one that stands alone", first, [], [], "", ""),
+            ("one by hand", {"event": "workflow_dispatch"}, [], [], f", but {hand}", f", and {hand}"),
+            ("a worse one by hand", {**worse, "attempt": 2}, [], [], f", but {had}, and {hand}",
+             f", and {had}, and {hand}"),
+            ("one by hand of unknown worth", {"state": "unknown", "attempt": 2}, [], [],
+             f", but {hand} and whose own comparison gave no clear answer",
+             f", and {hand} and whose own comparison gave no clear answer"),
+            ("an older one", late, [], [], f", but {old}", f", and {old}"),
+            ("an older one by hand", {**late, "attempt": 2}, [], [], f", but {old} that was started by hand",
+             f", and {old} that was started by hand"),
+            ("an older and worse one", {**worse, **late}, [], [], f", but {had}, and {old}", f", and {had}, and {old}"),
+            ("the lock, a worse one", worse, lock, [], f", but {itself}, and {had}", f", and {itself}, and {had}"),
+            ("the lock, an older one", late, lock, [], f", but {itself}, and {old}", f", and {itself}, and {old}"),
+            ("the test, an older and worse one", {**worse, **late}, [], mine, f", but {may}, and {had}",
+             f", and {had}, and {old}"),
+            ("the test by somebody else, a worse one", worse, [], theirs, f", but {had}, and {since} then",
+             f", and {had}"),
+            ("the test by somebody else, an older one", late, [], theirs, f", but {old}, and {since} then",
+             f", and {old}"),
+            ("no branch baseline", {"kind": "release", "state": "worse", "behind": 2}, [], [], "", "")):
+        for colour, (line, ok) in ends.items():
+            wanted, word = (good, "better") if ok else (bad, "worse than the anchor")
+            found = told(line, word, ok, baseline, changed, test)
+            report.check(f"the first line, {colour}, with {what}: {wanted or 'nothing more'}", found == wanted, found)
     disagree = "the runs disagree with each other"
-    for line, word, passed, colour, baseline, changed, test, wanted in (
+    for line, word, passed, baseline, changed, test, wanted in (
             # A line says "but" once: about the check, or before the cases that broke. Then it goes on with "and".
-            ("T: {}, but this check is green", "not compared", True, True, {}, lock, [], f", and {itself}"),
-            ("T: {}, but this check is green", disagree, True, True, {}, [], mine, f", and {may}"),
-            ("T: {}, but this check is green", disagree, True, True, {}, [], theirs, f", and {since} the baseline"),
-            ("T: {}, but this check is green", disagree, True, True, worse, [], [], f", {to}, {had}"),
-            ("T: {}, but this check is green", disagree, True, True, late, [], [], f", with a baseline {old}"),
-            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, {}, [], mine,
-             f", and {may}"),
-            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, worse, [], [],
-             f", {to}, {had}"),
-            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, True, late, lock, [],
-             f", and {itself}, and the baseline is {old}"),
-            ("T: passed, {}", "better overall, but 2 cases broke", True, False, {}, lock, [], f", and {itself}"),
-            ("T: passed, {}", "not compared", True, False, {}, lock, [], f", but {itself}"),
+            ("T: {}, but this check is green", "not compared", True, {}, lock, [], f", and {itself}"),
+            ("T: {}, but this check is green", disagree, True, {}, [], mine, f", and {may}"),
+            ("T: {}, but this check is green", disagree, True, {}, [], theirs, f", and {since} the baseline"),
+            ("T: {}, but this check is green", disagree, True, worse, [], [], f", and {had}"),
+            ("T: {}, but this check is green", disagree, True, late, [], [], f", and {old}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, {}, [], mine, f", and {may}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, worse, [], [],
+             f", and {had}"),
+            ("T: {}, and this check is green", "better overall, but 2 cases broke", True, late, lock, [],
+             f", and {itself}, and {old}"),
+            ("T: passed, {}", "better overall, but 2 cases broke", True, {}, lock, [], f", and {itself}"),
+            ("T: passed, {}", "not compared", True, {}, lock, [], f", but {itself}"),
             # Nothing was compared, so no numbers can hide an easier test, and what the baseline is worth does not
-            # matter. That it is old can be the reason.
-            ("T: {}, but this check is green", "not compared", True, True, {}, [], mine + theirs, ""),
-            ("T: {}, but this check is green", "no answer", True, True, {}, [], mine + theirs, ""),
-            ("T: passed, {}", "not compared", True, False, {}, [], theirs, ""),
-            ("T: {}, so this check is green", "recorded, not compared", True, True, worse, [], mine + theirs, ""),
-            ("T: {}, so this check is red", "not compared", False, True, {**worse, "attempt": 2}, [], [], ""),
-            ("T: {}, but this check is green", "not compared", True, True, {**first, **late}, [], [],
-             f", with a baseline {old}"),
-            ("T: {}, and this check is red", "no answer", False, True, worse, [], [], ""),
+            # matter. That it is old has its own words further down.
+            ("T: {}, but this check is green", "not compared", True, {}, [], mine + theirs, ""),
+            ("T: {}, but this check is green", "no answer", True, {}, [], mine + theirs, ""),
+            ("T: passed, {}", "not compared", True, {}, [], theirs, ""),
+            ("T: {}, so this check is green", "recorded, not compared", True, worse, [], mine + theirs, ""),
+            ("T: {}, so this check is red", "not compared", False, {**worse, "attempt": 2}, [], [], ""),
+            ("T: {}, but this check is green", "not compared", True, {**first, **late}, [], [], ""),
+            ("T: {}, and this check is red", "no answer", False, worse, [], [], ""),
             # Worse than something that had itself got worse is worse.
-            *(("T: {}, so this check is red", "worse", False, True, state, [], [], "") for state in (
+            *(("T: {}, so this check is red", "worse", False, state, [], [], "") for state in (
                 worse, first, {"state": "unknown"})),
-            ("T: {}, so this check is red", "worse", False, True, {**worse, "attempt": 2}, [], [],
-             f", {to}, started by hand")):
-        found = told(line, word, passed, colour, baseline, changed, test)
+            ("T: {}, so this check is red", "worse", False, {**worse, "attempt": 2}, [], [], f", and {hand}")):
+        found = told(line, word, passed, baseline, changed, test)
         report.check(f"{line.format(word)[3:]}, with {baseline}, {changed} and {test}: {wanted or 'nothing more'}",
                      found == wanted, found)
+    # The first line has two limits at most. The others stand below it, in the same order.
+    for what, more, changed, test, wanted in (
+            ("two", {**worse, **late}, [], [], ""), ("three, with the lock", {**worse, **late}, lock, mine, f"{old}."),
+            ("three, with somebody else's test", {**worse, **late}, [], theirs, f"{since} then."),
+            ("three by hand", {**worse, "attempt": 2}, lock, [], f"{hand}.")):
+        for colour, (line, ok) in ends.items():
+            found = told(line, "better" if ok else "worse than the anchor", ok, more, changed, test, below=True)
+            expected = wanted if ok or "then" not in wanted else ""
+            report.check(f"below a first line, {colour}, with {what} limits: {expected or 'nothing'}", found
+                         == expected[:1].upper() + expected[1:], found)
+    named = told("T: {}, so this check is green", "better", True, {**worse, "branch": "x`[a](b)"})
+    report.check("the name of the base branch stays in its code span",
+                 named == ", but ``x`[a](b)`` itself got worse earlier", named)
+    # Since when the base branch is worse, and what broke there.
+    page = "https://github.com/owner/demo"
+    with_, between = (f"`main` got worse with [aaaaaaaa]({page}/commit/{'a' * 40})",
+                      f"`main` got worse between [bbbbbbbb and aaaaaaaa]({page}/compare/{'b' * 40}...{'a' * 40})")
+    for what, more, wanted in (
+            ("one commit, one case", {"direct": True, "broke": ["x"], "more": 0}, f"{with_}: `x` broke there."),
+            ("some commits, three cases", {"broke": ["x", "y", "z"], "more": 0},
+             f"{between}: `x`, `y` and `z` broke there."),
+            ("many cases", {"broke": list("abcde"), "more": 3},
+             f"{between}: `a`, `b`, `c`, `d`, `e` and 3 more cases broke there."),
+            ("one case more", {"direct": True, "broke": list("abcde"), "more": 1},
+             f"{with_}: `a`, `b`, `c`, `d`, `e` and 1 more case broke there."),
+            ("a name made to do harm", {"direct": True, "broke": ["`@x\n[a](b)"], "more": 0},
+             f"{with_}: ``  `@x\\n[a](b) `` broke there.".replace("``  `", "`` `")),
+            ("no names", {"direct": True}, f"{with_}."), ("another run of the same commit", {"against": "a" * 40}, ""),
+            ("nothing to compare with", {"against": None}, ""), ("a good one", {"state": "fine", "broke": ["x"]}, ""),
+            ("another test", {"direct": True, "test_changed": True}, f"{with_}, and its test changed there too."),
+            ("the cost", {"direct": True, "only_cost": True},
+             f"The cost per finished task on {with_.replace('got worse', 'rose')}."),
+            ("the cost, some commits", {"only_cost": True},
+             f"The cost per finished task on {between.replace('got worse', 'rose')}.")):
+        found = action.got_worse({"kind": "branch", "branch": "main", "commit": "a" * 40, "against": "b" * 40, **worse,
+                                  **more})
+        report.check(f"the base branch got worse, {what}: {wanted or 'nothing'}", found == wanted, found)
 
 
 def pieces(report, venv):
@@ -3093,6 +3512,9 @@ def pieces(report, venv):
         report.check(f"the comment names the baseline's run: {words}", f"The baseline is from {words}" in shown, shown)
     own_states(report, action)
     base_walk(report, action)
+    two_times(report, action)
+    last_look(report, action)
+    base_words(report, action, state, data)
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
     report.check("a reason that this script does not know passes through under its own name", said == [

@@ -11,7 +11,8 @@ last editor. runs.json holds the workflow runs ({run ID: {event, head_branch, he
 artifacts.json what GitHub says about their artifacts, with each zip in zips/<artifact ID>. The run that asks is known
 without an entry, from its own GitHub variables. MOCK_GH_PAGE is the page size of a comment list and MOCK_GH_LOGIN the
 login a new comment gets. faults.json is a list of {"call": "METHOD path prefix", "error": text, "times": n, "after":
-true when the call does its work and then fails}. race.json is a comment another job creates just before the next POST,
+true when the call does its work and then fails}. later.json is what the runs and the artifacts are once a path was
+asked for as often as it says. race.json is a comment another job creates just before the next POST,
 and edit.json the text another job gives our comment while we ask who edited it last.
 """
 import fnmatch
@@ -136,13 +137,21 @@ def shown_run(number, run):
     """A run as GitHub's API shows it. Repository 1 is this one."""
     return {"id": int(number), "event": run["event"], "head_branch": run["head_branch"], "head_sha": run["head_sha"],
             "workflow_id": run.get("workflow_id", 77), "repository": {"id": 1},
-            "status": run.get("status", "completed"),
+            "status": run.get("status", "completed"), "run_attempt": run.get("run_attempt", 1),
+            "run_started_at": run.get("run_started_at", "2026-12-01T00:00:00Z"),
             "head_repository": {"id": run.get("repository", 1)}}
 
 
 def records(path, query):
     """The comments of a pull request, workflow runs and artifacts."""
     fault(f"GET {path}", False)
+    later = stored("later.json", {})
+    if later.get("path") == path:
+        later["asked"] -= 1
+        store("later.json", later)
+        if not later["asked"]:
+            store("runs.json", later["runs"])
+            store("artifacts.json", later["artifacts"])
     parts, runs, artifacts = path.split("/"), stored("runs.json", {}), stored("artifacts.json", [])
     if parts[0] == "issues":
         items = stored("comments.json", [])

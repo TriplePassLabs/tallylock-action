@@ -141,7 +141,7 @@ jobs:
           - inputs branch planted
           - runs
           - order asks
-          - hand steps
+          - hand steps race
           - far stamps empty limit
           - dead partly sent
           - weak own forged many

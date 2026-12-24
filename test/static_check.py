@@ -41,7 +41,7 @@ def check(ok, message):
 
 TABLES = {"action.yml": action.CHECK_INPUTS, "store/action.yml": action.STORE_INPUTS,
           "attach/action.yml": action.ATTACH_INPUTS, "comment/action.yml": action.COMMENT_INPUTS}
-TOKEN_STEPS = {"check": {"baseline", "restore"}, "store": {"merge"}, "attach": {"recheck", "sign", "release"},
+TOKEN_STEPS = {"check": {"baseline", "restore", "look"}, "store": {"merge"}, "attach": {"recheck", "sign", "release"},
                "comment": {"resolve", "post"}}
 check({(kind, phase) for kind, phases in TOKEN_STEPS.items() for phase in phases} == action.TOKEN_PHASES,
       "the steps with the token are the phases that may use it")

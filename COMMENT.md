@@ -42,8 +42,8 @@ Every run is in a receipt file, and the comment says where. Open it on [the chec
 The check is red:
 
 - **worse**: noise does not explain the loss. The comment lists the cases that broke, or else those that passed less often.
-- **worse than the anchor**: no worse than the base branch, but worse than the last release. Small steps have added up.
-- **it may be worse** (or "than the anchor"): it looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`).
+- **worse than release `v1.0.1`**: no worse than the base branch, but worse than the last release. Small steps have added up. Up to TallyLock 0.3.7 the line says "worse than the anchor".
+- **it may be worse** (or "than release `v1.0.1`"): it looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`).
 - **no results from any of the 5 runs**: the eval ended without results every time. The comment says what was wrong, and no option lets this pass. "5 runs before" are those of the base branch.
 - **only 2 of the 5 runs gave results**: the others failed, and an answer needs at least 3 runs on each side.
 - **most results are errors (48 of 80)**: the eval ran, but it got no answer or no score for more than half of all results. No option lets this pass. "Missing" means that the eval left cases out. The line can also say "every case ended in an error" or "no case passed or failed".
@@ -51,6 +51,7 @@ The check is red:
 - **not enough runs**: this check might not have noticed if cases had broken outright. An option can let it pass.
 - **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.
 - **not compared**: there was nothing to compare with, and the comment says why. It is green when an option allows that, such as `on-lock-change` or `on-no-baseline`, and in a first check with a TallyLock before 0.3.7.
+- **this check is green, but its comparison cannot be shown here** (or "is red"): somebody deleted the receipt file of `main` that the check had compared with, or ran that run again. Run the check again.
 - **no answer**: the check left no receipt file, or the job that writes the comment stopped early. The comment says which log to open. It is green when only the comment has no answer.
 
 The check is green:
@@ -61,7 +62,7 @@ The check is green:
 - **better** or **no clear change** "overall, but 3 cases broke": the average did not fall, but these cases passed in every run before and fail in every run now. "No result" or "only errors": no run now has an answer for them.
 - **a real drop, inside the tolerance**: noise does not explain it, and this project allows that much. For a cost it says "a real rise".
 - **the runs disagree with each other**: the numbers fell, but one run does not look like the next. Run it again. It is red with `on-unclear: block`.
-- **the baseline runs disagree with each other**: a few very bad runs of the base branch pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record the base branch again](docs/BASELINES.md#record-main-again). The last release can have such runs too: "the anchor runs". It is red with `on-unclear: block`.
+- **the baseline runs disagree with each other**: a few very bad runs of the base branch pull its average down. Without them, this pull request would be worse. The comment names them. Look at them, or [record the base branch again](docs/BASELINES.md#record-main-again). The last release can have such runs too: "the runs of release `v1.0.1`". It is red with `on-unclear: block`.
 
 "But this check is red for another reason" means that this answer is not why the check failed, and the comment names the reason. When it says only "but this check is red", the comment could not find the reason: open the check's log. "Worse, but this check is green" means that the comment and the check do not agree: the comment makes the comparison again, in a clean job. Find out why before you merge.
 
@@ -74,10 +75,11 @@ In the log, "exit code 3" does not mean that the check crashed. It means that th
 - "this pull request changes the check itself": it changes the lock (the list of cases and the rules), the test set, the baseline file or anything under `.github/`. Look at that change first.
 - "this pull request may change the test itself": it changes a file that can be a part of the test, and the numbers cannot show whether the test got easier there. The comment links to the change. Such a file is one that this project listed, or one that the check's command runs: a program, a config, or the tests in a folder. Other code and data files in the same folder count too when a folder in their path has "eval", "test" or "bench" in its name ("retrieval" and "latest" do not count). Texts (`.txt`, `.md`), hidden files, and what lies in a folder below the program do not count there. What a program or a shell script loads from another folder is not seen. The comment of a red check says all this further down.
 - "the test itself may have changed since the baseline": somebody else changed such a file, the lock or the test set after the run that this pull request is compared with. So the two sides may not have had the same test.
-- "against the baseline at 57a8b38c, which had itself got worse": that run of the base branch was worse than the one before it. So "no clear change" means as bad as that.
-- "with no older one to compare it with": no older run was left, none could be read, or the branch is new. So that run may have got worse too. "Whose own comparison gave no clear answer" means the same.
-- "started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
-- "3 commits older than the base": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared, or a run has finished and left no receipt file (somebody stopped it, or deleted the file). In the last two cases the comment links to the newest such run. It names one without a file only when the workflow file at that commit had this check for certain.
+- "2 new cases are not in the lock": the eval has cases that the lock does not name, so they do not count. The comment has the commands for a new lock.
+- "`main` itself got worse earlier": the run of the base branch that this pull request is compared with was worse than the one before it. So "no clear change" means as bad as that. The comment links to what changed there and names up to five cases that broke. It names none when that run had errors or cases without a result, because an outage can be the cause then. When the test set or a metric changed there too, it says so: then the test may only have become harder.
+- "it was compared with an older run of `main`": the newer commits of the base branch have no recorded runs yet, or their runs gave no results that can be compared, or a run has finished and left no receipt file (somebody stopped it, or deleted the file). In the last two cases the comment links to the newest such run. It names one without a file only when the workflow file at that commit had this check for certain. The fold says how old the baseline is: "3 commits older than the base".
+- "it was compared with a run of `main` that was started by hand": a person started that run of the base branch, or ran it again. A person can repeat a run until the numbers suit.
+- "whose own comparison gave no clear answer": nobody knows whether that run of the base branch had got worse. The fold can also say that there was "no older one to compare it with".
 - "but still worse than release `v1.0.1`, as `main` already was": the base branch had got worse than the last release before this pull request came. So that is no reason to stop this one. The comment names the cases that broke there, and links to what changed there since that release. Somebody should look for the cause, because every later pull request is compared with the lower level.
 - A word in brackets, as in "TallyLock (safety)", is the name of the check. A project can have more than one.
 

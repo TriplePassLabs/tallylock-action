@@ -26,6 +26,7 @@ import urllib.parse
 import traceback
 import zipfile
 import zlib
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -50,7 +51,9 @@ WAIT_KNOWN = (0, 3, 2)
 # tallylock gate's verdict heading, which the noise rule ends with a word such as ", better", and what follows its
 # first trust sentence when the action blocks what the gate did not.
 PASS_HEADING = re.compile(r"^## TallyLock release check: (?:passed|recorded)[^\n]*$", re.M)
-HEADING = re.compile(r"^(## TallyLock release check: (?:passed|blocked), )([a-z][a-z0-9 ,()]*)\.$", re.M)
+# The gate's answer in its first line. Since 0.3.8 it can name a release.
+ANSWER = r"[a-z](?:[a-z0-9 ,()]|(?<=release )`+[^`\n]+`+)*"
+HEADING = re.compile(rf"^(## TallyLock release check: (?:passed|blocked), )({ANSWER})\.$", re.M)
 BLOCKED_HEADING = "## TallyLock release check: blocked."
 BLOCKED_TRUST = "It blocks for the reason named here as Blocked."
 # What tallylock says of a service whose timestamp is there and checked: asked for just now, or before.
@@ -173,6 +176,8 @@ SENTENCES = {
     "baseline_expired": "The artifact with the base branch's baseline has expired, which happens after 90 days by "
                         "default. Run this workflow on the base branch (Actions, Run workflow), then run this check "
                         "again.",
+    "baseline_gone": "The run of the base branch that this check was compared with has no receipt file any more. Run "
+                     "this check again.",
     "baseline_refused": "The artifact of the base branch's run is not what this check makes there, so it is not used "
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
@@ -239,8 +244,8 @@ NOTES = {
     "store_none": "ledger-store is none: nothing is restored or stored, so a re-run starts from the ledger "
                   "committed in the repository.",
     "pr_not_stored": "This run was not stored. A re-run of this check in another workflow run would not see it.",
-    "anchor_skipped": "anchor-baseline was set, but there is no baseline to compare first, so the anchor was not "
-                      "compared.",
+    "anchor_skipped": "anchor-baseline was set, but there is no baseline to compare first, so the release that it "
+                      "names was not compared.",
     "anchor_left_out": "The last release could not be compared with this commit (for example, another lock or too few "
                        "runs), so it was not used as a second baseline.",
     "anchor_mutable": "The last release is not immutable, and this repository requires an immutable baseline, so it "
@@ -1170,15 +1175,64 @@ def check_baseline(st):
         if inp.get("branch_push"):
             st.update(before=baselines_before(st, inp, candidate, data["tallylock"], token))
         return
+    baseline = find_baseline(st, data, base)
+    # Then the last look comes after the eval.
+    set_outputs({"again": "true" if inp["baseline"] == "branch" and baseline.get("commit") != base else "false"})
+    if base and st.load()["unseen"]:
+        print(NOTES["test_unseen"].replace("`", ""), flush=True)
+        st.note("test_unseen")
+
+
+def find_baseline(st, data, base, runs=None):
+    """The baseline. Writes it down with the anchor, and with what changed since then."""
+    inp, pull, candidate, token, found = data["inputs"], data.get("pull"), data["candidate"], env("TL_TOKEN"), None
     current = env("GITHUB_REF_NAME") if env("GITHUB_REF").startswith("refs/tags/") else None
+    if inp["baseline"] == "branch":
+        found = recorded_baseline(st, inp, inp["name"], token, data["tallylock"], Commits(True, token),
+                                  pull["base_ref"], base, base, runs=runs)
     baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, current, data["tallylock"],
-                                        Commits(True, token), base, pull and pull["base_ref"])
-    st.update(baseline=baseline, anchor=anchor)
-    if base:
-        st.update(**what_changed(inp, base, candidate, baseline, inp["command"]))
-        if st.load()["unseen"]:
-            print(NOTES["test_unseen"].replace("`", ""), flush=True)
-            st.note("test_unseen")
+                                        Commits(True, token), base, pull and pull["base_ref"], found)
+    st.update(baseline=baseline, anchor=anchor,
+              **(what_changed(inp, base, candidate, baseline, inp["command"]) if base else {}))
+    return baseline
+
+
+# How often the last look waits for a run of the base branch, and for how many seconds: 3 minutes at most.
+LOOKS, LOOK_PAUSE = 11, 15
+
+
+def check_look(st):
+    """The last look for the baseline, after the eval, when the first one found no usable result of exactly the commit
+    that this change is tested on top of. The run of that commit began when it was merged, so its result is often there
+    by now, or soon. Without it an older baseline counts, and the check can be red for what that merge changed. When
+    GitHub cannot be read now, the baseline from before stays."""
+    data = st.load()
+    token, base, branch = env("TL_TOKEN"), data["base"], data["pull"]["base_ref"].removeprefix("refs/heads/")
+    try:
+        runs = Runs(token, data["inputs"]["name"])
+        found = find_baseline(st, data, base, runs)
+        if found.get("commit") == base or env("GITHUB_EVENT_NAME") == "merge_group" or not asks_for_branch(
+                (workflow_path() and content_at(workflow_path(), base, token, True) or b"").decode("utf-8", "replace")):
+            return
+        going = [run for page in runs.pages(branch, base) for run in page if runs.unfinished(run)]
+        if not going:
+            return
+        print(f"The run of the base branch at {base[:8]} has not ended. This check waits for its receipt file, for 3 "
+              "minutes at most.", flush=True)
+        for _ in range(LOOKS):
+            time.sleep(LOOK_PAUSE)
+            runs.answers.clear()
+            going = [run for run in (api_or_missing(f"actions/runs/{run['id']}", token) or {} for run in going)
+                     if runs.unfinished(run)]
+            if not going:
+                break
+        print("It is not there yet, so this check goes on without it." if going else "The wait is over.", flush=True)
+        if find_baseline(st, data, base).get("commit") != base and going:
+            st.update(later=["going", base, going[0]["id"]])
+    except Stop as stop:
+        if stop.code != 5:
+            raise
+        print(f"The baseline that was found before stays: {stop.message}", flush=True)
 
 
 def baselines_before(st, inp, candidate, tallylock, token):
@@ -1205,15 +1259,16 @@ def baselines_before(st, inp, candidate, tallylock, token):
     return found
 
 
-def resolve_baseline(st, policy, name, token, candidate, current, tallylock, commits, base=None, base_ref=None):
+def resolve_baseline(st, policy, name, token, candidate, current, tallylock, commits, base=None, base_ref=None,
+                     found=None):
     """Part 3: the baseline and the anchor of a policy, for the check (local clone), attach and comment (API). base is
     the first parent of a pull request's test merge, on the branch base_ref: its files are read there, never at the
-    candidate."""
+    candidate. found: the baseline of the branch, where somebody looked for it already."""
     spec = policy["baseline"]
     if spec == "none":
         baseline = {"kind": "not_requested"}
     elif spec == "branch":
-        baseline = recorded_baseline(st, policy, name, token, tallylock, commits, base_ref, base, base)
+        baseline = found or recorded_baseline(st, policy, name, token, tallylock, commits, base_ref, base, base)
     elif spec.startswith("file:"):
         relative = spec[len("file:"):]
         if base:
@@ -1259,6 +1314,7 @@ def resolve_baseline(st, policy, name, token, candidate, current, tallylock, com
 COMPARED = ("file", "release", "branch")
 # Where the comment job keeps the commit under test, the one it is merged into, and the baseline's.
 TESTED_REF, BASE_REF, OLD_REF = "refs/tallylock/tested", "refs/tallylock/base", "refs/tallylock/baseline"
+NEWEST_REF = "refs/tallylock/newest"
 
 
 def fetch_commits(cwd, refs, token, *extra):
@@ -1455,6 +1511,8 @@ def what_changed(inp, base, candidate, baseline, command, cwd=None, token=None):
 RECORDING = ("push", "schedule", "workflow_dispatch")
 # How far a search goes: 20 pages of 50 runs for each event, the artifacts of 100 runs, and at one commit those of 10.
 RUN_PAGES, RUNS_ASKED, RUNS_READ = 20, 100, 10
+# What GitHub calls a run that nobody has to do anything for. One that waits for an approval can wait for days.
+GOING = ("requested", "queued", "pending", "in_progress")
 ARCHIVE_LIMIT, FILE_LIMIT = 40 * 1024 * 1024, 16 * 1024 * 1024
 
 
@@ -1464,24 +1522,36 @@ class Unread(Exception):
 
 class Runs:
     """The push, scheduled and manual runs of this workflow and their artifacts for one gate, as GitHub's Actions API
-    records them."""
+    records them, or as they were at a time (at). Every list and every artifact is read once."""
 
     def __init__(self, token, name):
-        self.token, self.name = token, f"tallylock-{name}"
-        # The commits that hold an artifact of this gate, and finished runs that hold none, as far as anybody asked.
-        self.holding, self.bare = set(), {}
+        self.token, self.name, self.answers, self.read = token, f"tallylock-{name}", {}, {}
+        # (when GitHub stored it, its commit) of every artifact of this gate that was found, whatever the time.
+        self.stored = set()
+        self.at(None)
         me = api_or_missing(f"actions/runs/{env('GITHUB_RUN_ID')}", token) or {}
         self.workflow, self.repository = me.get("workflow_id"), (me.get("repository") or {}).get("id")
         if type(self.workflow) is not int or type(self.repository) is not int:
             raise Stop(5, None, "GitHub does not say which workflow this run belongs to.")
+
+    def at(self, before):
+        """Look at the runs as they were before a time, where an artifact that GitHub stored later is not there yet.
+        None: as they are now."""
+        # The commits that hold an artifact of this gate, and finished runs that hold none, as far as anybody asked.
+        self.before, self.holding, self.bare = before, set(), {}
+
+    def ask(self, path):
+        """A list from the API that must be there."""
+        if path not in self.answers:
+            self.answers[path] = api_or_missing(path, self.token, there=True)
+        return self.answers[path]
 
     def page(self, event, number, branch=None, commit=None):
         """(one page of the runs of an event, newest first, whether it was full). Each event is asked for by itself, so
         runs of pull requests, which a fork can make, never fill a page."""
         where = (f"&branch={urllib.parse.quote(branch, safe='')}" if branch else "") + (
             f"&head_sha={commit}" if commit else "")
-        value = api_or_missing(f"actions/workflows/{self.workflow}/runs?event={event}&per_page=50&page={number}{where}",
-                               self.token, there=True)
+        value = self.ask(f"actions/workflows/{self.workflow}/runs?event={event}&per_page=50&page={number}{where}")
         items = value.get("workflow_runs") or []
         return [run for run in items if self.counts(run, event, branch) and commit in (None, run["head_sha"])], len(
             items) == 50
@@ -1526,18 +1596,25 @@ class Runs:
     def artifacts(self, run):
         """The artifacts of this gate that a run made, newest first by their time, because GitHub's artifact IDs do not
         follow it. GitHub's record of each must name that run."""
-        value = api_or_missing(f"actions/runs/{run['id']}/artifacts?name={self.name}&per_page=100", self.token,
-                               there=True)
+        value = self.ask(f"actions/runs/{run['id']}/artifacts?name={self.name}&per_page=100")
         own = {"id": run["id"], "head_sha": run["head_sha"], "head_branch": run["head_branch"],
                "repository_id": self.repository, "head_repository_id": self.repository}
         found = [item for item in value.get("artifacts") or [] if type(item.get("id")) is int
                  and item.get("name") == self.name and isinstance(item.get("workflow_run"), dict)
                  and all(item["workflow_run"].get(key) == wanted for key, wanted in own.items())]
-        if found:
+        self.stored.update((made_at(item), run["head_sha"]) for item in found)
+        there = [item for item in found if self.before is None or made_at(item) < self.before]
+        if there:
             self.holding.add(run["head_sha"])
-        elif run.get("status") == "completed":
+        elif not found and run.get("status") == "completed":
             self.bare.setdefault(run["head_sha"], run)
-        return sorted(found, key=made_at, reverse=True)
+        return sorted(there, key=made_at, reverse=True)
+
+    def unfinished(self, run):
+        """Whether a run is the first attempt of a push or a scheduled run, is queued or going, and has stored no
+        artifact of this gate yet. Then its result comes by itself."""
+        return (run.get("event") in ("push", "schedule") and run.get("run_attempt") == 1
+                and run.get("status") in GOING and not self.artifacts(run))
 
     def download(self, artifact):
         """The bytes of an artifact's zip, or None when it has expired."""
@@ -1613,12 +1690,12 @@ def recorded_commits(runs, branch, start, chain):
             yield run["head_sha"]
 
 
-def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, before, automatic=False):
+def recorded_baseline(st, policy, name, token, tallylock, commits, ref, start, before, automatic=False, runs=None):
     """What runs on the branch ref recorded at the commit start, or at its nearest first-parent ancestor. A run without
     usable results never counts. When the nearest is a run by hand which got worse or could not be compared, the nearest
     older automatic run counts instead, if there is one. With automatic, runs by hand never count. before is the commit
     whose workflow file says whether the branch records baselines already."""
-    runs, branch = Runs(token, name), ref.removeprefix("refs/heads/")
+    runs, branch = runs or Runs(token, name), ref.removeprefix("refs/heads/")
     chain = {start: 0, **{commit: behind for behind, commit in enumerate(
         (git("rev-list", "--first-parent", start, cwd=commits.cwd) or "").split())}}
     missing, hand, empty = {"kind": "branch_missing", "branch": branch, "base": start}, None, {}
@@ -1697,13 +1774,15 @@ def baseline_at(st, policy, name, tallylock, runs, branch, commit, automatic=Fal
         # What is left cannot stand before a good automatic run, nor manual runs before any that did not get worse.
         if at_will and automatic or usable and min(map(standing, usable)) <= at_will:
             break
+        found = runs.read.get(artifact["id"])
         try:
-            data = None if artifact.get("expired") else runs.download(artifact)
-            found = data and read_baseline(st, policy, name, tallylock, data, run, artifact["id"])
+            data = None if found or artifact.get("expired") else runs.download(artifact)
+            found = found or data and read_baseline(st, policy, name, tallylock, data, run, artifact["id"])
         except Stop as stop:
             if stop.reason != "baseline_refused":
                 raise
             found, reason = None, stop.reason
+        runs.read[artifact["id"]] = found
         if not found:
             reason = reason or "baseline_expired"
         elif not automatic or not by_hand(found):
@@ -1763,7 +1842,17 @@ def read_baseline(st, policy, name, tallylock, data, run, number):
     return {"kind": "branch", "branch": run["head_branch"], "commit": run["head_sha"], "run": run["id"],
             "event": run["event"], "attempt": int(attempt), "file": str(path), "sha256": sha256_file(path),
             "empty": empty, "completed": facts.get("completed"), "runs": facts.get("runs"),
-            "state": said["state"] if said.get("state") in OWN_STATES else "unknown", "against": said.get("commit")}
+            "state": said["state"] if said.get("state") in OWN_STATES else "unknown", "against": said.get("commit"),
+            **said_broken(said)}
+
+
+def said_broken(said):
+    """What own_words() left in a report, as far as it has the form that it gives it."""
+    names, more = said.get("broke"), said.get("more")
+    named = isinstance(names, list) and 0 < len(names) <= NAMED and all(isinstance(name, str) for name in names) and (
+        type(more) is int and 0 <= more < 10 ** 6)
+    return {**({"broke": names, "more": more} if named else {}),
+            **{key: True for key in ("only_cost", "test_changed") if said.get(key) is True}}
 
 
 def artifact_files(data, name):
@@ -2367,6 +2456,8 @@ def push_state(st, data, context):
     another run of the same commit. This goes into its gate report and never blocks."""
     inp, (older, same) = data["inputs"], data["before"]
 
+    broke = {}
+
     def against(before):
         """fine, worse, unknown, or None when there is nothing to compare with."""
         if not before or before["kind"] == "branch_missing":
@@ -2376,7 +2467,10 @@ def push_state(st, data, context):
         result = gate_run(st, data["tallylock"], data["receipt"], inp, inp["name"], before, None, data["candidate"],
                           context, [])
         try:
-            return own_state(json.loads(result.stdout)) if result.returncode in (0, 3) else "unknown"
+            report = json.loads(result.stdout) if result.returncode in (0, 3) else {}
+            state = own_state(report)
+            broke[before["commit"]] = own_words(report) if state == "worse" else {}
+            return state
         except (ValueError, KeyError, TypeError, AttributeError):
             return "unknown"
     found, theirs = [against(older), against(same)], (same or {}).get("state") or "unknown"
@@ -2397,7 +2491,28 @@ def push_state(st, data, context):
         st.update(own=[state, commit])
     if found == [None, None] and older and older["kind"] == "branch":
         st.update(new_lock=older["commit"])
-    return {"state": state, "commit": commit}
+    return {"state": state, "commit": commit, **(broke.get(commit, {}) if state == "worse" else {})}
+
+
+# How many of the cases that broke on the base branch a comment names, and the warnings that its test changed there.
+NAMED = 5
+TEST_CHANGED = ("dataset_changed", "metrics_changed", "lock_changed", "cases_added")
+
+
+def own_words(report):
+    """What later comments can say of a run on the base branch that got worse: whether only the cost rose, whether its
+    test changed too, and else the names of a few cases that broke beyond chance, and how many more there are. Without
+    names when some results were errors or were missing, because then an outage can be the cause."""
+    compare = report.get("compare") or {}
+    side, rate = (compare.get("error_results") or {}).get("candidate") or {}, compare.get("pass_rate") or {}
+    broken, said = rate.get("broken") or {}, {}
+    if [name for name, state in report["claims"].items() if state == "worse"] == ["cost"]:
+        said["only_cost"] = True
+    if any(item["code"] in TEST_CHANGED for item in report["reasons"]):
+        said["test_changed"] = True
+    elif broken.get("significant") and not (side.get("errors") or side.get("missing") or rate.get("no_result")):
+        said.update(broke=broken["cases"][:NAMED], more=max(broken["count"] - NAMED, 0))
+    return said
 
 
 def run_context(candidate, baseline, data, spec=None):
@@ -2460,7 +2575,7 @@ def missing_baseline_blocks(st, policy, baseline):
     if not baseline["reason"]:
         st.note("branch_first")
         return []
-    if policy["on_no_baseline"] == "pass":
+    if policy["on_no_baseline"] == "pass" and baseline["reason"] != "baseline_gone":
         st.note("branch_not_found")
         return []
     return [baseline["reason"]]
@@ -2680,11 +2795,6 @@ def with_renewal(text, data):
     return reworded(text, lambda words, _: words.replace(RECORD_AGAIN, way))
 
 
-# What a branch baseline said of itself when it was recorded, when that was not good.
-DOUBTS = {"worse": ", which had itself got worse", "alone": ", with no older one to compare it with",
-          "unknown": ", whose own comparison gave no clear answer"}
-
-
 # The gate's answers when the runs of one side gave too few results, or when there is no other side yet.
 NO_NUMBERS = re.compile(r"no results|no run|no case passed|every case ended|most results|only [0-9]|nothing to compare")
 
@@ -2699,33 +2809,59 @@ def without_own_results(word):
     return bool(NO_NUMBERS.match(word)) and not re.search(r"nothing to compare| before\b| in the baseline\b", word)
 
 
-def headline(line, word, data, good, colour=False):
-    """The first line with what its answer cannot know: what this pull request does to the check or to the test, and
-    what the baseline is worth. Fixed words, commit IDs and a number. word: the gate's answer. good: the check passed.
-    colour: the line says so already. In a bad answer a changed test waits for a line further down. A line says "but"
+# How many limits of an answer the first line names. The others are sentences below it.
+IN_LINE = 2
+
+
+def headline(line, word, data, good):
+    """(the first line with what its answer cannot know, more of that as sentences): what this pull request does to the
+    check or to the test, and what the baseline is worth. Fixed words and the name of the base branch. word: the gate's
+    answer. good: the check passed. In a bad answer a changed test waits for a line further down. A line says "but"
     once: before what limits a good answer, or before the cases that broke. An answer without numbers stands alone."""
     if NO_NUMBERS.match(word):
-        return line
-    baseline, test = data.get("baseline") or {}, compared(word) and data.get("test") or []
-    link = "but" if good and ", but " not in line else "and"
-    ours = ("this pull request changes the check itself" if data.get("changed") else
-            "this pull request may change the test itself" if good and any(own for _, own in test) else "")
-    line += f", {link} {ours}" * bool(ours)
-    limits, old = "", f"{counted(baseline['behind'], 'commit')} older than the base" if baseline.get("behind") else ""
-    if compared(word):
-        state = baseline.get("state")
-        state = "alone" if state == "unknown" and not baseline.get("against") else state
-        limits = ", started by hand" * by_hand(baseline) + (DOUBTS.get(state, "") if word != "worse" else "")
-    start = ", but" if colour and link == "but" else ","
-    if limits:
-        line += (", and it was compared with" if ours else f"{start} against") + (
-            f" the baseline at {baseline['commit'][:8]}{limits}") + f", {old}" * bool(old)
-    elif old:
-        line += f"{', and the baseline is' if ours else f'{start} with a baseline'} {old}"
+        return line, ""
+    test, said = compared(word) and data.get("test") or [], []
+    if data.get("changed"):
+        said.append("this pull request changes the check itself")
+    elif good and any(own for _, own in test):
+        said.append("this pull request may change the test itself")
+    ours, limits = bool(said), limits_of(data.get("baseline") or {}, word) if compared(word) else []
+    said += limits
     if good and test and not ours:
-        line += ", and the test itself may have changed since then" if limits or old else (
-            f", {link} the test itself may have changed since the baseline")
-    return line
+        said.append(f"the test itself may have changed since {'then' if limits else 'the baseline'}")
+    link = "but" if good and ", but " not in line else "and"
+    line += "".join(f", {'and' if number else link} {words}" for number, words in enumerate(said[:IN_LINE]))
+    return line, " ".join(f"{words[0].upper()}{words[1:]}." for words in said[IN_LINE:])
+
+
+def limits_of(baseline, word):
+    """What an answer against a branch baseline cannot know, in fixed words. Worse than something that had got worse
+    itself is worse."""
+    if baseline.get("kind") != "branch":
+        return []
+    name, state = safe_code(baseline["branch"]), "fine" if word == "worse" else baseline.get("state")
+    more = " and ".join(["that was started by hand"] * by_hand(baseline) + ["whose own comparison gave no clear answer"]
+                        * (state == "unknown" and bool(baseline.get("against"))))
+    run = f"{'an older' if baseline.get('behind') else 'a'} run of {name}" + f" {more}" * bool(more)
+    return [f"{name} itself got worse earlier"] * (state == "worse") + [f"it was compared with {run}"] * bool(
+        more or baseline.get("behind"))
+
+
+def got_worse(baseline):
+    """Since when the base branch is worse than before, and which cases broke there, or nothing when no other commit is
+    known. The run that made the baseline says so itself (own_words)."""
+    now, before, names = baseline.get("commit"), baseline.get("against"), baseline.get("broke") or []
+    if baseline.get("state") != "worse" or before in (None, now):
+        return ""
+    page, name = repository_page(), safe_code(baseline["branch"])
+    where = f"with {linked(now[:8], page and f'{page}/commit/{now}')}" if baseline.get("direct") else (
+        f"between {linked(f'{before[:8]} and {now[:8]}', page and f'{page}/compare/{before}...{now}')}")
+    said = f"The cost per finished task on {name} rose {where}" if baseline.get("only_cost") else (
+        f"{name} got worse {where}")
+    if baseline.get("test_changed"):
+        return f"{said}, and its test changed there too."
+    more = [counted(baseline["more"], "more case")] if names and baseline.get("more") else []
+    return said + (f": {series([safe_code(item) for item in names] + more)} broke there" if names else "") + "."
 
 
 def run_words(item):
@@ -2749,11 +2885,19 @@ def run_page(item):
     return repository_page() and f"{repository_page()}/actions/runs/{item['run']}"
 
 
+def stands_alone(baseline):
+    """Whether a branch baseline had no older one to be compared with, so that nobody knows what it is worth."""
+    return baseline.get("state") == "unknown" and not baseline.get("against")
+
+
 def baseline_run(baseline):
     """The run that made a branch baseline, and one of a newer commit that has no receipt file. Nobody can see from
     here why it has none."""
     started = "hand" if by_hand(baseline) else {"push": "a push", "schedule": "the schedule"}[baseline["event"]]
-    said, bare = f"The baseline is from {run_words(baseline)}, started by {started}.", baseline.get("without_file")
+    old = f", {counted(baseline['behind'], 'commit')} older than the base" if baseline.get("behind") else ""
+    said, bare = f"The baseline is from {run_words(baseline)}, started by {started}{old}.", baseline.get("without_file")
+    if stands_alone(baseline):
+        said += " There was no older one to compare it with."
     if bare:
         page = linked(f"The run of {safe_code(baseline['branch'])} at {bare['commit'][:8]}", run_page(bare))
         said += f" {page}, a newer commit, has finished, but GitHub holds no receipt file of it."
@@ -2826,8 +2970,10 @@ def action_verdict(raw, blocks, summary, data, own=None):
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
     reasons = report.get("reasons") or []
     text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
-    text = HEADING.sub(lambda match: headline("".join(match.groups()), match.group(2), data, "passed" in match.group(1))
-                       + ".", text, count=1)
+    def limited(match):
+        line, more = headline("".join(match.groups()), match.group(2), data, "passed" in match.group(1))
+        return f"{line}." + f"\n\n{more}" * bool(more)
+    text = HEADING.sub(limited, text, count=1)
     text = without_advice(text, blocks)
     if blocks:
         report["verdict"], report["code"] = "blocked", 3
@@ -2997,9 +3143,12 @@ def check_summary(st):
                      "this run was not compared with that one. It is the first baseline since that change.")
     notes += empty_releases(data)
     baseline = data.get("baseline") or {}
-    if baseline.get("kind") == "branch" and (baseline.get("attempt", 1) > 1 or baseline.get("without_file")):
+    if baseline.get("kind") == "branch" and (baseline.get("attempt", 1) > 1 or stands_alone(baseline) or any(
+            baseline.get(key) for key in ("without_file", "behind"))):
         notes.append(baseline_run(baseline))
-    newer = passed_over(baseline)
+    newer, word = passed_over(baseline), heading.group(1) if heading else ""
+    also = also_without(data, word) if report is not None and without_own_results(word) else ""
+    newer += [also or later_words({**data, "place": "summary"})] * bool(also or data.get("later"))
     if newer and verdict_of(data, report) == "blocked":
         first, rest = text.split("\n", 1)
         text = "\n\n".join([first, *newer]) + f"\n{rest}"
@@ -3011,7 +3160,7 @@ def check_summary(st):
             notes.append(NOTES["pr_not_stored"])
     if notes:
         text = text.rstrip("\n") + "\n\n" + "\n".join(f"- {item}" for item in notes) + "\n"
-    append_summary(text)
+    append_summary(for_fork(text, data))
 
 
 def check_paths(st):
@@ -3563,10 +3712,10 @@ def comment_resolve(st):
     inp, pull, token, candidate = data["inputs"], data["pull"], env("TL_TOKEN"), env("GITHUB_SHA")
     if not COMMIT_RE.fullmatch(candidate):
         raise Stop(5, None, "GITHUB_SHA is not a commit ID.")
-    commits = st.path("commits")
-    git_init(commits)
-    fetch_commits(commits, [f"{candidate}:{TESTED_REF}", "refs/tags/*:refs/tags/*"], token, "--filter=tree:0")
-    base = base_commit(candidate, pull, commits)
+    folder = st.path("commits")
+    git_init(folder)
+    fetch_commits(folder, [f"{candidate}:{TESTED_REF}", "refs/tags/*:refs/tags/*"], token, "--filter=tree:0")
+    commits, base, found, more = Commits(True, token, folder), base_commit(candidate, pull, folder), None, {}
     # What the tested commit changes, by the trees of both commits. No file content is fetched.
     trees = st.path("trees")
     git_init(trees)
@@ -3575,15 +3724,152 @@ def comment_resolve(st):
     st.update(base=base, earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token),
               **what_changed(inp, base, candidate, {}, command, trees))
     try:
-        baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, None, data["tallylock"],
-                                            Commits(True, token, commits), base, pull["base_ref"])
+        if inp["baseline"] == "branch":
+            found, more = as_checked(st, inp, token, data["tallylock"], commits, base, pull["base_ref"])
+        baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, None, data["tallylock"], commits,
+                                            base, pull["base_ref"], found)
     except Stop as stop:
         if stop.code != 3:
             raise
         st.update(stopped=stop.reason)
         return
-    st.update(baseline=baseline, anchor=anchor, steps=workflow_steps(candidate, token),
+    if baseline.get("against"):
+        baseline["direct"] = commit_of(f"{baseline['commit']}^1", cwd=folder) == baseline["against"]
+    st.update(baseline=baseline, anchor=anchor, **more, steps=workflow_steps(candidate, token),
               **what_changed(inp, base, candidate, baseline, command, trees, token))
+
+
+# A time as GitHub's API writes it, so that two of them compare as texts.
+API_TIME, TIME_RE = "%Y-%m-%dT%H:%M:%SZ", re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+# The check looks for its baseline for the last time right before its end: at most this many seconds before GitHub
+# stores its artifact.
+LAST_LOOK = 120
+
+
+def as_checked(st, inp, token, tallylock, commits, base, base_ref):
+    """(the baseline that the check had, more). other: [the run that its report names when it is not that one, whether
+    GitHub knows it as one of the base branch], or twice None when it names none. later: see later_run().
+
+    This job can begin minutes after the check, and a run of the base branch can have ended in between. GitHub says
+    when it stored an artifact. What it stored after the check's own was not there for the check, and what it stored
+    more than two minutes before that was. In between the check's report says which run it was, by two numbers. That
+    report comes from a job that ran the pull request's code, so it only chooses among what the search finds."""
+    runs, name, branch = Runs(token, inp["name"]), inp["name"], base_ref.removeprefix("refs/heads/")
+
+    def search(before=None):
+        runs.at(before)
+        try:
+            return recorded_baseline(st, inp, name, token, tallylock, commits, base_ref, base, base, runs=runs)
+        except Stop as stop:
+            if stop.code != 3:
+                raise
+            return stop
+    now = found = search()
+    until, said = own_time(runs) if artifact_receipt(st, name) else None, None
+    if until:
+        said = said_baseline(name)
+        if any(time >= until for time, _ in runs.stored):
+            found = search(until)
+        found = view_as_said(runs, search, found, said, until, base)
+    other = None if said in (None, which_run(found)) else said
+    if other and other[0]:
+        # A report can name any run. Only one that GitHub knows as a run of this workflow on that branch gets a link.
+        run = api_or_missing(f"actions/runs/{other[0]}", token)
+        known = bool(run) and any(runs.counts(run, event, branch) for event in RECORDING)
+        other = [other[0], known]
+        if known and lost(runs, said) or not run:
+            return {"kind": "branch_missing", "branch": branch, "base": base, "reason": "baseline_gone"}, {
+                "other": other}
+    if isinstance(found, Stop):
+        raise found
+    return found, {"other": other, "later": until and later_run(
+        st, inp, token, tallylock, commits, base, branch, runs, now, found)}
+
+
+def view_as_said(runs, search, found, said, until, base):
+    """The baseline that the check's report names, as the search finds it at a time that is possible, or found. A run of
+    the very commit that this change is tested on top of can have been there for the first look already, and another
+    run of the same commit can have come before it since then."""
+    first, before, began = found, until, None
+    early = (datetime.strptime(until, API_TIME) - timedelta(seconds=LAST_LOOK)).strftime(API_TIME)
+    while said and not (which_run(found) == said and (before >= early or found.get("commit") == base)):
+        times = [time for time, commit in runs.stored if time < before and (time >= early or commit == base)]
+        if not times:
+            return first
+        before = max(times)
+        if before < early:
+            began = began or attempt_began(until, runs.token)
+            if before < began:
+                return first
+        found = search(before)
+    return found
+
+
+def which_run(found):
+    """The run and the attempt that made a branch baseline, twice None without one, or nothing when it was refused."""
+    return () if isinstance(found, Stop) else (found.get("run"), found.get("attempt"))
+
+
+def own_time(runs):
+    """When GitHub stored the artifact of this run's check, or None."""
+    run_id = env("GITHUB_RUN_ID")
+    listed = api_or_missing(f"actions/runs/{run_id}/artifacts?name={runs.name}&per_page=100", runs.token, there=True)
+    return max((made_at(item) for item in listed.get("artifacts") or [] if item.get("name") == runs.name and str(
+        (item.get("workflow_run") or {}).get("id")) == run_id and TIME_RE.fullmatch(made_at(item))), default=None)
+
+
+def attempt_began(until, token):
+    """When the attempt of this run began that stored its artifact at a time."""
+    for attempt in range(int(env("GITHUB_RUN_ATTEMPT")), 0, -1):
+        found = api_or_missing(f"actions/runs/{env('GITHUB_RUN_ID')}/attempts/{attempt}", token) or {}
+        if str(found.get("run_started_at") or until) < until:
+            return found["run_started_at"]
+    return until
+
+
+def said_baseline(name):
+    """The run and the attempt that the check's report names as its baseline, twice None when it had none, or nothing.
+    Nothing else in that report is read."""
+    path = temp_root()/"tallylock-comment"/name/"artifact"/f"tallylock-{name}-gate.json"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_LIMIT:
+        return None
+    said = (parsed_report(path.read_bytes()) or {}).get("action")
+    said = said.get("branch_baseline") if isinstance(said, dict) else None
+    found = (said.get("run"), said.get("attempt")) if isinstance(said, dict) else ()
+    return found if found == (None, None) or found and all(type(item) is int and item > 0 for item in found) else None
+
+
+def lost(runs, said):
+    """Whether GitHub holds no receipt file any more of the run and the attempt that the check's report names: somebody
+    deleted it, or ran that run again, or it has expired."""
+    listed = api_or_missing(f"actions/runs/{said[0]}/artifacts?name={runs.name}&per_page=100", runs.token) or {}
+    held = [item.get("id") for item in listed.get("artifacts") or [] if item.get("name") == runs.name
+            and not item.get("expired")]
+    return all((runs.read.get(number) or {}).get("attempt", said[1]) != said[1] for number in held)
+
+
+def later_run(st, inp, token, tallylock, commits, base, branch, runs, now, found):
+    """[what to say of a later run of the base branch, its commit, its run], or None. newest: this change has to be
+    tested on top of it first. ended: a new run of this check is compared with it. going: so it is when that run has
+    ended. The newest commit comes first, because it covers the others. Nothing is looked up where the baseline is a
+    good one of the very commit, or where the branch has none yet."""
+    ended = not isinstance(now, Stop) and now["kind"] == "branch" and now["made"] > found.get("made", "")
+    if not ended and (found["kind"] == "branch" and not found["behind"] and found["state"] != "worse"
+                      or found["kind"] != "branch" and not found["reason"]):
+        return None
+    try:
+        runs.at(None)
+        fetch_commits(commits.cwd, [f"refs/heads/{branch}:{NEWEST_REF}"], token, "--filter=tree:0")
+        tip = commit_of(NEWEST_REF, cwd=commits.cwd)
+        newest = {} if not tip or commits.ancestor(tip, base) else recorded_baseline(
+            st, inp, inp["name"], token, tallylock, commits, branch, tip, None, runs=runs)
+        if newest.get("kind") == "branch" and not commits.ancestor(newest["commit"], base):
+            return ["newest", newest["commit"], newest["run"]]
+        going = [] if ended or found.get("commit") == base else [
+            run for page in runs.pages(branch, base) for run in page if runs.unfinished(run)]
+    except Stop:
+        going = []
+    return ["ended", now["commit"], now["run"]] if ended else ["going", base, going[0]["id"]] if going else None
 
 
 def workflow_steps(commit, token):
@@ -3712,13 +3998,14 @@ def named(name):
 
 
 def gate_answer(text, name):
-    """(the answer, "so" or "but" or "and", " for another reason" or None, what follows or None) from the first line of
-    tallylock gate's comment, or None. Since 0.3.7 it can follow that the base branch was worse than the last release
-    already. Up to 0.3.4 that line always has the name, and does not say whether the answer is the reason."""
-    word = "([a-z][a-z0-9 ,()]*?)"
-    new = rf"{re.escape(named(name))}: {word}, (so|but|and) the check (?:passes|fails)( for another reason)?" + (
-        r"(, (?:but|and) still worse than (?:the anchor|release [^\n]+), as [^\n]+ already was)?\n")
-    old = rf"{re.escape(f'### TallyLock ({name})')}: {word}, check (?:passed|blocked)()()()\n"
+    """(the answer, "so" or "but" or "and", " for another reason" or None, what follows or None, how many new cases are
+    not in the lock or None) from the first line of tallylock gate's comment, or None. Since 0.3.7 it can follow that
+    the base branch was worse than the last release already, and since 0.3.8 that cases are not in the lock. Up to 0.3.4
+    that line always has the name, and does not say whether the answer is the reason."""
+    new = rf"{re.escape(named(name))}: ({ANSWER}?), (so|but|and) the check (?:passes|fails)( for another reason)?" + (
+        r"(, (?:but|and) still worse than (?:the anchor|the older release|release [^\n]+?), as [^\n]+? already was)?"
+        r"(, (?:but|and) [0-9]+ new cases? (?:is|are) not in the lock)?\n")
+    old = rf"{re.escape(f'### TallyLock ({name})')}: ({ANSWER}?), check (?:passed|blocked)()()()()\n"
     found = re.match(new, text) or re.match(old, text)
     return found and found.groups()
 
@@ -3727,7 +4014,7 @@ def already_worse(data, word, link):
     """The end of a first line when the base branch was worse than the last release already, from the action's facts."""
     tag, branch = (data.get("anchor") or {}).get("tag"), (data.get("baseline") or {}).get("branch")
     return f", {'and' if ', but ' in word or link == 'but' else 'but'} still worse than " + (
-        f"release {safe_code(tag)}" if tag else "the anchor") + f", as {safe_code(branch or '')} already was"
+        f"release {safe_code(tag)}" if tag else "the older release") + f", as {safe_code(branch or '')} already was"
 
 
 # The only HTML in tallylock gate's comment: one fold, with fixed words between its tags. The empty lines end each
@@ -3933,19 +4220,24 @@ def other_options(data):
     return " ".join(said)
 
 
-def ending(word, verdict, result, link="", other="", more=""):
+# How the check's job ended, as GitHub says it.
+ENDED = {"success": "is green", "failure": "is red", "cancelled": "was cancelled", "skipped": "was skipped"}
+
+
+def ending(word, verdict, result, link="", other="", more="", uncounted=""):
     """What the first line says about the check. Only GitHub knows how its job ended, so this job's own answer is not
     enough to say it. "so": the answer is the reason. "but": it is not, or the two do not agree. "and" is always true.
-    link, other and more: what tallylock gate wrote there itself. It counts when the check ended as this job says."""
+    link, other, more and uncounted: what tallylock gate wrote there itself. It counts when the check ended as this job
+    says."""
     agree = (verdict, result) in (("pass", "success"), ("blocked", "failure"))
     if not (agree and link):
         good = "better|no clear change|a real (?:drop|rise)," if verdict == "pass" else "worse|the cost is not known"
         link = "so" if agree and re.match(good, word) else "but" if verdict == "pass" or result == "success" else "and"
-        other = more = ""
+        other = more = uncounted = ""
     if ", but " in word:
         link = "and"
-    return f"{link} this check " + {"success": "is green", "failure": "is red", "cancelled": "was cancelled",
-                                    "skipped": "was skipped"}[result] + (other or "") + (more or "")
+    return f"{link} this check {ENDED[result]}" + (other or "") + (more or "") + (
+        uncounted if uncounted and result == "success" else "")
 
 
 def repair_first(baseline):
@@ -3957,6 +4249,75 @@ def repair_first(baseline):
             f"the check merges it. [What else you can do]({MAIN_PAGE})")
 
 
+def main_run(baseline, words, run):
+    """Words about a run of the base branch, with a link to its page, or without one for no run."""
+    return linked(words.format(safe_code(baseline["branch"])), run and run_page({"run": run}))
+
+
+def again(data, words="", start=""):
+    """Run this check again, for whoever can: the author of a pull request from a fork cannot. start: the words before
+    it. words: what that gives, where it is that commit's own check again."""
+    if (data.get("pull") or {}).get("fork"):
+        said = "push a new commit, or ask somebody with write access to run this check again."
+    else:
+        said = f"run this check again{words}."
+    return f"{start}{said}" if start else said[0].upper() + said[1:]
+
+
+def for_fork(text, data):
+    """A text of this action in which nobody is told to do what the author of a pull request from a fork cannot do."""
+    return text if not (data.get("pull") or {}).get("fork") else reworded(text, lambda words, _: words.replace(
+        "Run this check again", "Push a new commit, or ask somebody with write access to run this check again"))
+
+
+def later_words(data):
+    """What to do when a later run of the base branch gives a better comparison, as at most one sentence."""
+    baseline, (what, commit, run) = data.get("baseline"), data.get("later") or (None, "", 0)
+    if not what:
+        return ""
+    if what == "newest":
+        return (f"To be compared with {main_run(baseline, 'the newest {}', run)}, bring your branch up to date (merge "
+                f"{safe_code(baseline['branch'])} into it). Running this check again is not enough.")
+    check, there = main_run(baseline, "The check of {} at " + commit[:8], run), " to be compared with it"
+    if what == "ended":
+        return f"{check} ended after this check had looked for its baseline. {again(data, there)}"
+    return (f"{check} had not ended when this {data.get('place', 'comment')} was written. "
+            f"{again(data, there, 'When it has ended with results, ')}")
+
+
+def also_without(data, word):
+    """That the base branch itself gives no results where this pull request was tested, and what to do then. For a check
+    whose own runs gave none either."""
+    baseline = data.get("baseline") or {}
+    empty, name = baseline.get("without_results") or {}, safe_code(baseline.get("branch") or "")
+    if not empty or empty["commit"] != data.get("base"):
+        return ""
+    none = "no" if empty["empty"] == "no_results" and re.match("no results|no run", word) else "no usable"
+    said = (main_run(baseline, "The check of {} at " + empty["commit"][:8], empty["run"])
+            + f" gave {none} results either, so the cause may not be in this pull request. ")
+    if env("GITHUB_EVENT_NAME") == "merge_group":
+        return f"{said}When {name} is repaired, add the pull request to the queue again."
+    newer = (data.get("later") or [""])[0] == "newest"
+    start = f"A newer check of {name} has results: bring" if newer else (
+        f"If {name} is broken, it has to be repaired first. Then bring")
+    return (f"{said}{start} your branch up to date (merge {name} into it). Running this check again would only test "
+            f"the old {name} again.")
+
+
+def other_words(data):
+    """That the check's report names another baseline than this comment has, or nothing."""
+    run, known = data.get("other") or (None, False)
+    if not data.get("other"):
+        return ""
+    return ("The check's own report " + (
+        "says that it had no baseline." if not run else "names another baseline." if not known else
+        f"names {main_run(data['baseline'], 'another run of {}', run)} as its baseline.") + f" {again(data)}")
+
+
+# The gate's own line about another lock, when it fails the check.
+FAILS_COMPARED = re.compile(r"^- Fails the check: [^\n]*, so nothing was compared\.", re.M)
+
+
 def answer_text(st, data):
     """(verdict, word, text, by_gate): this job's answer, and whether its text is the gate's own. The action writes the
     first line, the warnings right under it and the end, because tallylock gate cannot know what limits the answer."""
@@ -3964,7 +4325,7 @@ def answer_text(st, data):
     name, verdict, path = inp["name"], data.get("verdict"), st.path("comment.md")
     base, blocks = safe_code(pull["base_ref"].removeprefix("refs/heads/")), data.get("blocks") or []
     noted = [key for key in data.get("notes", []) if key not in OLDER_NOTES or not knows(data, 0, 3, 7)]
-    ran, by_gate, said, own, repair, late = False, False, (), False, False, []
+    ran, by_gate, said, own, repair, gone, late, also = False, False, (), False, False, False, [], ""
     if data.get("stopped"):
         verdict, word = "blocked", "not compared"
         body = f"- Fails the check: {SENTENCES[data['stopped']]}"
@@ -3980,10 +4341,19 @@ def answer_text(st, data):
         # The first thing to repair is this pull request's own eval. A reason that the action adds comes after that, or
         # it means that nothing was compared.
         own = "no_results" in blocks or without_own_results(word)
-        repair = blocks[:1] == ["branch_without_results"] and not own
-        lines = [repair_first(baseline)] if repair else [f"- Fails the check: {SENTENCES[code]}" for code in blocks]
+        repair, gone = blocks[:1] == ["branch_without_results"] and not own, "baseline_gone" in blocks and not own
+        # The gate says the same about the lock, and what to do about it is said already.
+        told = {"baseline_gone"} if not data.get("later") or not FAILS_COMPARED.search(body) else {
+            "baseline_gone", "baseline_old_lock"}
+        lines = [repair_first(baseline)] if repair else [
+            f"- Fails the check: {SENTENCES[code]}" for code in blocks if code not in told]
         if without_own_results(word):
-            lines, late = [], lines
+            also = also_without(data, word)
+            lines, late = [], [] if also else lines
+        elif gone:
+            run = main_run(baseline, "The run of {}", data["other"][1] and data["other"][0])
+            word, lines = "not compared", [
+                f"{run} that this check was compared with has no receipt file any more. {again(data)}"]
         elif blocks:
             word, said = "not compared", ("so",)
         elif baseline.get("reason") and word.startswith("nothing to compare"):
@@ -3997,26 +4367,29 @@ def answer_text(st, data):
     if data.get("stopped"):
         said = ("so",)
     seen = data
-    if len(said) == 3 and said[2]:
+    if len(said) == 4 and said[2]:
         # What the last run of the base branch said of itself is no news beside that.
-        said = (*said[:2], already_worse(data, word, said[0]))
+        said = (*said[:2], already_worse(data, word, said[0]), said[3])
         seen = {**data, "baseline": {**baseline, "state": "fine"}}
     if not compared(word):
         data = {**data, "test": [], "named": []}
     result, passed = inp["check_result"], inp["check_result"] == "success"
     first, second = first_looks(data, "below " if passed and by_gate else "")
-    shown, alone = f"{base} has no usable results" if repair else word, repair or bool(NO_NUMBERS.match(word))
-    line = f"{named(name)}: {shown}, {ending(word, verdict, result, *said)}"
-    top = [line] if alone else [headline(line, word, seen, passed, True), *first, *(second if passed else [])]
+    shown, alone = f"{base} has no usable results" if repair else word, repair or gone or bool(NO_NUMBERS.match(word))
+    line = f"{named(name)}: {shown}, {ending(word, verdict, result, *said)}" if not gone else (
+        f"{named(name)}: this check {ENDED[result]}, but its comparison cannot be shown here")
+    top = [line] if alone else [*headline(line, word, seen, passed), *first, *(second if passed else [])]
     apart = other_options(data) if ran else ""
     if verdict == "pass" and not passed:
         verdict = "blocked"
-        top.append(f"GitHub says that the check job ended as {result}, and this comparison does not show why. "
-                   + (apart or "See the job's log and summary."))
+        why = "" if apart else other_words(data)
+        top.append(f"GitHub says that the check job ended as {result}" + (f". {why}" if why else (
+            ", and this comparison does not show why. "
+            f"{apart or 'Open ' + linked('the log of this check', data.get('log') or run_url()) + '.'}")))
         apart = ""
-    elif verdict == "blocked" and passed:
+    elif verdict == "blocked" and passed and not gone:
         top.append("The check job passed, but the same comparison, made again outside the job that ran this pull "
-                   f"request's code, does not. {apart or 'Find out why before you merge.'}")
+                   f"request's code, does not. {apart or other_words(data) or 'Find out why before you merge.'}")
         apart = ""
     facts = [f"Tested on top of {base} at {data['base'][:8]}."] if data.get("base") else []
     facts += [baseline_run(baseline)] if baseline.get("kind") == "branch" else []
@@ -4029,16 +4402,18 @@ def answer_text(st, data):
     details = [" ".join(facts), *(NOTES[key] for key in FOLD_NOTES if key in noted), *empty_releases(data)]
     (top if (verdict == "blocked" or baseline.get("kind") == "branch_missing") and not own else details).extend(
         passed_over(baseline))
+    (top if compared(word) and word != "worse" else details).append(got_worse(baseline))
+    (details if passed or own else top).append("" if also else later_words(data))
     fold, title = FOLD.search(f"{body}\n"), "More: the commits, the baseline and the options"
     if fold:
         body, title = body[:fold.start()].rstrip("\n"), fold.group(1)
         details.insert(0, fold.group(2).strip("\n"))
     late += first + second if alone else [] if passed else second
-    if late:
+    if late or also:
         # A red answer first says what is wrong and what to do next, and a first one what there is.
         start, step, rest = body.partition("\n\nNext: ")
         step, _, rest = rest.partition("\n\n") if step else ("", "", "")
-        body = "\n\n".join(filter(None, [start, f"Next: {step}" * bool(step), *late, rest]))
+        body = "\n\n".join(filter(None, [start, also, f"Next: {step}" * bool(step), *late, rest]))
     details = [f"<details><summary>{title}</summary>", *filter(None, details), "</details>"]
     end = [f"This is for commit {pull['head'][:8]}, as it would be after the merge into {base}."]
     if ran:
@@ -4049,7 +4424,7 @@ def answer_text(st, data):
                  own and key == "branch_not_found")),
              *(details if ran and len(details) > 2 else []), apart,
              f"Looser than the default: {', '.join(loose)}." if loose else "", " ".join(filter(None, end))]
-    return verdict, word, "\n\n".join(filter(None, parts)) + "\n", by_gate
+    return verdict, word, for_fork("\n\n".join(filter(None, parts)), data) + "\n", by_gate
 
 
 def marker(name):
@@ -4292,7 +4667,8 @@ def comment_outputs(st):
 PHASES = {
     "check": {"pre": check_pre, "checkout": check_checkout, "clean": check_clean, "install": check_install,
               "baseline": check_baseline, "restore": check_restore, "record": check_record,
-              "timestamp": check_timestamp, "export": check_export, "verify": check_verify, "gate": check_gate,
+              "timestamp": check_timestamp, "export": check_export, "verify": check_verify, "look": check_look,
+              "gate": check_gate,
               "annotate": check_annotate, "summary": check_summary, "paths": check_paths,
               "outputs": check_outputs},
     "store": {"pre": store_pre, "merge": store_merge, "outputs": store_outputs},
@@ -4303,10 +4679,11 @@ PHASES = {
 }
 # Phases that print annotations or must see the token mask before commands pause.
 LOUD = {"annotate"}
-TOKEN_PHASES = {("check", "baseline"), ("check", "restore"), ("store", "merge"), ("attach", "recheck"),
-                ("attach", "sign"), ("attach", "release"), ("comment", "resolve"), ("comment", "post")}
+TOKEN_PHASES = {("check", "baseline"), ("check", "restore"), ("check", "look"), ("store", "merge"),
+                ("attach", "recheck"), ("attach", "sign"), ("attach", "release"), ("comment", "resolve"),
+                ("comment", "post")}
 # Check phases after the eval: the TallyLock install must be the one recorded before it ran.
-AFTER_EVAL = {"timestamp", "export", "verify", "gate", "paths"}
+AFTER_EVAL = {"timestamp", "export", "verify", "look", "gate", "paths"}
 
 
 def main(argv):
