@@ -5,6 +5,7 @@ Usage: python3 test/tb_branch.py [WORK_DIR]
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -1201,6 +1202,22 @@ def anchor(report, venv):
                  and "could not be compared with this commit" not in result.summary, f"{result!r} {reasons(result)}")
 
 
+def both_steps(check="", comment=""):
+    """The workflow file with a comment step, as a reader has it, and one more line in either step."""
+    lines = [f"          {line}\n" if line else "" for line in (check, comment)]
+    return f"""{pulls.ASKS}          require-timestamp: false
+{lines[0]}  comment:
+    needs: check
+    steps:
+      - uses: TriplePassLabs/tallylock-action/comment@v2
+        with:
+          lock: evals/lock.json
+          baseline: branch
+          require-timestamp: false
+{lines[1]}          check-result: ${{{{ needs.check.result }}}}
+"""
+
+
 def told_by(project):
     """A function for the check and the comment of one run: the result, its first line, and the comment as a reader sees
     it, without backslashes. other is what the comment job gets when that is not the same."""
@@ -1209,7 +1226,7 @@ def told_by(project):
         project.head(pull)
         result = project.check(event, inputs)
         (project.gh/"comments.json").unlink(missing_ok=True)
-        project.comment(event, inputs if other is None else other)
+        project.comment(event, inputs if other is None else other, env={"GITHUB_JOB": "comment"})
         body = (project.comments() or [{"body": "\n\n\n"}])[-1]["body"].split("\n", 3)[3]
         return result, (result.summary.splitlines() or [""])[0], body.replace("\\", "")
     return told
@@ -1228,11 +1245,27 @@ def added(report, venv):
         project.make_lock()
 
     result, line, body = told(project.pull(edit=lambda: names.write_text(json.dumps(more))), 801)
+    page = f"{h.SERVER}/owner/demo/actions/runs/801/attempts/1"
+    command = ("tallylock lock new --replace --profile 'deepeval-test-run-v1' --cases-from '{}' --name 'noise set' "
+               "--pass-rule 'PASS_RULE_FILE' --out 'evals/lock.json'")
+    paste = ("\n\nTo count the 2 cases that are not in the lock, run your eval once, write a new lock with this "
+             "command, and commit it in this pull request:\n\n```sh\n{}\n```\n\nPut your own {}\n\n")
     report.check("new cases and the old lock: the old cases are compared, and a warning counts the new ones",
                  result.code == 0 and line == "## TallyLock release check: passed, no clear change, but this pull "
                  "request may change the test itself."
                  and reasons(result).get("cases_not_locked") == "warn" and "with 30 cases each." in body
-                 and "2 cases in the candidate's results are not in the lock" in body, f"{result!r} {body}")
+                 and "2 cases in the candidate's results are not in the lock, so they were not compared. To count "
+                 "them, write a new lock." in result.summary, f"{result!r} {result.summary} {body}")
+    report.check("and the comment says where their names are, and how to count them", "- Warning: 2 cases in the "
+                 f"results are not in the lock, so they were not compared. [The log of this check]({page}) says which."
+                 "\n" in body and "case-31" in result.log and "case-32" in result.log and paste.format(command.format(
+                     "RESULTS_FILE"), "values in place of `RESULTS_FILE` and `PASS_RULE_FILE`.") in body,
+                 f"{result.log[-1500:]} {body}")
+    result, line, body = told(project.pull(edit=lambda: (names.write_text(json.dumps(more)), project.workflow(
+        both_steps(f"import: {h.IMPORT}")))), 807)
+    report.check("with a workflow file that shows both steps the command names the results file too", result.code == 0
+                 and paste.format(command.format(h.IMPORT.split(":")[1]), "value in place of `PASS_RULE_FILE`.")
+                 in body, f"{result!r} {body}")
     result, line, body = told(project.pull(edit=lock), 802)
     report.check("new cases and a new lock: the old cases are compared at once, and the new ones are counted",
                  result.code == 0 and result.outputs["pass-rate"] == "not_worse"
@@ -1287,7 +1320,11 @@ def removed(report, venv):
     changed = f"not compared, {ours}"
     gone = "The lock changed since the baseline (1 case is gone), so nothing was compared."
     named = "Case that is gone since the baseline (1):\n"
-    advice = "If the pull request is meant to change the lock, set"
+    decide = f"{gone} That can hide a drop, so a person has to decide."
+    stays = ("The line can stay in the file: it accepts this lock only, also later. Or let somebody who may bypass the "
+             "check merge it. The next run of the base branch then records the new baseline.\n")
+    steps, jobs = "in the step of this check and in the step of its comment", (
+        "in the jobs `check` and `comment` of `.github/workflows/tallylock.yml`")
 
     def once(result, body):
         """Whether the summary and the comment say what changed, and name the case once."""
@@ -1295,19 +1332,29 @@ def removed(report, venv):
             result.summary.replace("\\", ""), body))
     pull = project.pull(edit=lock)
     result, line, body = told(pull, 822)
+    digest = (re.findall("^on-lock-change: accept:([0-9a-f]{64})$", body, re.M) or ["none"])[0]
+    one, option = {"on-lock-change": f"accept:{digest}"}, f"on-lock-change: accept:{digest}"
+
+    def advice(how, start=""):
+        """What the comment says to accept this lock."""
+        return (f"{start}If the change of the lock is meant, accept this lock and no other. For that, {how}:\n\n```yaml"
+                f"\n{option}\n```\n\n{stays}")
     report.check("a lock without one of them blocks: the first line says not compared, the comment says what changed, "
                  "which case is gone and what to do", result.code == 3 and result.outputs["reasons"] == "lock_changed"
                  and line == f"## TallyLock release check: blocked, {changed}." and once(result, body)
                  and body.startswith(f"### TallyLock: not compared, so this check is red, {ours}\n")
-                 and f"{gone} That can hide a drop, so a person has to decide. {advice} on-lock-change: accept" in body,
-                 f"{result!r} {result.summary[:900]} {body}")
+                 and f"{decide}\n" in body and advice(f"add this line under `with:` {steps}") in body
+                 and f"{decide} If the pull request is meant to change the lock, set {option}, which accepts this lock "
+                 "and no other, or let somebody who may bypass the check merge it." in result.summary.replace("\\", "")
+                 and f"lock {digest[:8]};" in result.summary, f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 823, accept)
     report.check("on-lock-change: accept in both jobs lets it pass, and the first line still says it", result.code == 0
                  and reasons(result).get("lock_changed") == "warn"
                  and line == f"## TallyLock release check: passed, {changed.replace(', and', ', but')}."
                  and once(result, body)
                  and body.startswith(f"### TallyLock: not compared, but this check is green, {ours}\n")
-                 and advice not in body and "\n\nLooser than the default: `on-lock-change: accept`.\n\n" in body,
+                 and "If the change" not in body
+                 and "\n\nLooser than the default: `on-lock-change: accept`.\n\n" in body,
                  f"{result!r} {result.summary[:900]} {body}")
     result, line, body = told(pull, 824, accept, {})
     report.check("accept in the check alone: the comment does not agree", result.code == 0 and body.startswith(
@@ -1316,21 +1363,46 @@ def removed(report, venv):
         "\n\nThe check job passed, but the same comparison, "),
         f"{result!r} {body}")
 
+    # The same with the line for this one lock, in a workflow file that shows both steps.
+    def set_in(check="", comment=""):
+        return project.pull(edit=lambda: (lock(), project.workflow(both_steps(check, comment))))
+    result, line, body = told(set_in(option, option), 833, one)
+    report.check("the line of the comment in both steps lets this lock pass", result.code == 0
+                 and reasons(result).get("lock_changed") == "warn" and once(result, body) and all(
+                     f"{gone} The option on-lock-change accepts this lock.\n" in text for text in (
+                         result.summary.replace("\\", ""), body)) and "If the change" not in body and body.startswith(
+                     f"### TallyLock: not compared, but this check is green, {ours}\n"),
+                 f"{result!r} {result.summary[:900]} {body}")
+    result, line, body = told(set_in(option), 834, one, {})
+    report.check("the line in the check alone: the comment names it, and where it goes", result.code == 0
+                 and f"does not. The check ran with `on-lock-change: accept:{digest[:8]}...`, and this comment step "
+                 "did not. Add the line there too.\n" in body and advice(
+                     f"put this line, in place of an old one, under `with:` {jobs}") in body, f"{result!r} {body}")
+    wrong = f"on-lock-change: accept:{'9' * 64}"
+    result, line, body = told(set_in(wrong, wrong), 835, dict([wrong.split(": ")]))
+    report.check("the line of another lock in both steps: it blocks, and the comment says which line to change",
+                 result.code == 3 and result.outputs["reasons"] == "lock_changed" and advice(
+                     f"change the line with `on-lock-change` {jobs} to this one",
+                     "The option on-lock-change accepts another lock than this one. ") in body, f"{result!r} {body}")
+
     # It is merged. Until the run of main with the new lock is done, the nearest baseline has the old one.
-    merged = project.commit("a case less, and the new lock", edit=lock)
+    merged = project.commit("a case less, and the new lock", edit=lambda: (
+        lock(), project.workflow(both_steps(option, option))))
     other = project.pull(edit=lambda: note.write_text("another change\n"))
     said = OLD_LOCK
-    for run_id, inputs, codes in ((825, None, "lock_changed baseline_old_lock"), (826, accept, "baseline_old_lock")):
+    for run_id, inputs, codes in ((825, None, "lock_changed baseline_old_lock"), (826, accept, "baseline_old_lock"),
+                                  (836, one, "baseline_old_lock")):
         result, line, body = told(other, run_id, inputs)
-        report.check("a pull request that leaves the lock alone waits for that run" + ", also with accept" * bool(
-            inputs), result.code == 3 and result.outputs["reasons"] == codes and body.startswith(
+        report.check("a pull request that leaves the lock alone waits for that run" + (
+            f", also with {inputs['on-lock-change'][:15]}" if inputs else ""), result.code == 3
+            and result.outputs["reasons"] == codes and body.startswith(
                 "### TallyLock: not compared, so this check is red, with a baseline 1 commit older than the base\n")
             and body.splitlines()[2] == f"- Fails the check: {said}"
             and result.summary.splitlines()[2] == f"- Blocked: `baseline_old_lock`. {said}",
             f"{result!r} {result.summary[:900]} {body}")
         report.check("and it is told nothing else to do, but which case is gone", once(result, body) and all(
-            text.count(f"{gone}\n") == 1 for text in (result.summary.replace("\\", ""), body)),
-            f"{result.summary[:1200]} {body}")
+            text.count(f"{gone}\n") == 1 for text in (result.summary.replace("\\", ""), body))
+            and "If the change" not in body, f"{result.summary[:1200]} {body}")
     # A lock that the workflow makes from another file is no part of the difference, but the option is, when it is set.
     for run_id, what, edit in ((827, "changes the lock itself", lambda: project.make_lock("noise set, second")),
                                (832, "sets the option in the workflow", lambda: project.workflow(f"{pulls.ASKS}\n"))):
@@ -1509,8 +1581,8 @@ def empty(report, venv):
     told, score = told_by(project), {**NO_LOCK, "score-direction": "higher"}
     for run_id, case, inputs, crash, why, hint, note in (
             (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False,
-             "the command gave no score that TallyLock can read.", "Let your eval print its score on a line of its own, "
-             "for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own"),
+             "the command gave no score that TallyLock can read.", "Let your eval print its score on a line of its "
+             "own, for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own"),
             (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing, was older than "
              "the run, or could not be read.", "", "wrote the file that import names"),
             (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True, "the command ended with "
@@ -1744,22 +1816,28 @@ def plain(report, venv):
     told, notes = told_by(project), project.repo/"notes.txt"
     start = project.commit("the workflow", edit=project.workflow)
     project.record(520, inputs=unknown)
-    for run_id, has, lacks, act, inputs, others in (
-            (520, "candidate", "baseline", "add", None, None),
-            (530, "baseline", "candidate", "take away", unknown, {"score-direction": "higher"})):
+    for run_id, has, lacks, act, what, value, inputs, others in (
+            (520, "candidate", "baseline", "add", "this lock and no other", "[0-9a-f]{64}", None, None),
+            (530, "baseline", "candidate", "take away", "that there is no lock any more", "none", unknown,
+             {"score-direction": "higher"})):
         said = f"The {has} has a lock and the {lacks} has none, so nothing was compared."
-        for number, case, edit, codes, more, times in (
-                (1, "that does it is told what it can do", lambda: project.workflow(f"{pulls.ASKS}# {act} the lock\n"),
-                 "lock_changed", " That can hide a drop, so a person has to decide. If the pull request is meant to "
-                 f"{act} the lock, set on-lock-change: accept for it", 0),
-                (2, "that does not is told to wait for main", lambda: notes.write_text(act),
-                 "lock_changed baseline_old_lock", "\n", 1)):
-            result, line, body = told(project.pull(edit=edit), run_id + number, inputs, others)
-            report.check(f"{act} the lock: a pull request {case}", result.code == 3
-                         and result.outputs["reasons"] == codes and all(
-                             text.count(said + more) == 1 and text.count(OLD_LOCK) == times
-                             for text in (result.summary.replace("\\", ""), body)),
-                         f"{result!r} {result.summary[:1200]} {body}")
+        decide, set_it = " That can hide a drop, so a person has to decide.", (
+            f"If the change of the lock is meant, accept {what}. For that, add this line under `with:` in the step of "
+            "this check and in the step of its comment:\n\n```yaml\non-lock-change: accept:")
+        result, line, body = told(project.pull(edit=lambda: project.workflow(f"{pulls.ASKS}# {act} the lock\n")),
+                                  run_id + 1, inputs, others)
+        summary = result.summary.replace("\\", "")
+        report.check(f"{act} the lock: a pull request that does it is told what it can do", result.code == 3
+                     and result.outputs["reasons"] == "lock_changed" and body.count(f"{said}{decide}\n") == 1
+                     and re.search(f"{re.escape(set_it)}{value}\n```\n\nThe line can stay in the file: ", body)
+                     and re.search(re.escape(f"{said}{decide} If the pull request is meant to {act} the lock, set "
+                                             "on-lock-change: accept:") + f"{value}, which accepts ", summary)
+                     and OLD_LOCK not in summary + body, f"{result!r} {summary[:1200]} {body}")
+        result, line, body = told(project.pull(edit=lambda: notes.write_text(act)), run_id + 2, inputs, others)
+        report.check(f"{act} the lock: a pull request that does not is told to wait for main", result.code == 3
+                     and result.outputs["reasons"] == "lock_changed baseline_old_lock" and "If the change" not in body
+                     and all(text.count(f"{said}\n") == text.count(OLD_LOCK) == 1 for text in (
+                         result.summary.replace("\\", ""), body)), f"{result!r} {result.summary[:1200]} {body}")
         merged = project.commit(f"main: {act} the lock", edit=lambda: notes.write_text(f"{act} it on main\n"))
         first = project.record(run_id + 5, inputs=inputs)
         report.check(f"{act} the lock: main's first run after that is a first baseline, and says so", first.code == 0
