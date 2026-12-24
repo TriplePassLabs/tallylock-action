@@ -317,9 +317,9 @@ def life(report, venv):
         now = project.comments()
         shown.append((len(now), [said in item["body"] for item in now[4:]], [
             f"/runs/{number}/attempts/1)" in now[-1]["body"] for number in (280, 281, 282)]))
-    report.check("a second workflow file with the same name of the check has a comment of its own, which says so, and "
-                 "the first one says it too when it is written again", shown == [
-                     (5, [False], [True, False, False]), (6, [False, True], [False, True, False]),
+    report.check("a second workflow file with the same name of the check has a comment of its own, and each of the two "
+                 "says so from the start", shown == [
+                     (5, [True], [True, False, False]), (6, [True, True], [False, True, False]),
                      (6, [True, True], [False, True, False])] and f"/runs/282/attempts/1)" in now[4]["body"],
                  f"{shown} {[item['body'] for item in now[4:]]}")
 
@@ -804,6 +804,9 @@ def own_states(report, action):
                 [three, was, ["a", "b"]]]}, ["a", "b", "c"], [[one, three, ["c"]], [three, was, ["a", "b"]]]),
             ("fifty names in all", {"state": "worse", "against": three, "broke": long[:49], "since": [
                 [three, was, ["a", "b"]], [was, two, ["d"]]]}, [*long, "a", "b", "d"], [
+                    [one, three, long[:49]], [three, was, ["a"]]], True),
+            ("fifty names, and that is all", {"state": "worse", "against": three, "broke": long[:49], "since": [
+                [three, was, ["a"]], [was, two, ["d"]]]}, [*long, "a"], [
                     [one, three, long[:49]], [three, was, ["a"]]]),
             ("all pass again", {"state": "worse", "against": was, "broke": ["a"], "since": [[three, was, ["b"]]]}, [
                 "x"], []),
@@ -2319,14 +2322,80 @@ def two_files(report, action):
             "`name`, in the step of the check and in the step of its comment.")
     for others, start in (([], None), ([flow("prices")], "Two" + said.format("`prices.yml` and `tone.yml`")), (
             [flow("prices"), flow("a`b")], "3" + said.format("``a`b.yml``, `prices.yml` and `tone.yml`"))):
-        found = action.same_name(text, "release", others)
-        wanted = text if not start else text.replace("\n\nThis is for", f"\n\n{start}\n\nThis is for")
-        report.check(f"the comment names {len(others)} other workflow files, before its last paragraph",
-                     found == wanted, found)
+        found = [action.same_name(text, "release", others, verdict) for verdict in ("pass", "blocked", "error")]
+        end, top = [text if not start else text.replace(place, f"\n\n{start}{place}", 1) for place in (
+            "\n\nThis is for", "\n\nThe rest")]
+        report.check(f"the comment names {len(others)} other workflow files before its last paragraph, and above all "
+                     "without an answer", found == [end, end, top], str(found))
     late_list(report, action, comment, answer)
     taken_by_two(report, action, comment, answer)
     action.workflow_path, action.content_at = real
     nobody_writes(report, action, comment, answer)
+
+
+def one_name(report, action):
+    """A pull request adds or changes a workflow file. Both comments of two checks with one name say so at once."""
+    real, repo = action.workflow_path, WORK/"one-name"
+    action.TOOLS["git"], flow = shutil.which("git"), ".github/workflows/{}.yml".format
+    shutil.rmtree(repo, ignore_errors=True)
+    (repo/flow("x")).parent.mkdir(parents=True)
+    h.sh(["git", "init", "-q", "-b", "main"], cwd=repo)
+    own = "TriplePassLabs/tallylock-action"
+    no_comment = STEPS[:STEPS.index("  comment:")]
+    texts = {"lint": STEPS.replace(own, "acme/lint"), "release": STEPS.replace("pull_request:", "push:"),
+             "called": STEPS.replace("pull_request:", "workflow_call:"), "silent": no_comment,
+             "tone": STEPS.replace("          lock:", "          name: tone\n          lock:"),
+             "target": STEPS.replace("pull_request:", "pull_request_target:"), "calls": (
+                 "on: [push, pull_request]\njobs:\n  x:\n    uses: ./.github/workflows/called.yml\n"),
+             "later": STEPS.replace("  pull_request:", "  push:\n  # pull_request: soon"),
+             "quoted": STEPS.replace("on:\n  pull_request:", "'on': pull_request"),
+             "half": no_comment + STEPS[STEPS.index("  comment:"):].replace("          lock:", (
+                 "          name: x\n          lock:"))}
+
+    def commit(**files):
+        """A commit on top of main. A file without a text is deleted, and "=" stands for a copy of the first one."""
+        h.sh(["git", "checkout", "-q", "--detach", "main"], cwd=repo) if base else None
+        for name, text in files.items():
+            path = repo/(flow(name) if name != "other" else "other.py")
+            path.unlink() if text is None else path.write_text(STEPS if text == "=" else text)
+        return h.commit(repo, "a commit")
+    base = None
+    base = commit(tallylock="=", other="1", **texts)
+    asked = []
+
+    def found(tested, mine):
+        action.workflow_path = lambda: flow(mine)
+        asked.clear()
+        return [Path(path).stem for path in action.namesakes("release", base, tested, repo, read)]
+
+    def read(path):
+        asked.append(path)
+        try:
+            return h.sh(["git", "show", f"{tested}:{path}"], cwd=repo).encode() if "down" not in path else None
+        except Exception:
+            return None
+    many = {f"many-{number:02}": "=" for number in range(14)}
+    for what, files, mine, wanted, reads in (
+            ("a copy of this file", {"prices": "="}, "tallylock", ["prices"], 1),
+            ("this file, a copy of another", {"prices": "="}, "prices", ["calls", "quoted", "tallylock"], 11),
+            ("nothing of a workflow", {"other": "2"}, "tallylock", [], 0),
+            ("the workflow of the releases", {"release": texts["release"] + "#"}, "tallylock", [], 1),
+            ("one that only others call", {"called": texts["called"] + "#"}, "tallylock", [], 1),
+            ("one that calls such a one", {"calls": texts["calls"] + "#"}, "tallylock", ["calls"], 2),
+            ("one without a comment", {"silent": texts["silent"] + "#"}, "tallylock", [], 1),
+            ("one whose comment has another name", {"half": texts["half"] + "#"}, "tallylock", [], 1),
+            ("one of another name", {"tone": texts["tone"] + "#"}, "tallylock", [], 1),
+            ("one that starts on something else", {"target": texts["target"] + "#"}, "tallylock", [], 1),
+            ("one that will start on pull requests", {"later": texts["later"] + "#"}, "tallylock", [], 1),
+            ("one that cannot be read", {"down": "="}, "tallylock", [], 1),
+            ("one that is gone", {"quoted": None}, "tallylock", [], 0),
+            ("the name of this check back", {"tone": "="}, "tone", ["calls", "quoted", "tallylock"], 10),
+            ("fourteen copies", many, "tallylock", sorted(many)[:12], 12)):
+        tested = commit(**files)
+        names = found(tested, mine)
+        report.check(f"which other checks have this name, when a pull request changes {what}", names == wanted and len(
+            {*asked}) == reads, f"{names} {asked}")
+    action.workflow_path = real
 
 
 def late_list(report, action, comment, answer):
@@ -4604,6 +4673,11 @@ def first_line_ends(report, action):
             ("fifty, and maybe more", {"state": "fine", "since_more": True, "since": [
                 ["c" * 40, "d" * 40, ["a"] * 5 + ["b"] * 45, True]]},
              f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass."),
+            ("five, and maybe more", {"state": "fine", "since_more": True, "since": [
+                ["c" * 40, "d" * 40, list("abcde"), True]]},
+             f"{still}`a`, `b`, `c`, `d`, `e` and maybe more cases broke there and still do not pass."),
+            ("one, and maybe more", {"state": "fine", "since_more": True, "since": [["c" * 40, "d" * 40, ["a"], True]]},
+             f"{still}`a` and maybe more cases broke there and still do not pass."),
             ("two times", {"state": "fine", "since": [
                 ["c" * 40, "d" * 40, [name], True] for name in ("a", "`b\n")]},
              f"{still}`a` broke there and still does not pass. {still}`` `b\\n `` broke there and still does not "
@@ -4793,6 +4867,7 @@ def pieces(report, venv):
     no_second(report, action)
     under_github(report, action)
     two_files(report, action)
+    one_name(report, action)
     base_words(report, action, state, data)
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
@@ -4886,6 +4961,17 @@ def pieces(report, venv):
     except action.Stop as stop:
         stopped = stop.code
     report.check("a job that never gets a quiet moment stops with exit 5", stopped == 5, str(stopped))
+    # What the comment job knows of another check with this name stands in its summary too, a fork's included.
+    said, given = "Two workflow files use the name `release` for a TallyLock check: `x.yml`. Give each a name of", []
+    action.post_once = lambda *args: given.append(args[-1]) or ("moved", None)
+    for fork, verdict, place in ((True, "blocked", -2), (False, "blocked", -2), (True, None, 1)):
+        state.save({**data, "verdict": verdict, "earlier": [], "namesakes": [".github/workflows/x.yml"], "pull": {
+            **data["pull"], "fork": fork}})
+        action.comment_post(state)
+        parts = state.path("answer.md").read_text().split("\n\n")
+        report.check(f"the summary of a comment job {'for a fork ' * fork}names the other file, verdict {verdict}",
+                     parts[place].startswith(said) and str(parts).count(said) == 1, str(parts))
+    report.check("the comment gets it too", given == [[".github/workflows/x.yml"]], str(given))
     first_line_ends(report, action)
 
     # Every command has a time limit but the eval, and one that is stopped is a failure like any other.

@@ -22,7 +22,7 @@ What to do next:
 
 Also new:
 
-- Two workflow files whose checks have the same name each get a comment of their own, and the later one says that the names are the same. Until now one replaced the other's. When one of the checks gets a name of its own, its old comment says that it is out of date, and still counts its earlier checks.
+- Two workflow files whose checks have the same name each get a comment of their own, and both say that the names are the same. Until now one replaced the other's. When one of the checks gets a name of its own, its old comment says that it is out of date, and still counts its earlier checks.
 - "This pull request changes the check itself" stands only for files that the check uses. Every other changed file under `.github/` is named and linked in the fold.
 - At most two remarks stand behind the answer in the first line. The others are sentences below it.
 - When the download of a release's receipt breaks off, the next try works. Until now a part of the file was in its way, so all three tries failed.

@@ -1432,15 +1432,16 @@ HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),\\{}\[
 USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#,{}]+)""")
 USES_THERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#,{}]+@[^\s"'#,{}]*""")
 COMMENT_LINE = re.compile(r"^\s*#.*$", re.M)
-# How many files are read to see what a workflow uses.
+# What starts a workflow: its on:, with every line below it.
+STARTS = re.compile(r"""^(["']?)on\1:.*\n(?:[ \t#].*\n|\n)*""", re.M)
+# How many files are read to see what a workflow uses, and how many workflows to find another check of the same name.
 HUB_READS = 12
 
 
 def hub_names(text):
     """The paths in this repository that the text of a workflow file, an action or a script uses: any under .github/
     that it names, and actions elsewhere. Nothing of a comment line, of another repository or of the filters of on:."""
-    text = re.sub(r"""(?m)^(["']?)on\1:.*\n(?:[ \t#].*\n|\n)*""", "", f"{text}\n")
-    text = USES_THERE.sub("", COMMENT_LINE.sub("", text))
+    text = USES_THERE.sub("", COMMENT_LINE.sub("", STARTS.sub("", f"{text}\n")))
     return {posixpath.normpath(name) for name in [*HUB_PATH.findall(text), *USES_HERE.findall(text)]}
 
 
@@ -2643,11 +2644,12 @@ def still_broken(before, report):
     never, found, room = report.get("never_passed") or {}, [], KEPT
     own = [[before["commit"], before["against"], before["broke"]]] if before.get("state") == "worse" and before.get(
         "broke") and before["against"] not in (None, before["commit"]) else []
+    more = never.get("left_out") or own and before.get("more") or before.get("since_more")
     for commit, earlier, names in own + before.get("since", []):
-        names = [name for name in names if name in never.get("cases", [])][:room]
+        names = [name for name in names if name in never.get("cases", [])]
+        more, names = more or len(names) > room, names[:room]
         room -= len(names)
         found += [[commit, earlier, names]] * bool(names)
-    more = never.get("left_out") or own and before.get("more") or before.get("since_more")
     return {"since": found, **({"since_more": True} if more else {})} if found else {}
 
 
@@ -3051,18 +3053,18 @@ def got_worse(baseline):
     names = len(baseline.get("broke") or []) if baseline.get("state") == "worse" else 0
     said, name = [worse_now(baseline)] if worse_now(baseline) else [], safe_code(baseline.get("branch") or "")
     for commit, before, cases, direct in baseline.get("since") or []:
-        names += len(cases)
+        names, more = names + len(cases), bool(baseline.get("since_more"))
         if not said or names <= NAMED:
-            said.append(f"{name} got worse {since_when(commit, before, direct)}: "
-                        f"{few_of(cases, least='at least ' * bool(baseline.get('since_more')))} broke there and still "
-                        f"{'does' if len(cases) == 1 else 'do'} not pass.")
+            said.append(f"{name} got worse {since_when(commit, before, direct)}: {few_of(cases, 0, more)} broke there "
+                        f"and still {'does' if len(cases) == 1 and not more else 'do'} not pass.")
     return " ".join(said)
 
 
-def few_of(cases, more=0, least=""):
-    """The names of a few of these cases, and how many more there are."""
+def few_of(cases, more, least=False):
+    """The names of a few of these cases, and how many more there are. least: there can be more than that."""
     more += max(len(cases) - NAMED, 0)
-    return series([*map(safe_code, cases[:NAMED])] + [least + counted(more, "more case")] * bool(more))
+    rest = "at least " * least + counted(more, "more case") if more else "maybe more cases" * least
+    return series([*map(safe_code, cases[:NAMED]), *filter(None, [rest])])
 
 
 def since_when(commit, before, direct):
@@ -4051,6 +4053,7 @@ def comment_resolve(st):
         return texts[path]
     st.update(base=base, earlier=[] if pull["fork"] else answered_before(inp["name"], pull, token),
               lock_place=lock_place(inp["lock"], base, candidate, trees),
+              namesakes=namesakes(inp["name"], base, candidate, trees, read),
               **what_changed(inp, base, candidate, {}, command, trees, read=read))
     try:
         if inp["baseline"] == "branch":
@@ -4068,6 +4071,21 @@ def comment_resolve(st):
         baseline["since"] = [[*item, commit_of(f"{item[0]}^1", cwd=folder) == item[1]] for item in baseline["since"]]
     st.update(baseline=baseline, anchor=anchor, **more, steps=workflow_steps(candidate, token),
               **what_changed(inp, base, candidate, baseline, command, trees, token, read))
+
+
+def namesakes(name, base, candidate, cwd, read):
+    """The other workflow files that check pull requests under this name and write a comment, when this pull request
+    adds or changes one of them, or this check's own file. So each of the comments says so at once. The check of a
+    release writes no comment and may share the name. The changed files come first, and no more than HUB_READS."""
+    changed, mine = git_changes(base, candidate, cwd), workflow_path()
+    files = {path for path in git_paths(["ls-tree", "--name-only", "-z", candidate, ".github/workflows/"], cwd)
+             if FLOW_FILE.fullmatch(path) and path != mine and (mine in changed or path in changed)}
+
+    def answers(path):
+        starts = STARTS.search((read(path) or b"").decode("utf-8", "replace") + "\n")
+        return starts and re.search(r"\bpull_request\b", COMMENT_LINE.sub("", starts.group())) and (
+            {"", "/comment"} <= own_kinds(path, name, read))
+    return [path for path in sorted(files, key=lambda path: (path not in changed, path))[:HUB_READS] if answers(path)]
 
 
 def lock_place(path, base, candidate, cwd):
@@ -5026,11 +5044,12 @@ def own_comments(pages, name, token):
                     and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
                    key=lambda item: item["id"])
     files, mine = {item["id"]: owner_of(item["body"]) for item in items}, workflow_path()
-    known = {path: has_check(path, name, token) for path in {*files.values()} - {None, mine}}
-    others = sorted(path for path, has in known.items() if has)
+    known = {path: own_kinds(path, name, lambda path: content_at(path, env("GITHUB_SHA"), token, False))
+             for path in {*files.values()} - {None, mine}}
+    others = sorted(path for path, kinds in known.items() if "" in kinds)
     own = [item for item in items if files[item["id"]] == mine] or [
         item for item in items if files[item["id"]] is None]
-    left = [item for item in items if known.get(files[item["id"]]) is False
+    left = [item for item in items if not known.get(files[item["id"]], {None}) & {"", "/comment", None}
             and item["body"].replace("\r", "").split("\n")[3:4] != [out_of_date(name)]]
     return (own, left, others) if own else (left[:1], left[1:], others)
 
@@ -5066,36 +5085,37 @@ def retire(st, token, name, left):
 ELSEWHERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./|docker://|(?:actions|github)/)[^\s"'#,{}]""", re.I)
 
 
-def has_check(path, name, token):
-    """Whether a workflow file has a check of this name at the tested commit, itself or in an action or a workflow of
-    this repository that it uses. None: that is not certain."""
-    queue, seen, certain = [path], set(), True
+def own_kinds(path, name, read):
+    """The kinds of the steps of this name (see action_steps) in a workflow file, or in an action or a workflow of this
+    repository that it uses. None is among them when there can be more: something of another repository, a name that
+    the file does not show, or a file that cannot be read. read gives a file, or None where there is none."""
+    queue, seen, kinds = [path], set(), set()
     while queue:
         path = posixpath.normpath(queue.pop(0))
         if path in seen:
             continue
         seen.add(path)
         if path.startswith("..") or len(seen) > HUB_READS:
-            return None
+            return {*kinds, None}
         try:
-            text = (content_at(path, env("GITHUB_SHA"), token, False) or b"").decode("utf-8", "replace")
+            text = COMMENT_LINE.sub("", (read(path) or b"").decode("utf-8", "replace"))
         except Stop:
-            return None
-        text = COMMENT_LINE.sub("", text)
-        names = check_names(text.encode())
-        if name in names:
-            return True
+            return {*kinds, None}
+        steps = action_steps(text)
+        said = [(kind, inputs and inputs.get("name", CHECK_INPUTS["name"])) for kind, _, inputs in steps]
+        kinds |= {kind for kind, value in said if value == name}
         # Each use of something elsewhere has to be a step of ours that was read.
-        certain = certain and None not in names and len(ELSEWHERE.findall(text)) == len(action_steps(text))
+        if len(ELSEWHERE.findall(text)) != len(steps) or None in [value for _, value in said]:
+            kinds.add(None)
         for used in USES_HERE.findall(text):
             queue += [used] if used.endswith((".yml", ".yaml")) else [f"{used}/action.yml", f"{used}/action.yaml"]
-    return False if certain else None
+    return kinds
 
 
-def post_once(st, token, name, pull, answer, text, listed):
+def post_once(st, token, name, pull, answer, text, listed, others=()):
     """One try: ("moved", None), ("posted", comment, those that nobody writes any more), ("again", earlier checks) when
     the text lists other earlier checks than our comment holds by now, or None to try again. listed is None when the
-    gate did not write the text."""
+    gate did not write the text. others: the workflow files with a check of the same name that are known already."""
     now = comment_call(st, token, "GET", f"pulls/{pull['number']}")
     if now is None:
         return None
@@ -5106,11 +5126,12 @@ def post_once(st, token, name, pull, answer, text, listed):
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
-    own, left, others = own_comments(pages, name, token)
+    own, left, there = own_comments(pages, name, token)
     before = own[0]["body"] if own else None
     if listed is not None and earlier_checks(before, pull["head"]) != listed:
         return "again", earlier_checks(before, pull["head"])
-    body = compose(name, same_name(text, name, others), answer, before, bool(own) and edited_by_other(token, own[0]))
+    body = compose(name, same_name(text, name, {*others, *there}, answer[3]), answer, before,
+                   bool(own) and edited_by_other(token, own[0]))
     if own and own[0]["body"].replace("\r", "").strip() == body.strip():
         return "posted", own[0], left
     if own:
@@ -5148,16 +5169,17 @@ def post_once(st, token, name, pull, answer, text, listed):
         item[:5] for item in read_answers(oldest["body"])["answers"]] else None
 
 
-def same_name(text, name, others):
-    """The answer with a line about other workflow files whose check has the same name, before its last paragraph."""
+def same_name(text, name, others, verdict):
+    """The answer with a line about other workflow files whose check has the same name, before its last paragraph.
+    Without an answer the line comes first: the commands of such a comment would write that name into a lock."""
     if not others:
         return text
     files = series([safe_code(posixpath.basename(path)) for path in sorted([*others, workflow_path() or ""]) if path])
-    start, _, end = text.rstrip("\n").rpartition("\n\n")
-    count = "Two" if len(others) == 1 else len(others) + 1
-    return (f"{start}\n\n{count} workflow files use the name {safe_code(name)} for a TallyLock check: {files}. Give "
-            "each a name of its own: the input `name`, in the step of the check and in the step of its comment.\n\n"
-            f"{end}\n")
+    parts, count = text.rstrip("\n").split("\n\n"), "Two" if len(others) == 1 else len(others) + 1
+    parts.insert(1 if verdict == "error" else -1, (
+        f"{count} workflow files use the name {safe_code(name)} for a TallyLock check: {files}. Give each a name of "
+        "its own: the input `name`, in the step of the check and in the step of its comment."))
+    return "\n\n".join(parts) + "\n"
 
 
 EDITOR_QUERY = "query($id:ID!){node(id:$id){... on IssueComment{editor{__typename login}}}}"
@@ -5190,7 +5212,8 @@ def comment_post(st):
         if data["check_why"] and "steps" not in data:
             data["steps"] = workflow_steps(env("GITHUB_SHA"), env("TL_TOKEN"))
     verdict, word, text, by_gate = answer_text(st, data)
-    st.path("answer.md").write_text(text, encoding="utf-8")
+    others = data.get("namesakes") or []
+    st.path("answer.md").write_text(same_name(text, name, others, verdict), encoding="utf-8")
     st.update(answer=[verdict, word])
     if pull["fork"]:
         st.update(posted="fork")
@@ -5198,7 +5221,7 @@ def comment_post(st):
     answer = (int(env("GITHUB_RUN_ID")), int(env("GITHUB_RUN_ATTEMPT")), pull["head"], verdict,
               re.sub(r"[^a-z]+", "-", word)[:24].strip("-"), base_word(pull["base_ref"]))
     for wait in (5, 15, None):
-        done = post_once(st, env("TL_TOKEN"), name, pull, answer, text, data["earlier"] if by_gate else None)
+        done = post_once(st, env("TL_TOKEN"), name, pull, answer, text, data["earlier"] if by_gate else None, others)
         if done and done[0] == "again":
             if data.get("posted") == "again":
                 raise Stop(5, None, "Other jobs of this pull request keep changing the comment. Give the comment job "
