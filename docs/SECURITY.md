@@ -64,7 +64,7 @@ TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLo
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
 ```sh
-pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.6-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.7-py3-none-any.whl
 ```
 
 The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers.
