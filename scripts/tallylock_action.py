@@ -3055,8 +3055,9 @@ def got_worse(baseline):
     for commit, before, cases, direct in baseline.get("since") or []:
         names, more = names + len(cases), bool(baseline.get("since_more"))
         if not said or names <= NAMED:
+            does = "does" if len(cases) == 1 and not more else "do"
             said.append(f"{name} got worse {since_when(commit, before, direct)}: {few_of(cases, 0, more)} broke there "
-                        f"and still {'does' if len(cases) == 1 and not more else 'do'} not pass there.")
+                        f"and still {does} not pass on {name}.")
     return " ".join(said)
 
 

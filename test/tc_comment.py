@@ -871,13 +871,13 @@ def stays_broken(report, venv):
     project.record(561)
     link = f"[{worse[:8]}](https://github.invalid/owner/demo/commit/{worse})"
     good, two = "### TallyLock: no clear change, so this check is green", (
-        "`case-10` and `case-11` broke there and still do not pass there")
+        "`case-10` and `case-11` broke there and still do not pass on `main`")
     old = None
     for run_id, message, model, left, wanted in (
             (562, "one of them is repaired", {"fail": SIX[:2]}, SIX[:2], two),
             (564, "something else is merged", {"flaky": ["case-20"]}, SIX[:2], two),
             (566, "another one is repaired", {"fail": SIX[1:2]}, SIX[1:2],
-             "`case-11` broke there and still does not pass there"),
+             "`case-11` broke there and still does not pass on `main`"),
             (568, "the last one is repaired", {"fail": []}, [], "")):
         project.commit(message, **model)
         project.record(run_id)
@@ -4669,30 +4669,30 @@ def first_line_ends(report, action):
         f"`main` got worse with [cccccccc]({page}/commit/{'c' * 40}): ")
     for what, more, wanted in (
             ("one case", {"state": "fine", "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{still}`a` broke there and still does not pass there."),
+             f"{still}`a` broke there and still does not pass on `main`."),
             ("two cases, some commits", {"state": "unknown", "since": [["c" * 40, "d" * 40, ["a", "b"], False]]},
              f"`main` got worse between [dddddddd and cccccccc]({page}/compare/{'d' * 40}...{'c' * 40}): `a` and `b` "
-             "broke there and still do not pass there."),
+             "broke there and still do not pass on `main`."),
             ("behind what broke now", {**own, "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{with_}: `x` broke there. {still}`a` broke there and still does not pass there."),
+             f"{with_}: `x` broke there. {still}`a` broke there and still does not pass on `main`."),
             ("five names in all", {**own, "since": [["c" * 40, "d" * 40, list("abcd"), True]]},
-             f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass there."),
+             f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass on `main`."),
             ("six", {**own, "since": [["c" * 40, "d" * 40, list("abcde"), True]]}, f"{with_}: `x` broke there."),
             ("eight, and nothing newer", {"state": "fine", "since": [["c" * 40, "d" * 40, list("abcdefgh"), True], [
                 "c" * 40, "d" * 40, ["x"], True]]},
-             f"{still}`a`, `b`, `c`, `d`, `e` and 3 more cases broke there and still do not pass there."),
+             f"{still}`a`, `b`, `c`, `d`, `e` and 3 more cases broke there and still do not pass on `main`."),
             ("fifty, and maybe more", {"state": "fine", "since_more": True, "since": [
                 ["c" * 40, "d" * 40, ["a"] * 5 + ["b"] * 45, True]]},
-             f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass there."),
+             f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass on `main`."),
             ("five, and maybe more", {"state": "fine", "since_more": True, "since": [
                 ["c" * 40, "d" * 40, list("abcde"), True]]},
-             f"{still}`a`, `b`, `c`, `d`, `e` and maybe more cases broke there and still do not pass there."),
+             f"{still}`a`, `b`, `c`, `d`, `e` and maybe more cases broke there and still do not pass on `main`."),
             ("one, and maybe more", {"state": "fine", "since_more": True, "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{still}`a` and maybe more cases broke there and still do not pass there."),
+             f"{still}`a` and maybe more cases broke there and still do not pass on `main`."),
             ("two times", {"state": "fine", "since": [
                 ["c" * 40, "d" * 40, [name], True] for name in ("a", "`b\n")]},
-             f"{still}`a` broke there and still does not pass there. {still}`` `b\\n `` broke there and still does not "
-             "pass there."),
+             f"{still}`a` broke there and still does not pass on `main`. {still}`` `b\\n `` broke there and still does "
+             "not pass on `main`."),
             ("nothing", {"state": "fine", "since": []}, "")):
         given = {"kind": "branch", "branch": "main", "commit": "a" * 40, "against": "b" * 40, **worse, **more}
         found, line = action.got_worse(given), told("T: {}, so this check is green", "better", True, given)
