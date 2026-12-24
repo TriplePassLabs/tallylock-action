@@ -12,7 +12,7 @@ Right after a merge:
 When `main` is broken:
 
 - When the run of `main` gave no results either, the comment says so before it sends you to look for the cause in your pull request.
-- When `main` itself got worse earlier, the comment links to that change and names up to five cases that broke there.
+- When `main` itself got worse earlier, the comment links to that change and names up to five cases that broke there. It says so until all of them pass again, also after a repair of some of them or another merge.
 
 What to do next:
 

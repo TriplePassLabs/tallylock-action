@@ -89,7 +89,7 @@ At most two of these stand in the first line. The others are sentences below it.
 
 <details><summary>More lines of the comment</summary>
 
-- "`main` got worse with 1a2b3c4d: `delivery-time` broke there": the base branch lost these cases before this pull request came. The link leads to that change.
+- "`main` got worse with 1a2b3c4d: `delivery-time` broke there": the base branch lost these cases before this pull request came. The link leads to that change. "And still do not pass": newer runs of the base branch came after that, and these cases passed in none of the runs that this pull request is compared with.
 - "The check of `main` at 1a2b3c4d gave no results either": the base branch has the same trouble, so the cause may lie there. This check tests your changes on top of that commit, also when somebody runs it again. So wait for the repair, and bring your branch up to date then.
 - "To be compared with the newest `main`, bring your branch up to date": the base branch has a newer run by now. Merge the base branch into yours, with "Update branch" or in git. A new run of the same check would still test the old commit.
 - "The check of `main` at 1a2b3c4d ended after this check had looked for its baseline", or "had not ended when this comment was written": run this check again, and it is compared with that run.

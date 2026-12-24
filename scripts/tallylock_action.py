@@ -249,6 +249,7 @@ NOTES = {
                       "names was not compared.",
     "anchor_left_out": "The last release could not be compared with this commit (for example, another lock or too few "
                        "runs), so it was not used as a second baseline.",
+    "anchor_unread": "The last release could not be read from GitHub, so nothing was compared with it.",
     "anchor_mutable": "The last release is not immutable, and this repository requires an immutable baseline, so it "
                       "was not used as a second baseline.",
     "branch_push": "baseline is branch and this is a run on a branch, so it was recorded as a baseline for pull "
@@ -1249,7 +1250,7 @@ def check_look(st):
     except Stop as stop:
         if stop.code != 5 or inp["anchor_baseline"]:
             raise
-        st.note("anchor_left_out")
+        st.note("anchor_unread")
         print(f"The last release is left out: {stop.message}", flush=True)
 
 
@@ -1963,11 +1964,16 @@ def read_baseline(st, policy, name, tallylock, data, run, number):
 
 
 def said_broken(said):
-    """What own_words() left in a report, as far as it has the form that it gives it."""
-    names, more = said.get("broke"), said.get("more")
-    named = isinstance(names, list) and 0 < len(names) <= NAMED and all(isinstance(name, str) for name in names) and (
-        type(more) is int and 0 <= more < 10 ** 6)
-    return {**({"broke": names, "more": more} if named else {}),
+    """What own_words() and still_broken() left in a report, as far as it has the form that they give it."""
+    def named(names):
+        return isinstance(names, list) and 0 < len(names) <= NAMED and all(isinstance(name, str) for name in names)
+
+    def kept(item):
+        return isinstance(item, list) and len(item) == 3 and named(item[2]) and all(
+            isinstance(commit, str) and COMMIT_RE.fullmatch(commit) for commit in item[:2])
+    names, more, since = said.get("broke"), said.get("more"), said.get("since")
+    return {**({"broke": names, "more": more} if named(names) and type(more) is int and 0 <= more < 10 ** 6 else {}),
+            **({"since": since} if isinstance(since, list) and len(since) <= NAMED and all(map(kept, since)) else {}),
             **{key: True for key in ("only_cost", "test_changed") if said.get(key) is True}}
 
 
@@ -2581,7 +2587,7 @@ def push_state(st, data, context):
     another run of the same commit. This goes into its gate report and never blocks."""
     inp, (older, same) = data["inputs"], data["before"]
 
-    broke = {}
+    broke, since = {}, []
 
     def against(before):
         """fine, worse, unknown, or None when there is nothing to compare with."""
@@ -2595,6 +2601,8 @@ def push_state(st, data, context):
             report = json.loads(result.stdout) if result.returncode in (0, 3) else {}
             state = own_state(report)
             broke[before["commit"]] = own_words(report) if state == "worse" else {}
+            if before is older:
+                since.extend(still_broken(older, report))
             return state
         except (ValueError, KeyError, TypeError, AttributeError):
             return "unknown"
@@ -2616,7 +2624,23 @@ def push_state(st, data, context):
         st.update(own=[state, commit])
     if found == [None, None] and older and older["kind"] == "branch":
         st.update(new_lock=older["commit"])
-    return {"state": state, "commit": commit, **(broke.get(commit, {}) if state == "worse" else {})}
+    return {"state": state, "commit": commit, **(broke.get(commit, {}) if state == "worse" else {}),
+            **({"since": since} if since else {})}
+
+
+def still_broken(before, report):
+    """What broke on the base branch in an earlier run and passes in no run of this one either: [[the commit that it
+    broke with, the one that this was compared with, the names of the cases], ...], the newest first, with a few names
+    in all. before: the baseline before this run. Its report says what broke there and what it kept itself, and the
+    comparison with it, since 0.3.8, which cases passed on neither side."""
+    never, found, room = (report.get("never_passed") or {}).get("cases") or [], [], NAMED
+    own = [[before["commit"], before["against"], before["broke"]]] if before.get("state") == "worse" and before.get(
+        "broke") and before["against"] not in (None, before["commit"]) else []
+    for commit, earlier, names in own + before.get("since", []):
+        names = [name for name in names if name in never][:room]
+        room -= len(names)
+        found += [[commit, earlier, names]] * bool(names)
+    return found
 
 
 # How many of the cases that broke on the base branch a comment names, and the warnings that its test changed there.
@@ -3002,7 +3026,8 @@ def limits_of(data, word):
     baseline, who = data.get("baseline") or {}, "this comment compares" if data.get("other") else "it was compared"
     if baseline.get("kind") != "branch":
         return []
-    name, state = safe_code(baseline["branch"]), "fine" if word == "worse" else baseline.get("state")
+    name, state = safe_code(baseline["branch"]), "fine" if word == "worse" else "worse" if baseline.get(
+        "since") else baseline.get("state")
     more = " and ".join(["that was started by hand"] * by_hand(baseline) + ["whose own comparison gave no clear answer"]
                         * (state == "unknown" and bool(baseline.get("against"))))
     run = f"{'an older' if baseline.get('behind') else 'a'} run of {name}" + f" {more}" * bool(more)
@@ -3012,13 +3037,31 @@ def limits_of(data, word):
 
 def got_worse(baseline):
     """Since when the base branch is worse than before, and which cases broke there, or nothing when no other commit is
-    known. The run that made the baseline says so itself (own_words)."""
+    known. The run that made the baseline says so itself (own_words), and what broke earlier and still does not pass
+    (still_broken). That stands behind its own news only when both have few names together."""
+    names = len(baseline.get("broke") or []) if baseline.get("state") == "worse" else 0
+    said, name = [worse_now(baseline)], safe_code(baseline.get("branch") or "")
+    for commit, before, cases, direct in baseline.get("since") or []:
+        names += len(cases)
+        if names <= NAMED:
+            said.append(f"{name} got worse {since_when(commit, before, direct)}: {series([*map(safe_code, cases)])} "
+                        f"broke there and still {'does' if len(cases) == 1 else 'do'} not pass.")
+    return " ".join(filter(None, said))
+
+
+def since_when(commit, before, direct):
+    """The commit that the base branch changed with, or the two that it changed between, with a link."""
+    page = repository_page()
+    return f"with {linked(commit[:8], page and f'{page}/commit/{commit}')}" if direct else (
+        f"between {linked(f'{before[:8]} and {commit[:8]}', page and f'{page}/compare/{before}...{commit}')}")
+
+
+def worse_now(baseline):
+    """What the run that made the baseline says of itself when it got worse."""
     now, before, names = baseline.get("commit"), baseline.get("against"), baseline.get("broke") or []
     if baseline.get("state") != "worse" or before in (None, now):
         return ""
-    page, name = repository_page(), safe_code(baseline["branch"])
-    where = f"with {linked(now[:8], page and f'{page}/commit/{now}')}" if baseline.get("direct") else (
-        f"between {linked(f'{before[:8]} and {now[:8]}', page and f'{page}/compare/{before}...{now}')}")
+    name, where = safe_code(baseline["branch"]), since_when(now, before, baseline.get("direct"))
     said = f"The cost per finished task on {name} rose {where}" if baseline.get("only_cost") else (
         f"{name} got worse {where}")
     if baseline.get("test_changed"):
@@ -4006,6 +4049,8 @@ def comment_resolve(st):
         return
     if baseline.get("against"):
         baseline["direct"] = commit_of(f"{baseline['commit']}^1", cwd=folder) == baseline["against"]
+    if baseline.get("since"):
+        baseline["since"] = [[*item, commit_of(f"{item[0]}^1", cwd=folder) == item[1]] for item in baseline["since"]]
     st.update(baseline=baseline, anchor=anchor, **more, steps=workflow_steps(candidate, token),
               **what_changed(inp, base, candidate, baseline, command, trees, token, read))
 
@@ -4146,7 +4191,7 @@ def later_run(st, inp, token, tallylock, commits, base, branch, runs, now, found
     good one of the very commit, or where the branch has none yet."""
     ended = not isinstance(now, Stop) and now["kind"] == "branch" and now["made"] > found.get("made", "")
     if not ended and (found["kind"] == "branch" and not found["behind"] and found["state"] != "worse"
-                      or found["kind"] != "branch" and not found["reason"]):
+                      and not found.get("since") or found["kind"] != "branch" and not found["reason"]):
         return None
     try:
         runs.at(None)
@@ -4773,7 +4818,7 @@ def answer_text(st, data):
     if len(said) == 4 and said[2]:
         # What the last run of the base branch said of itself is no news beside that.
         said = (*said[:2], already_worse(data, word, said[0]), said[3])
-        seen = {**data, "baseline": {**baseline, "state": "fine"}}
+        seen = {**data, "baseline": {**baseline, "state": "fine", "since": []}}
     if not compared(word):
         data = {**data, "test": [], "named": []}
     result, passed = inp["check_result"], inp["check_result"] == "success"

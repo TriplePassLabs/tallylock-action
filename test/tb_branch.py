@@ -648,7 +648,8 @@ def far(report, venv):
         project.keep("faults.json", [{"call": f"GET {call}", "error": "gh: Not Found (HTTP 404)", "times": 1}])
         result, at, shown = used(better, number)
         report.check(f"one 404 for {call} hides nothing", result.code == 3 and at == (320, 0)
-                     and not project.kept("faults.json", [])[0]["times"], shown)
+                     and not project.kept("faults.json", [])[0]["times"]
+                     and "Look again" not in str(result.steps), shown)
     project.many_runs(1000, 50, "c" * 40)
     result, at, shown = used(better, 341)
     report.check("so it is when 50 pushes of main came after that", result.code == 3 and at == (320, 0), shown)
@@ -781,7 +782,8 @@ def race(report, venv):
     project.commit("the next one")
     project.record(1421)
     named, change = {"anchor-baseline": "release:v1.0.0"}, project.pull(prompt="b")
-    left, alone = "The last release could not be compared with this commit", "there is no baseline to compare first"
+    left, alone = ("The last release could not be read from GitHub, so nothing was compared with it.",
+                   "there is no baseline to compare first")
     for run_id, inputs, missing in ((1422, {}, False), (1423, named, False), (1424, {}, True), (1425, named, True)):
         project.keep("faults.json", [{"call": "RELEASE download", "error": "gh: Not Found (HTTP 404)",
                                       "times": 9}] * missing)

@@ -524,6 +524,7 @@ def review(report, venv):
                  f"{result!r} {body}")
 
     disagree(report, venv)
+    stays_broken(report, venv)
 
     # A merge queue, and inputs that do not match a check.
     calls = len((project.gh/"calls.log").read_text().splitlines())
@@ -783,8 +784,47 @@ def own_states(report, action):
     found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": before, "tallylock": "", "receipt": "",
                                        "candidate": one}, {})
     report.check("one that did not leaves none", found == {"state": "fine", "commit": one}, str(found))
+    # What broke in an earlier run stays, as long as it passes in no run of the newest one either.
+    three, was, long = "c" * 40, "d" * 40, [f"long-{number}" for number in range(5)]
+    for what, before, never, wanted in (
+            ("what the run before broke", {"state": "worse", "against": was, "broke": ["a", "b", "c"]}, [
+                "x", "c", "a"], [[one, was, ["a", "c"]]]),
+            ("what it kept itself", {"since": [[three, was, ["a", "b"]]]}, ["b"], [[three, was, ["b"]]]),
+            ("both, the newer first", {"state": "worse", "against": three, "broke": ["c"], "since": [
+                [three, was, ["a", "b"]]]}, ["a", "b", "c"], [[one, three, ["c"]], [three, was, ["a", "b"]]]),
+            ("five names in all", {"state": "worse", "against": three, "broke": long[:4], "since": [
+                [three, was, ["a", "b"]], [was, two, ["d"]]]}, [*long, "a", "b", "d"], [
+                    [one, three, long[:4]], [three, was, ["a"]]]),
+            ("all pass again", {"state": "worse", "against": was, "broke": ["a"], "since": [[three, was, ["b"]]]}, [
+                "x"], []),
+            ("a report without such names", {"state": "worse", "against": was, "broke": ["a"]}, None, []),
+            ("a run that was no worse", {"broke": ["a"], "against": was}, ["a"], []),
+            ("a run that was worse than another one of its commit", {"state": "worse", "against": one, "broke": ["a"]},
+             ["a"], []),
+            ("a run that broke nothing by name", {"state": "worse", "against": was}, ["a"], [])):
+        says = {**fine, **({"never_passed": {"count": len(never), "cases": never}} if never is not None else {})}
+        found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": [
+            {"kind": "branch", "commit": one, "state": "fine", "against": None, "says": says, **before}, None],
+            "tallylock": "", "receipt": "", "candidate": two}, {})
+        report.check(f"what broke earlier and still does not pass: {what}", found == {
+            "state": "fine", "commit": one, **({"since": wanted} if wanted else {})}, str(found))
+    same = {"kind": "branch", "commit": two, "state": "fine", "says": {**fine, "never_passed": {"cases": ["a"]}},
+            "since": [[three, was, ["a"]]]}
+    found = action.push_state(Kept(), {"inputs": {"name": "release"}, "before": [
+        {"kind": "branch", "commit": one, "state": "fine", "against": None, "says": fine}, same], "tallylock": "",
+        "receipt": "", "candidate": two}, {})
+    report.check("what another run of the same commit kept is no news of this one", "since" not in found, str(found))
     action.gate_run = gate_run
     # They come back from an artifact, so only what has that form is taken.
+    entry = ["c" * 40, "d" * 64, ["a", "b"]]
+    for since, right in (([entry], True), ([entry] * 5, True), ([entry] * 6, False), ("x", False), ({}, False), (
+            [entry[:2]], False), ([[*entry, 1]], False), ([["c" * 39, *entry[1:]]], False), (
+                [[int("1" * 40), *entry[1:]]], False), ([[entry[0], None, entry[2]]], False), (
+                    [[*entry[:2], []]], False), ([[*entry[:2], list("abcdef")]], False), ([[*entry[:2], [1]]], False), (
+                        [[*entry[:2], "ab"]], False), ([entry, None], False)):
+        found = action.said_broken({"since": since, "only_cost": True})
+        report.check(f"what broke earlier, as a report has it: {json.dumps(since)[:80]}", found == {
+            "only_cost": True, **({"since": since} if right else {})}, str(found))
     good = {"broke": ["a", "b"], "more": 3, "only_cost": True, "test_changed": True}
     for said, wanted in ((good, good), ({}, {}), ({"broke": ["a"], "more": 0}, {"broke": ["a"], "more": 0}), *(
             ({**good, **bad}, {"only_cost": True, "test_changed": True}) for bad in (
@@ -800,6 +840,37 @@ def own_states(report, action):
     places = [action.standing({"event": event, "attempt": attempt, "state": state, "empty": empty})
               for event, attempt, state, empty in order]
     report.check("which run of a commit stands first", places == sorted(set(places)), str(places))
+
+
+def stays_broken(report, venv):
+    """main is repaired in part, and then something else is merged. Each run compares itself with the one before it, so
+    only what that one kept says that main is still broken, and since when."""
+    project = pulls.Project(WORK, "stays", venv)
+    first = project.commit("the workflow", edit=project.workflow)
+    project.record(560)
+    worse = project.commit("three cases break on main", fail=SIX[:3])
+    project.record(561)
+    link = f"[{worse[:8]}](https://github.invalid/owner/demo/commit/{worse})"
+    good, two = "### TallyLock: no clear change, so this check is green", (
+        "`case-10` and `case-11` broke there and still do not pass")
+    for run_id, message, model, left, wanted in (
+            (562, "one of them is repaired", {"fail": SIX[:2]}, SIX[:2], two),
+            (564, "something else is merged", {"flaky": ["case-20"]}, SIX[:2], two),
+            (566, "another one is repaired", {"fail": SIX[1:2]}, SIX[1:2],
+             "`case-11` broke there and still does not pass"),
+            (568, "the last one is repaired", {"fail": []}, [], "")):
+        project.commit(message, **model)
+        project.record(run_id)
+        kept = json.loads(project.files_of(run_id)["tallylock-release-gate.json"])["action"]["branch_state"]
+        event = project.pull_event(project.pull(prompt=message), run_id + 1)
+        check, result = project.check(event), project.comment(event)
+        parts = visible(project.comments()[-1]["body"]).split("\n\n")
+        report.check(f"main broke three cases, and then {message}: its run keeps {left}, and the comment says it",
+                     check.code == 0 and kept["state"] == "fine" and kept.get("since", []) == (
+                         [[worse, first, left]] if left else []) and (parts[:2] == [
+                             f"{good}, but `main` itself got worse earlier", f"`main` got worse with {link}: {wanted}."]
+                         if left else parts[0] == good and "broke there" not in "".join(parts)),
+                     f"{kept} {check!r} {result!r} {parts}")
 
 
 def disagree(report, venv):
@@ -2481,7 +2552,7 @@ def last_look(report, action):
                     "states": [going]}),
             ("nothing is there to compare with", ([], "L", {}, ""), [None], {}),
             ("GitHub does not answer", ([], "L", {}, none), [], {"error": (5, None, "No answer.")}),
-            ("the release cannot be read", ([], "LR", {"notes": ["anchor_left_out"]}, left), [base], {
+            ("the release cannot be read", ([], "LR", {"notes": ["anchor_unread"]}, left), [base], {
                 "missing": unread}),
             ("the one that anchor-baseline names cannot be read", 5, [base], {"missing": unread, "named": named}),
             ("the one that it names is not there", 2, [base], {"missing": wrong, "named": named})):
@@ -4421,6 +4492,29 @@ def first_line_ends(report, action):
         found = action.got_worse({"kind": "branch", "branch": "main", "commit": "a" * 40, "against": "b" * 40, **worse,
                                   **more})
         report.check(f"the base branch got worse, {what}: {wanted or 'nothing'}", found == wanted, found)
+    # What broke in an earlier run and still does not pass. The newest news comes first.
+    own, still = {"direct": True, "broke": ["x"], "more": 0}, (
+        f"`main` got worse with [cccccccc]({page}/commit/{'c' * 40}): ")
+    for what, more, wanted in (
+            ("one case", {"state": "fine", "since": [["c" * 40, "d" * 40, ["a"], True]]},
+             f"{still}`a` broke there and still does not pass."),
+            ("two cases, some commits", {"state": "unknown", "since": [["c" * 40, "d" * 40, ["a", "b"], False]]},
+             f"`main` got worse between [dddddddd and cccccccc]({page}/compare/{'d' * 40}...{'c' * 40}): `a` and `b` "
+             "broke there and still do not pass."),
+            ("behind what broke now", {**own, "since": [["c" * 40, "d" * 40, ["a"], True]]},
+             f"{with_}: `x` broke there. {still}`a` broke there and still does not pass."),
+            ("five names in all", {**own, "since": [["c" * 40, "d" * 40, list("abcd"), True]]},
+             f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass."),
+            ("six", {**own, "since": [["c" * 40, "d" * 40, list("abcde"), True]]}, f"{with_}: `x` broke there."),
+            ("two times", {"state": "fine", "since": [
+                ["c" * 40, "d" * 40, [name], True] for name in ("a", "`b\n")]},
+             f"{still}`a` broke there and still does not pass. {still}`` `b\\n `` broke there and still does not "
+             "pass."),
+            ("nothing", {"state": "fine", "since": []}, "")):
+        given = {"kind": "branch", "branch": "main", "commit": "a" * 40, "against": "b" * 40, **worse, **more}
+        found, line = action.got_worse(given), told("T: {}, so this check is green", "better", True, given)
+        report.check(f"what broke earlier and still does not pass, {what}: {wanted or 'nothing'}", found == wanted and (
+            line == (", but `main` itself got worse earlier" if wanted else "")), f"{found} {line}")
 
 
 def pieces(report, venv):
