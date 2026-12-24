@@ -70,7 +70,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r evals/requirements.txt
-      - uses: TriplePassLabs/tallylock-action@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+      - uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
         with:
           lock: evals/lock.json
           command: '["python", "evals/run_eval.py"]'
@@ -91,7 +91,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+      - uses: TriplePassLabs/tallylock-action/comment@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
         with:
           lock: evals/lock.json
           check-files: evals/
@@ -292,7 +292,7 @@ jobs:
 
       - name: Run the locked tests and compare with the previous release
         id: gate
-        uses: TriplePassLabs/tallylock-action@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+        uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -312,7 +312,7 @@ jobs:
     steps:
       - name: Keep every attempt in the ledger store
         id: store
-        uses: TriplePassLabs/tallylock-action/store@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+        uses: TriplePassLabs/tallylock-action/store@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
 
   release:
     needs: [check, store]
@@ -324,7 +324,7 @@ jobs:
       contents: write
     steps:
       - name: Create the release with the receipt attached
-        uses: TriplePassLabs/tallylock-action/attach@06cb6070a365f55458820a4421bac03ed233939d # v2.1.3
+        uses: TriplePassLabs/tallylock-action/attach@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
         with:
           store-tip: ${{ needs.store.outputs.tip }}
 
