@@ -46,6 +46,7 @@ def main():
                         ("deepeval.test_case", {"LLMTestCase": LLMTestCase})):
         sys.modules[name] = types.ModuleType(name)
         sys.modules[name].__dict__.update(holds)
+    sys.path.insert(0, str(Path(sys.argv[3]).resolve().parent))  # as pytest does
     tests = [item for name, item in runpy.run_path(sys.argv[3]).items() if name.startswith("test_")]
     for test, value in [(test, value) for test in tests for value in test.values]:
         try:

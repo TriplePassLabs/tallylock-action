@@ -2,7 +2,7 @@
 
 `attach` can sign the receipt file with the release job's own workflow identity and attach the signed label as a third asset, `tallylock-<name>-<plan8>.tallylock.label.sigstore.json`. A signed label is a Sigstore bundle: a keyless signature over the receipt file's exact bytes, with the statement "tested by the builder", recorded in Sigstore's public transparency log. See [Sign a receipt](https://github.com/TriplePassLabs/tallylock#sign-a-receipt).
 
-The release job of [the README's example](README.md#check-a-release) becomes:
+The release job of [the release workflow](docs/RELEASES.md#the-workflow) becomes:
 
 ```yaml
   release:

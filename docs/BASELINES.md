@@ -1,0 +1,55 @@
+# Baselines
+
+What a check compares your version with. The [README](../README.md) shows the usual way, `baseline: branch`: each pull request is compared with the last run on `main`.
+
+| `baseline` | Baseline | Bound to |
+|---|---|---|
+| `release` (default), the same as `release:previous` | the receipt file `tallylock-<name>-<plan8>.tallylock.json` on the newest earlier published release whose tag commit is an ancestor of the commit under test | that release's tag commit |
+| `branch` | the receipt file in the artifact of the last run of this workflow on the pull request's base branch | a commit of the base branch, by GitHub's own record of the run |
+| `release:<tag>` | the receipt file on the named release | that tag's commit |
+| `file:<path>` | a receipt file committed in the repository | its plan head, which must be an ancestor |
+| `none` | none; nothing is compared | |
+
+[Check a release](RELEASES.md#which-release-is-the-baseline) has more about `release`.
+
+## `baseline: branch`
+
+The baseline is what this workflow recorded on the base branch itself. GitHub ties an artifact to the run that made it, and only the jobs of that run can make one. So nobody can plant a baseline by pushing a branch.
+
+- The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline. It reads at most the newest 1,000 pushes and 1,000 scheduled runs, and asks 100 of them for an artifact. A pull request that starts further back than that blocks when its own base commit has no baseline. Update it with the base branch.
+- After a force push of `main`, push to `main` or run the workflow there once before you trust an answer that says "older than the base".
+- To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100.
+- The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
+- A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one gave [no results](#a-run-of-main-without-results), or got worse while the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
+- When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
+- The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
+- GitHub usually deletes artifacts after 90 days. With no baseline left, the check blocks with `branch_baseline_not_found` or `baseline_expired`. Run the workflow on the base branch, then run the check again.
+- The first pull request that brings the workflow has nothing to compare with. It passes with a warning, but only while no branch has a baseline, and the workflow file on the base branch is missing or writes out `release`, `release:<tag>`, `file:<path>` or `none` as every `baseline`. An expression, a reusable workflow or an action from your own repository (`uses: ./...`) counts as a branch baseline, because the file does not show what it does. Otherwise a missing baseline would give a green check.
+- A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
+
+## A run of `main` without results
+
+Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. A run with fewer than 3 finished runs of the eval, or with nothing but errors, cannot be compared with anything. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
+
+1. When another run of the same commit has results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
+2. Otherwise the nearest older run with results counts. The comment names the run that was passed over, and how much older the baseline is.
+3. When there is none at all, each pull request blocks with `baseline_no_results`, and the comment links to the run on `main`. Open it, repair what is wrong, and choose "Re-run all jobs".
+
+When the repair is itself a pull request, nothing can be compared yet, so its check is red too. Set `on-no-baseline: pass` in both jobs in that pull request. It passes when its own runs gave results, and the comment names the option for as long as it is set. The push to `main` then records the first baseline. Take the option out again after the merge: with it, a check without a baseline is green.
+
+## Record `main` again
+
+Sometimes the run of `main` has results, and they are the problem, for example after a bad hour of your model provider. There are two ways to record that commit again, and both count as started by hand.
+
+1. Start a manual run first: Actions, this workflow, "Run workflow" on `main`. It counts when main's own run had got worse and the new one is fine. In every other case the check stays with main's own run, and nothing is lost.
+2. If that does not help, open main's own run and choose "Re-run all jobs". GitHub then no longer lists the first attempt, so its baseline is gone. When the new attempt got worse than the automatic run before it, or cannot be compared, it is passed over. Pull requests are then compared with that older run until the next push or scheduled run on `main`.
+
+Do neither when `main` got worse on purpose. Pull requests are already compared with the new level, and a re-run would take it away.
+
+After a new run, run the check of the pull request again.
+
+When main's run is fine and only old, any push to `main` renews it, even an empty commit (`git commit --allow-empty`). Then update your pull request. A monthly run of the same commit counts only when it is fine too.
+
+## The anchor
+
+When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](CASES.md#when-your-cases-change), and the summary says so.

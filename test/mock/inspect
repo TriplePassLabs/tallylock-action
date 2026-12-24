@@ -21,8 +21,8 @@ def same(item):
     return item
 
 
-def match(location):
-    return lambda output, target: "C" if target in output else "I"
+def includes():
+    return lambda output, target: "C" if target.lower() in output.lower() else "I"
 
 
 def main():
@@ -36,9 +36,10 @@ def main():
     args = parser.parse_args()
     for name, holds in (("inspect_ai", {"Task": record, "task": same}), ("inspect_ai.dataset", {"Sample": record}),
                         ("inspect_ai.model", {"ModelOutput": record(from_content=lambda model, text: text)}),
-                        ("inspect_ai.scorer", {"match": match}), ("inspect_ai.solver", {"solver": same})):
+                        ("inspect_ai.scorer", {"includes": includes}), ("inspect_ai.solver", {"solver": same})):
         sys.modules[name] = types.ModuleType(name)
         sys.modules[name].__dict__.update(holds)
+    sys.path.insert(0, str(args.file.resolve().parent))  # as the real one does
     task, samples = runpy.run_path(str(args.file))["support"](), []
     for item in task.dataset:
         row = {"id": item.id, "epoch": 1, "input": item.input, "target": item.target, "scores": {}, "model_usage": {}}
@@ -48,7 +49,7 @@ def main():
         except Exception as error:
             row["error"] = {"message": f"{type(error).__name__}('{error}')"}
             continue
-        row["scores"]["match"] = {"value": task.scorer(state.output, item.target), "answer": state.output}
+        row["scores"]["includes"] = {"value": task.scorer(state.output, item.target), "answer": state.output}
     made, now = uuid.uuid4().hex[:22], datetime.now(timezone.utc)
     args.log_dir.mkdir(parents=True, exist_ok=True)
     (args.log_dir/f"{now:%Y-%m-%dT%H-%M-%S}-00-00_support_{made}.json").write_text(json.dumps({

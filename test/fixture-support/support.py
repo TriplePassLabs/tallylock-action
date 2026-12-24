@@ -1,19 +1,16 @@
 """The eval of the support bot for Inspect AI. It runs with the real one too."""
 import json
-import sys
 from pathlib import Path
 
 from inspect_ai import Task, task
 from inspect_ai.dataset import Sample
 from inspect_ai.model import ModelOutput
-from inspect_ai.scorer import match
+from inspect_ai.scorer import includes
 from inspect_ai.solver import solver
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-from bot import answer  # noqa: E402
+from bot import answer
 
-CASES = json.loads((HERE/"cases.json").read_text(encoding="utf-8"))
+CASES = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
 
 
 @solver
@@ -27,4 +24,4 @@ def ask():
 @task
 def support():
     samples = [Sample(id=case["id"], input=case["question"], target=case["wanted"]) for case in CASES]
-    return Task(dataset=samples, solver=ask(), scorer=match(location="any"))
+    return Task(dataset=samples, solver=ask(), scorer=includes())

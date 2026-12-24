@@ -5,10 +5,11 @@
 - each step reads inputs only through env: TL_<NAME>: ${{ inputs.<name> }}, and the token only where needed;
 - no ${{ }} expression inside any run: script of the action files or the workflows;
 - every remote uses: is pinned to a full 40-hex commit with a version comment;
-- the check's outputs equal the outputs the script sets, and the README tables list the same inputs and
-  outputs with the same defaults;
-- the README pins every action to one full commit, and each of its workflow jobs has the permissions and the
-  conditions the design needs;
+- the check's outputs equal the outputs the script sets, and the tables of docs/INPUTS.md list the same inputs
+  and outputs with the same defaults;
+- the README can be read in some minutes, and keeps every heading that another place links to;
+- the documents pin every action to one full commit, and each job of the README's workflow has the permissions
+  and the conditions the design needs;
 - the CI runs each part of the two long tests, once;
 - on a release tag of the action, the requirements files hold final versions of TallyLock only. A beta is fine on a
   branch and on a tag such as v2.0.0-beta.1. Try a tag before you push it:
@@ -103,42 +104,60 @@ check([name for name, _ in outputs] == set_keys and all(a == b for a, b in outpu
 
 readme = ROOT/"README.md"
 if readme.exists():
-    text = readme.read_text()
+    text, tables = readme.read_text(), (ROOT/"docs"/"INPUTS.md").read_text()
     for name, table in TABLES.items():
-        heading = {"action.yml": "### Inputs of the check", "store/action.yml": "### Inputs of store",
-                   "attach/action.yml": "### Inputs of attach", "comment/action.yml": "### Inputs of comment"}[name]
-        section = text[text.index(heading):] if heading in text else ""
+        heading = {"action.yml": "## Inputs of the check", "store/action.yml": "## Inputs of store",
+                   "attach/action.yml": "## Inputs of attach", "comment/action.yml": "## Inputs of comment"}[name]
+        section = tables[tables.index(heading):] if heading in tables else ""
         section = section[:section.index("\n#", 1)] if "\n#" in section[1:] else section
         rows = dict(re.findall(r"^\| `([a-z-]+)` \| (?:`([^`]*)`|\(empty\)|`\$\{\{ github\.token \}\}`) \|", section,
                                re.M))
         expected = {**table, "token": ""}
         check(set(rows) == set(expected) and all(rows[key] == value for key, value in table.items()),
-              f"README: {heading[4:]} lists every input with its default")
-    section = text[text.index("### Outputs of the check"):] if "### Outputs of the check" in text else ""
+              f"docs/INPUTS.md: {heading[3:]} lists every input with its default")
+    section = tables[tables.index("## Outputs of the check"):] if "## Outputs of the check" in tables else ""
     listed = re.findall(r"^\| `([a-z-]+)` \|", section[:section.index("\n#", 1)] if section else "", re.M)
-    check(listed == [name for name, _ in outputs], "README: the outputs table lists every output in order")
+    check(listed == [name for name, _ in outputs], "docs/INPUTS.md: the outputs table lists every output in order")
     blocks, pages = re.findall(r"```yaml\n(.*?)```", text, re.S), {
-        path.name: path.read_text() for path in sorted(ROOT.glob("*.md"))}
-    shown = "".join(pages[name] for name in ("README.md", "EVAL_TOOLS.md", "SIGNED_LABELS.md"))
+        str(path.relative_to(ROOT)): path.read_text() for path in sorted([*ROOT.glob("*.md"), *ROOT.glob("docs/*.md")])}
+    pinned = ("README.md", "EVAL_TOOLS.md", "SIGNED_LABELS.md", "docs/RELEASES.md")
+    shown = "".join(pages[name] for name in pinned)
     pins = set(re.findall(r"uses: TriplePassLabs/tallylock-action(?:/[a-z]+)?@(\S+ # \S+)", shown))
     check(len(pins) == 1 and bool(re.fullmatch(r"[0-9a-f]{40} # v2\.\d+\.\d+", min(pins))),
-          f"README, EVAL_TOOLS.md and SIGNED_LABELS.md name one full commit of this action and its version ({pins})")
+          f"the documents name one full commit of this action and its version ({pins})")
+    check({name for name, page in pages.items() if "uses: TriplePassLabs/tallylock-action" in page} == {*pinned},
+          "the documents with a pin of this action are those that the release of a version brings up to date")
     check(f"The eval runs {action.CHECK_INPUTS['repeat']} times for each push" in text,
           "README: the runs that it says you pay for are the default")
     files = {name: (ROOT/name).read_text() for name in TABLES}
     most = re.search(r"repeat must be a whole number from 1 to (\d+)\.", source).group(1)
-    check(all(f"Runs per check, 1 to {most}, and at least 3" in where for where in (text, files["action.yml"])),
-          f"the README and action.yml say that repeat takes up to {most} runs, as the script does")
+    check(all(f"Runs per check, 1 to {most}, and at least 3" in where for where in (tables, files["action.yml"])),
+          f"docs/INPUTS.md and action.yml say that repeat takes up to {most} runs, as the script does")
     said = "The share of your cases that may break outright without this check usually noticing."
-    check(all(page.count(said) == ("min-detectable:" in page or page == text) for page in (text, *files.values())),
-          "the README and the action files say the same about min-detectable")
+    check(all(page.count(said) == ("min-detectable:" in page or page == tables) for page in (tables, *files.values())),
+          "docs/INPUTS.md and the action files say the same about min-detectable")
     heads = {name: {re.sub(r"[^\w\- ]", "", head.lower()).strip().replace(" ", "-") for head in re.findall(
         r"^#+ (.+)$", re.sub(r"```.*?```", "", page, flags=re.S), re.M)} for name, page in pages.items()}
-    lost = [(name, link) for name, page in pages.items() for link in re.findall(r"\]\(([^)]+)\)", page)
-            if "://" not in link and not (ROOT/link.split("#")[0]).exists()
-            or link.partition("#")[2] and "://" not in link
-            and link.partition("#")[2] not in heads.get(link.split("#")[0] or name, ())]
+    lost = []
+    for name, link in [(name, link) for name, page in pages.items() for link in re.findall(r"\]\(([^)]+)\)", page)]:
+        # From another repository, from a comment or from the site: v2 points to these files too.
+        far = re.match(r"https://github\.com/TriplePassLabs/tallylock-action(?:/blob/v2/|(?=#))(.*)", link)
+        path, _, place = (far.group(1) if far else link).partition("#")
+        if far or "://" not in link:
+            target = (path or "README.md") if far else os.path.normpath(
+                os.path.join(os.path.dirname(name), path)) if path else name
+            if not (ROOT/target).exists() or place and place not in heads.get(target, ()):
+                lost.append((name, link))
     check(not lost, f"every link inside this repository's documents has a target ({lost})")
+    # Five minutes of reading. These headings are linked from TallyLock's documents, or named in an older version's
+    # files or messages, so they stay.
+    words = len(text.split())
+    check(words <= 3000, f"README: 3,000 words at most ({words})")
+    promised = {"an-eval-that-prints-one-number", "baseline-branch", "check-a-release", "check-every-pull-request",
+                "forks", "inputs-and-outputs", "limits", "merge-queue", "repository-settings", "required-checks",
+                "security", "supply-chain", "what-changed-from-v1", "what-the-comment-says", "when-your-cases-change"}
+    check(not promised - heads["README.md"], f"README: every heading that another place links to is there "
+                                             f"({promised - heads['README.md']})")
     # People paste the sh blocks into a terminal. zsh, the shell of a Mac, takes no comment there: the words behind the
     # "#" go to the command. Outside quotes it reads [ ] and ? as a pattern for file names and a leading = as a path,
     # and outside single quotes ! as an earlier command and $name[ as a part of name.
@@ -176,54 +195,56 @@ if readme.exists():
         "lock: evals/lock.json", "check-files: evals/", "baseline: branch"))
           and "check-result: ${{ needs.check.result }}" in jobs["comment"],
           "README: check and comment get the same lock, check-files and baseline, and comment gets the check's result")
-    uses = [block for block in blocks if "\njobs:\n" in block]
-    check(len(uses) == 2 and all(body.count("runs-on:") == body.count("timeout-minutes:") for body in uses),
-          "README: every job of the two workflows has a time limit")
+    (release,) = [block for block in re.findall(r"```yaml\n(.*?)```", pages["docs/RELEASES.md"], re.S)
+                  if "\njobs:\n" in block]
+    check([block for block in blocks if "\njobs:\n" in block] == [first]
+          and all(body.count("runs-on:") == body.count("timeout-minutes:") > 1 for body in (first, release)),
+          "every job of the README's workflow and of the one for releases has a time limit")
+    # What a newcomer copies has to run with a plain requirements.txt, and its eval is the README's.
+    kept = [line for line in first.splitlines() if "requirements.txt" in line or line.lstrip().startswith((
+        "lock:", "command:", "import:"))]
+    check("--require-hashes" not in release and "`--require-hashes`" in pages["docs/RELEASES.md"]
+          and all(line.strip().removeprefix("- ") in release for line in kept),
+          f"docs/RELEASES.md: its workflow installs and runs the README's eval, and needs no hashes for it ({kept})")
 
-    # The workflow for promptfoo is the README's, with other lines for the eval and with the step for a missing key.
-    flow = re.search(r"```yaml\n(name: .*?)```", pages["EVAL_TOOLS.md"], re.S).group(1)
-    step = next(block for block in blocks if block.startswith("      - name: Stop when there is no key\n"))
-    gone = [line.strip() for line in first.splitlines() if line not in flow.splitlines()]
-    new = [line.strip() for line in flow.replace(step, "").splitlines() if line not in first.splitlines()]
-    node = next(line for line in new if line.startswith("- uses: actions/setup-node@"))
-    check(flow.count(step) == 1 and flow.index(step) < flow.index("uses:") and gone == [
-        "- run: python -m pip install -r evals/requirements.txt", "lock: evals/lock.json",
-        """command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
-        "# The files of your test. Leave out what you test, such as a prompt.", "check-files: evals/",
-        "lock: evals/lock.json", "check-files: evals/"] and new == [
-            node, "node-version: '24'", "- run: npm install -g promptfoo@0.128.0", "env:",
-            "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
-            "PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers", "lock: lock.json",
-            """command: '["promptfoo", "eval", "--no-cache", "-o", "results.json"]'""",
-            "import: promptfoo-results-v1:results.json", "dataset: promptfooconfig.yaml", "lock: lock.json",
-            "dataset: promptfooconfig.yaml"],
-          f"EVAL_TOOLS.md: its workflow is the README's, with other lines for the eval only ({gone} {new})")
-    check(flow.count("OPENAI_API_KEY") == 3 and "change the three places" in pages["EVAL_TOOLS.md"]
-          and flow.count("secrets.") == 2, "EVAL_TOOLS.md: a reader with another key changes three places")
-    # The parts for DeepEval and Inspect AI have two steps, which make the README's workflow a whole one again.
-    for tool, command, source, file, more in (
-            ("DeepEval", '["deepeval", "test", "run", "evals/test_support.py"]',
-             "deepeval-test-run-v2:.deepeval/.latest_run_full.json", "evals/test_support.py",
-             ["DEEPEVAL_TELEMETRY_OPT_OUT: 'YES' # else DeepEval sends usage data to its makers"]),
-            ("Inspect AI", '["sh", "evals/inspect.sh"]', "inspect-log-v1:inspect.json", "evals/task.py", [])):
+    # The workflows for the eval tools are the README's, with other lines for the eval and the step for a missing key.
+    step = next(block for block in re.findall(r"```yaml\n(.*?)```", pages["docs/FORKS.md"], re.S)
+                if block.startswith("      - name: Stop when there is no key\n"))
+    secret = "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}"
+    install = "- run: python -m pip install -r requirements.txt"
+    for tool, before, more, command, source, file in (
+            ("promptfoo", ["- uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+                           "node-version: '24'", "- run: npm install -g promptfoo@0.128.0"],
+             ["PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers"],
+             '["promptfoo", "eval", "--no-cache", "-o", "results.json"]', "promptfoo-results-v1:results.json",
+             "promptfooconfig.yaml"),
+            ("DeepEval", [install],
+             ["DEEPEVAL_TELEMETRY_OPT_OUT: 'YES' # else DeepEval sends usage data to its makers"],
+             '["deepeval", "test", "run", "test_support.py"]', "deepeval-test-run-v2:.deepeval/.latest_run_full.json",
+             "test_support.py"),
+            ("Inspect AI", [install], [], '["sh", "eval.sh"]', "inspect-log-v1:inspect.json", "support.py")):
         part = harness.tool_part(pages["EVAL_TOOLS.md"], tool)
-        flow = harness.tool_workflow(text, part)
+        flow = re.search(r"```yaml\n(name: .*?)```", part, re.S).group(1)
         gone = [line.strip() for line in first.splitlines() if line not in flow.splitlines()]
-        new = [line.strip() for line in flow.splitlines() if line not in first.splitlines()]
-        check(gone == ["""command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
-                       "# The files of your test. Leave out what you test, such as a prompt.", "check-files: evals/",
-                       "check-files: evals/"]
-              and new == ["env:", "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}", *more, f"command: '{command}'",
-                          f"import: {source}", f"dataset: {file}", f"dataset: {file}"]
-              and "in place of the last step of `check`:" in part and "in place of the only step of `comment`:" in part,
-              f"EVAL_TOOLS.md: the steps for {tool} fit into the README's workflow ({gone} {new})")
+        new = [line.strip() for line in flow.replace(step, "").splitlines() if line not in first.splitlines()]
+        check(flow.count(step) == 1 and flow.index(step) < flow.index("uses:") and gone == [
+            "- run: python -m pip install -r evals/requirements.txt", "lock: evals/lock.json",
+            """command: '["python", "evals/run_eval.py"]'""", "import: cases-jsonl-v1:results.jsonl",
+            "# The files of your test. Leave out what you test, such as a prompt.", "check-files: evals/",
+            "lock: evals/lock.json", "check-files: evals/"] and new == [
+                *before, "env:", secret, *more, "lock: lock.json", f"command: '{command}'", f"import: {source}",
+                f"dataset: {file}", "lock: lock.json", f"dataset: {file}"],
+              f"EVAL_TOOLS.md: the workflow for {tool} is the README's, with other lines for the eval ({gone} {new})")
+        check(flow.count("OPENAI_API_KEY") == 3 and "change the three places" in part and flow.count("secrets.") == 2,
+              f"EVAL_TOOLS.md: a reader of the part for {tool} with another key changes three places")
         typed = re.findall(r"^   (tallylock run .*)$", part, re.M)
         words = " ".join(re.findall(r'"([^"]+)"', command))
         check(len(typed) == 1 and f"--dataset {file} --import {source} -- {words}" in typed[0]
               and f"tallylock lock new --profile {source.split(':')[0]} --cases-from {source.split(':')[1]} " in part,
               f"EVAL_TOOLS.md: {tool} runs on a computer as in the workflow ({typed})")
     ci = (ROOT/".github"/"workflows"/"test.yml").read_text(encoding="utf-8")
-    check(node.strip("- ") in ci and "run: npm install -g promptfoo@0.128.0 #" in ci
+    check("uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0" in ci
+          and "run: npm install -g promptfoo@0.128.0 #" in ci
           and "npm install -g promptfoo@0.128.0\n" in pages["EVAL_TOOLS.md"].split("```yaml\nname:")[0],
           "test.yml runs its commands with the same Node and the same promptfoo as the page")
 

@@ -272,17 +272,6 @@ def tool_part(page, tool):
     return page.split(f"\n## {tool}\n", 1)[1].split("\n## ", 1)[0]
 
 
-def tool_workflow(readme, part):
-    """The README's pull request workflow with the two steps of such a part, each in the place that the part names: the
-    last step of check, and the only one of comment."""
-    flow = re.search(r"```yaml\n(name: .*?)```", readme, re.S).group(1)
-    steps = [re.sub(r"^   ", "", block, flags=re.M) for block in re.findall(
-        r"^   ```yaml\n(.*?)^   ```$", part, re.S | re.M)]
-    jobs = flow.split("\n  comment:\n")
-    return "\n  comment:\n".join(job[:job.rindex("\n      - ") + 1] + step.rstrip("\n")
-                                 for job, step in zip(jobs, steps, strict=True)) + "\n"
-
-
 class Report:
     """PASS or FAIL lines, one per case; the exit code says whether every case passed."""
 

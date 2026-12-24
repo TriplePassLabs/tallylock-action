@@ -959,6 +959,11 @@ def trouble(report, venv):
     report.check("nothing the job prints is a workflow command", not acted, repr(acted))
 
 
+def document(name):
+    """One of the documents, as its reader sees it."""
+    return (h.ROOT/name).read_text()
+
+
 def workflow(text):
     """What the pull request workflow of a page gives to the check and to the comment."""
     flow, given = re.search(r"```yaml\n(name: .*?)```", text, re.S).group(1), {}
@@ -982,7 +987,7 @@ def shell(project, line):
 
 
 def recorded(project, three, name):
-    """The three commands of step 3. A person takes the ID from what tallylock score shows in a terminal."""
+    """The three commands of docs/PREVIEW.md. A person takes the ID from what tallylock score shows in a terminal."""
     run, score, export = three
     ran = shell(project, run)
     plan = re.search(r"^Plan ([0-9a-f]{8}): ", shell(project, f"{score} --human").stdout, re.M)
@@ -992,7 +997,7 @@ def recorded(project, three, name):
 
 def readme(report, venv):
     """The README's own commands and pull request workflow, run as they are written. Only the eval is this fixture's."""
-    text = (h.ROOT/"README.md").read_text()
+    text, cases = document("README.md"), document("docs/CASES.md")
     given = workflow(text)
     asked = given["/comment"].pop("check-result", None)
     lock_command = re.search(r"^   (tallylock lock new .*)$", text, re.M).group(1)
@@ -1035,7 +1040,7 @@ def readme(report, venv):
                      f"{result!r} {body}")
 
     # "When your cases change": its commands as they are written, and what it quotes.
-    part = text.split("### When your cases change\n")[1].split("\n### ")[0]
+    part = cases.split("## When your cases change\n")[1].split("\n## ")[0]
     commands = [shlex.split(line) for line in re.search(r"```sh\n(.*?)```", part, re.S).group(1).splitlines()]
     report.check("the section on changed cases deletes the old lock and gives the options of the first one",
                  commands == [["rm", "evals/lock.json"], ["python", "evals/run_eval.py"], shlex.split(lock_command)],
@@ -1064,7 +1069,7 @@ def readme(report, venv):
             and (not code or "the comment names up to five of the cases that are gone" in part), f"{result!r} {body}")
 
     # "Forks": the words that a run without a key ends with, and the step that gives the real reason.
-    part = text.split("### Forks\n")[1].split("\n### ")[0]
+    part = document("docs/FORKS.md")
     step = re.search(r"```yaml\n(.*?)```", part, re.S).group(1)
     script, ran = project.base/"step.sh", {}
     script.write_text(textwrap.dedent(re.search(r"^        run: \|\n(.*)", step, re.S | re.M).group(1)))
@@ -1091,15 +1096,15 @@ def readme(report, venv):
     # How many runs a small set needs, when no case is flaky.
     said = ("When no case is flaky, the default 5 runs are enough for a set of any size, and 3 runs need at least 11 "
             "cases.")
-    for cases, repeat, enough in ((1, "5", True), (9, "5", True), (11, "3", True), (10, "3", False)):
-        project = pulls.Project(WORK, f"cases-{cases}", venv, names=[f"case-{number}" for number in range(cases)])
+    for number, repeat, enough in ((1, "5", True), (9, "5", True), (11, "3", True), (10, "3", False)):
+        project = pulls.Project(WORK, f"cases-{number}", venv, names=[f"case-{place}" for place in range(number)])
         project.commit("no flaky case", flaky=[])
         project.record(610, inputs={"repeat": repeat})
         topic = project.pull(edit=lambda: (project.repo/"notes.txt").write_text("nothing\n"))
         result = project.check(project.pull_event(topic, 611), {"repeat": repeat})
         words = "passed, no clear change." if enough else "blocked, not enough runs."
-        report.check(f"{cases} cases at {repeat} runs are {'enough' if enough else 'too few'}, as the README says",
-                     said in text and result.summary.startswith(f"## TallyLock release check: {words}"),
+        report.check(f"{number} cases at {repeat} runs are {'enough' if enough else 'too few'}, as docs/CASES.md says",
+                     said in cases and result.summary.startswith(f"## TallyLock release check: {words}"),
                      f"{result!r} {result.summary[:300]}")
 
 
@@ -1120,8 +1125,9 @@ exit 1
 
 
 def newcomer(report, venv):
-    """The first steps of the README as a newcomer takes them: its commands, given to a shell as they are written."""
-    text = (h.ROOT/"README.md").read_text()
+    """The first steps of the README and docs/PREVIEW.md as a newcomer takes them: their commands, given to a shell as
+    they are written."""
+    preview = document("docs/PREVIEW.md")
     project = pulls.Project(WORK, "newcomer", venv)
     repo = project.repo
     (repo/"evals"/"run_eval.py").write_text(SMALL_EVAL)
@@ -1129,7 +1135,7 @@ def newcomer(report, venv):
     (repo/"evals"/"names.txt").write_text("".join(f"{name}\n" for name in json.loads(
         (repo/"evals"/"names.json").read_text())))
     (repo/"evals"/"lock.json").unlink()
-    lock, record, compare = commands(text)[:3]
+    (lock,), (record, compare) = commands(document("README.md")), commands(preview)
 
     def status():
         return h.sh(["git", "status", "--porcelain"], cwd=repo)
@@ -1139,11 +1145,11 @@ def newcomer(report, venv):
                  and "evals/lock.json" in kept and "results.jsonl" not in kept and (repo/"results.jsonl").exists(),
                  f"{done} {status()} {kept}")
     ok, seen = recorded(project, record, "before.json")
-    report.check("step 3 records and exports the version that is there", ok, seen)
+    report.check("the preview records and exports the version that is there", ok, seen)
     here = ""
     for fail, code, line in (([], 0, "no clear change, so the check passes"), (SIX, 3, "worse, so the check fails")):
-        # TallyLock writes over no file, so the README says which two to delete before another try.
-        for name in re.findall(r"To try another change, delete `(.+?)` and `(.+?)` first\.", text)[0]:
+        # TallyLock writes over no file, so the page says which two to delete before another try.
+        for name in re.findall(r"To try another change, delete `(.+?)` and `(.+?)` first\.", preview)[0]:
             (repo/name).unlink(missing_ok=True)
         project.model(fail=fail)
         (repo/"notes.txt").write_text(line)
@@ -1198,8 +1204,8 @@ def newcomer(report, venv):
 def tools(report, venv):
     """EVAL_TOOLS.md with a promptfoo eval: its commands and its workflow as they are written. The model is made up and
     needs no key. test/mock/promptfoo stands in for promptfoo, unless PROMPTFOO names the folder of the real one."""
-    page, start = h.tool_part((h.ROOT/"EVAL_TOOLS.md").read_text(), "promptfoo"), (h.ROOT/"README.md").read_text()
-    given = workflow(page)
+    part, (three, compare) = h.tool_part(document("EVAL_TOOLS.md"), "promptfoo"), commands(document("docs/PREVIEW.md"))
+    given = workflow(part)
     given["/comment"].pop("check-result")
     project = pulls.Project(WORK, "tools", venv)
     repo, config, prompt = project.repo, project.repo/"promptfooconfig.yaml", project.repo/"prompts"/"support.txt"
@@ -1213,7 +1219,7 @@ def tools(report, venv):
 
     def status():
         return h.sh(["git", "status", "--porcelain"], cwd=repo)
-    lock, (record,) = commands(page)
+    lock, (record,) = commands(part)
     done, kept = shell(project, "\n".join(lock[2:])), h.sh(["git", "ls-files"], cwd=repo).split("\n")
     report.check("promptfoo: step 2 locks the tests by their descriptions, commits the lock and leaves nothing behind",
                  done.returncode == 0 and lock[:2] == ["pip install tallylock", "npm install -g promptfoo@0.128.0"]
@@ -1221,15 +1227,14 @@ def tools(report, venv):
                  and json.loads((repo/"lock.json").read_text())["set"]["case_ids"] == sorted(names),
                  f"{done} {status()} {kept} {names}")
 
-    # On one's own computer: the README's step 3 with the page's command, then a prompt that lost a line.
-    _, three, compare = commands(start)[:3]
+    # On one's own computer: docs/PREVIEW.md with this page's first command, then a prompt that lost a line.
     ok, seen = recorded(project, [record, *three[1:]], "before.json")
     prompt.write_text(weak)
     h.sh(["git", "commit", "-q", "-am", "a shorter prompt"], cwd=repo)
     also, more = recorded(project, [record, *three[1:]], "after.json")
     result = shell(project, compare[0])
     here = (repo/"comment.md").read_text() if (repo/"comment.md").exists() else ""
-    report.check("promptfoo: the page's command and the README's step 3 show the two tests that the prompt breaks",
+    report.check("promptfoo: the page's command and those of the preview show the two tests that the prompt breaks",
                  ok and also and result.returncode == 3 and here.startswith("### TallyLock: worse, so the check fails")
                  and all(f"- `{name}`" in here for name in lost) and not status(), f"{seen} {more} {result} {here}")
     for name in ("before.json", "after.json", "comment.md"):
@@ -1265,7 +1270,7 @@ def tools(report, venv):
     result, body = answer(653, lambda: config.write_text(easy))
     said = "but this pull request changes the check itself"
     report.check("promptfoo: a pull request that makes a check easier says that it changes the check",
-                 easy != config.read_text() and result.code == 0 and f'"{said}"' in page and body.startswith(
+                 easy != config.read_text() and result.code == 0 and f'"{said}"' in part and body.startswith(
                      f"### TallyLock: no clear change, so this check is green, {said}\n")
                  and f"changes {diff_link('promptfooconfig.yaml', 'the test set')}." in body
                  and "`dataset_changed`" in result.summary and "same on both sides" not in body,
@@ -1312,13 +1317,13 @@ def tools(report, venv):
         made.append(shell(project, "\n".join(lock[2:4])).returncode)
     result, body = answer(660, renew)
     report.check("promptfoo: a test with another name and a new lock: a person has to decide", made == [0]
-                 and "the third and fourth command of step 2" in page and result.code == 3
+                 and "the third and fourth command of step 2" in part and result.code == 3
                  and body.startswith("### TallyLock: not compared, so this check is red, and this pull request changes "
                                      "the check itself\n") and "- `return-parcel`" in body, f"{made} {result!r} {body}")
 
     # The config in a folder of its own, and no table in the log, both as the page says it.
-    folder = re.search(r'Add `("-c", "(evals/\S+)")` when the file lies in `evals/`', page)
-    quiet = re.search(r'Add `("--no-table")` to `command`', page).group(1)
+    folder = re.search(r'Add `("-c", "(evals/\S+)")` when the file lies in `evals/`', part)
+    quiet = re.search(r'Add `("--no-table")` to `command`', part).group(1)
     moved = {"command": check["command"].replace('"eval"', f'"eval", {folder.group(1)}, {quiet}'),
              "dataset": folder.group(2)}
 
@@ -1335,13 +1340,13 @@ def tools(report, venv):
 
 
 def others(report, venv):
-    """EVAL_TOOLS.md with a DeepEval and an Inspect AI eval: the commands and the steps of their parts as they are
+    """EVAL_TOOLS.md with a DeepEval and an Inspect AI eval: the commands and the workflows of their parts as they are
     written. test/mock stands in for the two tools, unless DEEPEVAL or INSPECT names the folder of the real one."""
-    page, start = (h.ROOT/"EVAL_TOOLS.md").read_text(), (h.ROOT/"README.md").read_text()
+    three, _ = commands(document("docs/PREVIEW.md"))
     for run_id, tool, file, easier in (
             (670, "DeepEval", "test_support.py", ("self.threshold = 1", "self.threshold = 0")),
-            (680, "Inspect AI", "task.py", ('target=case["wanted"]', 'target=""'))):
-        word, part = tool.split()[0].lower(), h.tool_part(page, tool)
+            (680, "Inspect AI", "support.py", ('target=case["wanted"]', 'target=""'))):
+        word, part = tool.split()[0].lower(), h.tool_part(document("EVAL_TOOLS.md"), tool)
         project = pulls.Project(WORK, word, venv)
         repo, prompt = project.repo, project.repo/"prompts"/"support.txt"
         if word.upper() in os.environ:
@@ -1350,29 +1355,30 @@ def others(report, venv):
             shutil.copytree(h.ROOT/"test"/name, repo, dirs_exist_ok=True)
         (repo/"evals"/"lock.json").unlink()
         (repo/".gitignore").unlink()
-        names = [case["id"] for case in json.loads((repo/"evals"/"cases.json").read_text())]
+        (repo/"requirements.txt").write_text("the packages\n")
+        names = [case["id"] for case in json.loads((repo/"cases.json").read_text())]
         weak = "".join(line for line in prompt.read_text().splitlines(True) if not line.startswith("Logins:"))
         *script, lock, (record,) = commands(part)
         if script:
             text = "\n".join(script[0]).replace("YOUR_MODEL", "mockllm/model")
-            (repo/"evals"/"inspect.sh").write_text(f"{text}\n")
+            (repo/"eval.sh").write_text(f"{text}\n")
         project.commit(f"an eval of {tool}")
         done = shell(project, "\n".join(lock[1:]))
-        left, kept = h.sh(["git", "status", "--porcelain"], cwd=repo), (repo/"evals"/"lock.json")
+        left, kept = h.sh(["git", "status", "--porcelain"], cwd=repo), repo/"lock.json"
         report.check(f"{tool}: the page's commands lock the cases by their names, and leave nothing behind",
-                     done.returncode == 0 and lock[0] == "pip install tallylock -r evals/requirements.txt" and not left
+                     done.returncode == 0 and lock[0] == "pip install tallylock -r requirements.txt" and not left
                      and len(names) == 10 and json.loads(kept.read_text())["set"]["case_ids"] == sorted(names),
                      f"{done} {left}")
-        ok, seen = recorded(project, [record, *commands(start)[1][1:]], "before.json")
+        ok, seen = recorded(project, [record, *three[1:]], "before.json")
         report.check(f"{tool}: the page's command records the eval on a computer", ok, seen)
         (repo/"before.json").unlink(missing_ok=True)
 
-        given = workflow(f"```yaml\n{h.tool_workflow(start, part)}```")
+        given = workflow(part)
         given["/comment"].pop("check-result")
         check = {**given["/check"], "repeat": "5"}
         project.commit("the workflow", edit=project.workflow)
         first = project.record(run_id, inputs=check)
-        report.check(f"{tool}: the page's steps record a baseline", first.outputs["verdict"] == "recorded",
+        report.check(f"{tool}: the page's workflow records a baseline", first.outputs["verdict"] == "recorded",
                      f"{first!r} {first.log[-1500:]}")
 
         def answer(number, edit, **env):
@@ -1386,12 +1392,12 @@ def others(report, venv):
                      "as failed", result.code == 3 and body.startswith("### TallyLock: worse, so this check is red\n")
                      and all(f"- `{name}`" in body for name in ("forgot-password", "login-code"))
                      and (counts["completed"], counts["failed"]) == (5, 0), f"{result!r} {counts} {body}")
-        path, said = repo/"evals"/file, "but this pull request changes the check itself"
+        path, said = repo/file, "but this pull request changes the check itself"
         result, body = answer(run_id + 2, lambda: path.write_text(path.read_text().replace(*easier)))
         report.check(f"{tool}: a pull request that makes its test easier says that it changes the check", result.code
                      == 0 and f'"{said}"' in part and body.startswith(
                          f"### TallyLock: no clear change, so this check is green, {said}\n")
-                     and f"changes {diff_link(f'evals/{file}', 'the test set')}." in body, f"{result!r} {body}")
+                     and f"changes {diff_link(file, 'the test set')}." in body, f"{result!r} {body}")
         if word == "deepeval":
             report.check("DeepEval: and the comment names the metric whose threshold changed", re.search(
                 r"\n\nWarning: The thresholds of the DeepEval metrics are not the same on both sides: `Contains` "
@@ -1440,7 +1446,7 @@ def first_lines(report, action):
             heading = action.HEADING.match(f"## TallyLock release check: passed, {word}.")
             report.check(f"and so is the summary's: {word}", heading and heading.group(2) == word, str(heading))
     # COMMENT.md is the page that every comment links to.
-    page = (h.ROOT/"COMMENT.md").read_text()
+    page = document("COMMENT.md")
     red = page.split("\nThe check is red:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
     green = page.split("\nThe check is green:\n\n", 1)[-1].split("\n\n", 1)[0].split("\n")
     reds, greens = [*worse, others[0], *others[2:4], "no answer"], [*good[:3], *others[4:6]]

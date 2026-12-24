@@ -1,7 +1,6 @@
 """The eval of the support bot for DeepEval. It runs with the real one too."""
 import json
 import os
-import sys
 from pathlib import Path
 
 import pytest
@@ -9,11 +8,9 @@ from deepeval import assert_test
 from deepeval.metrics import BaseMetric
 from deepeval.test_case import LLMTestCase
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-from bot import answer  # noqa: E402
+from bot import answer
 
-CASES = json.loads((HERE/"cases.json").read_text(encoding="utf-8"))
+CASES = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
 
 
 class Contains(BaseMetric):
