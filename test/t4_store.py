@@ -237,6 +237,10 @@ def main():
     ok = (warned.code == 0 and "unknown ancestry (is a warning)" in warned.summary and attach is not None
           and attach.code == 0)
     report.check("the same plan only warns under on-earlier-blocked: warn", ok, repr(warned))
+    h.sh(["git", "push", "-q", f"file://{t.bare}", "HEAD:refs/heads/elsewhere"], cwd=other)
+    found, _, _ = t.cycle("v0.2.3", 1010)
+    ok = found.code == 0 and found.outputs.get("earlier-plans") == "1 0" and "unknown ancestry" not in found.summary
+    report.check("and counts like any other when its commit, which the clone lacks, is on the server", ok, repr(found))
 
     p = Timeline("public", private=False)
     h.sh(["git", "tag", "v0.1.0"], cwd=p.repo)
