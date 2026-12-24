@@ -419,9 +419,9 @@ def order(report, venv):
     weak = {"FIXTURE_FAIL": json.dumps(SIX)}
     bad = project.pull(fail=SIX)
 
-    def used(run_id, **inputs):
+    def used(run_id, attempt=1, **inputs):
         """(result, the run that was the baseline, the first line of the summary)"""
-        result = project.check(project.pull_event(bad, run_id), inputs)
+        result = project.check(project.pull_event(bad, run_id, attempt), inputs)
         at = gate_report(result).get("action", {}).get("branch_baseline") or {}
         return result, (at.get("run"), at.get("attempt"), at.get("event"), at.get("state")), (
             result.summary.splitlines() or [""])[0]
@@ -440,10 +440,11 @@ def order(report, venv):
     result, at, line = used(162)
     report.check("nor a later attempt of the push", at[:2] == (110, 1), f"{at} {line}")
     project.record(152, event="schedule")
-    result, at, line = used(163)
-    report.check("a newer scheduled run does", at == (152, 1, "schedule", "unknown"), f"{at} {line}")
+    result, at, line = used(162, attempt=2)
+    report.check("a newer scheduled run does, also for a second attempt of a check", at
+                 == (152, 1, "schedule", "unknown"), f"{at} {line}")
     project.record(153, event="schedule", env=weak)
-    result, at, line = used(164)
+    result, at, line = used(162, attempt=3)
     report.check("but not when it got worse", at[0] == 152, f"{at} {line}")
     project.forget(110, 152, 153)
     result, at, line = used(165)

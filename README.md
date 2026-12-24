@@ -421,7 +421,7 @@ When a release with a receipt file exists, it is a second baseline, the anchor. 
 
 #### Record `main` again
 
-Sometimes the run of `main` is the problem, for example after an outage of your model provider. There are two ways to record that commit again. In both, the new run counts as started by hand.
+Sometimes the run of `main` is the problem, for example after an outage of your model provider. There are two ways to record that commit again, and both count as started by hand.
 
 1. Start a manual run first: Actions, this workflow, "Run workflow" on `main`. It counts when main's own run had got worse and the new one is fine. In every other case the check stays with main's own run, and nothing is lost.
 2. If that does not help, open main's own run and choose "Re-run all jobs". GitHub then no longer lists the first attempt, so its baseline is gone. When the new attempt got worse than the automatic run before it, or cannot be compared, it is passed over. Pull requests are then compared with that older run until the next push or scheduled run on `main`.
@@ -430,7 +430,7 @@ Do neither when `main` got worse on purpose. Pull requests are already compared 
 
 After a new run, run the check of the pull request again.
 
-When main's run is fine and only old, the next push to `main` or the monthly run records a newer one. To have it now, push an empty commit (`git commit --allow-empty`), then update your pull request.
+When main's run is fine and only old, any push to `main` renews it, even an empty commit (`git commit --allow-empty`). Then update your pull request. A monthly run of the same commit counts only when it is fine too.
 
 ### Releases
 
