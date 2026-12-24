@@ -1801,9 +1801,14 @@ def without_file(runs, name, chain, behind, token, checkout):
         text = workflow_path() and content_at(workflow_path(), run["head_sha"], token, checkout)
     except Stop:
         text = None
-    names = [inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in action_steps((text or b"").decode(
-        "utf-8", "replace")) if not kind and inputs is not None]
-    return {"without_file": {"commit": run["head_sha"], "run": run["id"], "behind": away}} if name in names else {}
+    return {"without_file": {"commit": run["head_sha"], "run": run["id"], "behind": away}} if (
+        name in check_names(text)) else {}
+
+
+def check_names(text):
+    """The names of the checks in a workflow file, None for one that is not known."""
+    return [inputs and inputs.get("name", CHECK_INPUTS["name"]) for kind, _, inputs in action_steps(
+        (text or b"").decode("utf-8", "replace")) if not kind]
 
 
 def standing(baseline):
@@ -3723,6 +3728,7 @@ ANSWER_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([0-9a-f]{40}|[0-9a-f]{64})
 # another form of them for an edit by somebody else. It leaves that line out when it writes.
 BASES_RE = re.compile(r"<!-- tallylock-action bases: (.*) -->")
 BASE_RE = re.compile(r"([0-9]{1,20})\.([0-9]{1,4}) ([A-Za-z0-9_.~%-]{1,64})")
+OWNER_RE = re.compile(r"workflow ([A-Za-z0-9_.~%-]{1,900})")
 ANSWERS_KEPT = 100
 # GitHub takes 65,536 characters. The hidden list of 100 answers and this action's own lines need under 20,000. The line
 # of the base branches is left out when it does not fit, so no visible text gives way to it.
@@ -3974,7 +3980,7 @@ def check_log(token):
 def answered_before(name, pull, token):
     """The earlier checks of this commit, from our own comment."""
     pages = api_or_missing(f"issues/{pull['number']}/comments?per_page=100", token, "--paginate", "--slurp") or []
-    own = own_comments(pages, name)
+    own, _ = own_comments(pages, name, token)
     return earlier_checks(own[0]["body"] if own else None, pull["head"])
 
 
@@ -4529,6 +4535,14 @@ def read_answers(body):
             "answers": [(*item, bases.get(item[:2])) for item in answers]}
 
 
+def owner_of(body):
+    """The workflow file whose check writes this comment, from the hidden third line. None: up to v2.1.5 none is there,
+    and those versions pass over it."""
+    named = BASES_RE.fullmatch([*body.replace("\r", "").split("\n"), "", ""][2])
+    found = [OWNER_RE.fullmatch(item) for item in named.group(1).split("; ")] if named else []
+    return next((urllib.parse.unquote(item.group(1)) for item in found if item), None)
+
+
 def earlier_checks(body, commit):
     """[[run, attempt, verdict, base branch or None], ...]: the earlier checks of this commit, at most 100, with the
     verdicts of tallylock gate. An attempt of this run that left nothing in our comment is one without an answer too."""
@@ -4551,15 +4565,19 @@ def compose(name, text, answer, body, edited):
         dropped = (dropped[0] + 1, dropped[1] + (gone[3] == "blocked"))
     listed = "".join(f"; {run}.{attempt} {commit} {verdict} {word}"
                      for run, attempt, commit, verdict, word, _ in [*answers, answer])
-    bases = "; ".join(f"{run}.{attempt} {base}" for run, attempt, _, _, _, base in [*answers, answer] if base)
+    bases = [f"{run}.{attempt} {base}" for run, attempt, _, _, _, base in [*answers, answer] if base]
+    owner = [f"workflow {urllib.parse.quote(workflow_path(), safe='')}"] if workflow_path() else []
     head = (f"{marker(name)}\n<!-- tallylock-action answers: dropped={dropped[0]}.{dropped[1]} edited={int(edited)}"
             f"{listed} -->\n")
     # An attempt that left nothing in this comment counts too, so the number fits the list that the gate writes.
     before = [item[3] for item in answers if item[2] != answer[2]] + [
         verdict for _, _, verdict, _ in earlier_checks(head, answer[2])]
     text += other_answers(before, dropped, edited)
-    whole = f"{head}<!-- tallylock-action bases: {bases} -->\n{text}"
-    return whole if len(whole.encode("utf-8")) <= COMMENT_LIMIT else head + text
+    for third in [bases + owner] + [owner] * bool(owner):
+        whole = f"{head}<!-- tallylock-action bases: {'; '.join(third)} -->\n{text}"
+        if len(whole.encode("utf-8")) <= COMMENT_LIMIT:
+            return whole
+    return head + text
 
 
 def counted(count, noun):
@@ -4613,14 +4631,28 @@ def comment_call(st, token, method, path, *flags, body=None):
     return None
 
 
-def own_comments(pages, name):
-    """Our comments, oldest first: written by github-actions[bot], a login no person can have, and starting with
-    exactly the marker of this gate."""
-    items = [item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)]
-    return sorted((item for item in items if type(item.get("id")) is int and isinstance(item.get("body"), str)
-                   and isinstance(item.get("user"), dict) and item["user"].get("login") == BOT_NAME
-                   and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
-                  key=lambda item: item["id"])
+def own_comments(pages, name, token):
+    """(our comments, oldest first; the other workflow files whose check writes comments of the same name). A comment is
+    written by github-actions[bot], a login no person can have, and starts with exactly the marker of this gate. It
+    belongs to the workflow file that it names. One without a file is from an older version, and is ours. So is one of a
+    file that has no such check any more at the tested commit: it has another name now."""
+    items = sorted((item for page in pages if isinstance(page, list) for item in page if isinstance(item, dict)
+                    and type(item.get("id")) is int and isinstance(item.get("body"), str)
+                    and isinstance(item.get("user"), dict) and item["user"].get("login") == BOT_NAME
+                    and item["user"].get("type") == "Bot" and first_line(item["body"]) == marker(name)),
+                   key=lambda item: item["id"])
+    others = {path for path in {owner_of(item["body"]) for item in items} - {None, workflow_path()}
+              if has_check(path, name, token)}
+    return [item for item in items if owner_of(item["body"]) not in others], sorted(others)
+
+
+def has_check(path, name, token):
+    """Whether a workflow file has a check of this name at the tested commit, or may have one."""
+    try:
+        text = content_at(path, env("GITHUB_SHA"), token, False)
+    except Stop:
+        return True
+    return bool({name, None} & {*check_names(text)})
 
 
 def post_once(st, token, name, pull, answer, text, listed):
@@ -4636,11 +4668,11 @@ def post_once(st, token, name, pull, answer, text, listed):
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
-    own = own_comments(pages, name)
+    own, others = own_comments(pages, name, token)
     before = own[0]["body"] if own else None
     if listed is not None and earlier_checks(before, pull["head"]) != listed:
         return "again", earlier_checks(before, pull["head"])
-    body = compose(name, text, answer, before, bool(own) and edited_by_other(token, own[0]))
+    body = compose(name, same_name(text, name, others), answer, before, bool(own) and edited_by_other(token, own[0]))
     if own and own[0]["body"].replace("\r", "").strip() == body.strip():
         return "posted", own[0]
     if own:
@@ -4653,7 +4685,7 @@ def post_once(st, token, name, pull, answer, text, listed):
         written = comment_call(st, token, "POST", listing, body=body)
     if not written:
         return None
-    if not own_comments([[written]], name):
+    if not own_comments([[written]], name, token)[0]:
         if not own:
             comment_call(st, token, "DELETE", f"issues/comments/{int(written['id'])}")
         raise Stop(2, None, "comment needs the job's own GITHUB_TOKEN: with another token it could not find its "
@@ -4661,7 +4693,7 @@ def post_once(st, token, name, pull, answer, text, listed):
     pages = comment_call(st, token, "GET", f"{listing}?per_page=100", "--paginate", "--slurp")
     if pages is None:
         return None
-    after = {item["id"]: item for item in [written, *own_comments(pages, name)]}
+    after = {item["id"]: item for item in [written, *own_comments(pages, name, token)[0]]}
     oldest = after[min(after)]
     if oldest["id"] != written["id"]:
         # Another job of this pull request created one at the same time: keep the older, and add this answer to it.
@@ -4670,6 +4702,18 @@ def post_once(st, token, name, pull, answer, text, listed):
         return None
     # A comment without the line of the base branches holds this answer too.
     return ("posted", oldest) if answer[:5] in [item[:5] for item in read_answers(oldest["body"])["answers"]] else None
+
+
+def same_name(text, name, others):
+    """The answer with a line about other workflow files whose check has the same name, before its last paragraph."""
+    if not others:
+        return text
+    files = series([safe_code(posixpath.basename(path)) for path in sorted([*others, workflow_path() or ""]) if path])
+    start, _, end = text.rstrip("\n").rpartition("\n\n")
+    count = "Two" if len(others) == 1 else len(others) + 1
+    return (f"{start}\n\n{count} workflow files use the name {safe_code(name)} for a TallyLock check: {files}. Give "
+            "each a name of its own: the input `name`, in the step of the check and in the step of its comment.\n\n"
+            f"{end}\n")
 
 
 EDITOR_QUERY = "query($id:ID!){node(id:$id){... on IssueComment{editor{__typename login}}}}"
@@ -4695,7 +4739,7 @@ def comment_post(st):
         return
     pull, name = data["pull"], data["inputs"]["name"]
     text = st.path("comment.md").read_text(encoding="utf-8") if st.path("comment.md").is_file() else ""
-    if LOG.search(text) or not text:
+    if LOG.search(text) or not text or data["inputs"]["check_result"] == "failure":
         data["log"] = check_log(env("TL_TOKEN"))
     verdict, word, text, by_gate = answer_text(st, data)
     st.path("answer.md").write_text(text, encoding="utf-8")

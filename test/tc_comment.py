@@ -15,6 +15,7 @@ import subprocess
 import sys
 import textwrap
 import types
+import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -404,8 +405,8 @@ def review(report, venv):
     ok = (line == "### TallyLock: no clear change, but this check is red"
           and "GitHub says that the check job ended as failure, and this comparison does not show why." in body
           and result.outputs["verdict"] == "blocked"
-          and f" edited=0; 507.1 {topic.head} blocked no-clear-change -->\n<!-- tallylock-action bases: 507.1 main -->"
-          in body)
+          and f" edited=0; 507.1 {topic.head} blocked no-clear-change -->\n<!-- tallylock-action bases: 507.1 main; "
+          "workflow .github%2Fworkflows%2Ftallylock.yml -->" in body)
     report.check("the check failed for a reason this job does not see: the comment never says that it passed", ok,
                  f"{result!r} {body}")
     result, line, body = ended("cancelled", 507, label="cancelled")
@@ -1882,6 +1883,75 @@ def no_numbers(report, action, state):
         os.environ.pop(key)
         if value is not None:
             os.environ[key] = value
+
+
+def two_files(report, action):
+    """A comment belongs to the check of one workflow file. The check of another file with the same name has its own."""
+    real = action.workflow_path, action.content_at
+    flow, commit, answer = ".github/workflows/{}.yml".format, "a" * 40, (500, 1, "a" * 40, "pass", "better", "main")
+    # The file stands in the hidden third line, whatever its name is, and older versions pass over it.
+    for name in ("tallylock", "a-->b", "é; 1.1 x", "x" * 180):
+        action.workflow_path = lambda: flow(name)
+        body = action.compose("release", "text\n", answer, None, False)
+        found = [action.owner_of(body), action.read_answers(body)["answers"], released.read_answers(body)["answers"]]
+        report.check(f"the comment of {name[:20]}.yml says so in its hidden line, and keeps its answers", found == [
+            flow(name), [answer], [answer[:5]]] and body.count("-->") == 3 and body.endswith(" -->\ntext\n"), body)
+    old = "\n".join([action.marker("release"), "<!-- tallylock-action answers: dropped=0.0 edited=0" + "".join(
+        f"; {number}.1 {commit} pass better" for number in (2, 3)) + " -->",
+        f"<!-- tallylock-action bases: 2.1 {'b' * 60}; 3.1 {'c' * 60} -->", ""])
+    seen = []
+    for size in range(action.COMMENT_LIMIT - 1200, action.COMMENT_LIMIT - 200, 10):
+        body = action.compose("release", "x" * size, answer, old, False)
+        third = body.split("\n")[2]
+        seen.append(("bases and workflow" if "bbb" in third else "workflow") if "workflow" in third else "nothing")
+        if seen[-1] != "nothing" and (len(body) > action.COMMENT_LIMIT or action.owner_of(body) != flow(name)):
+            seen.append(f"{len(body)}: {third}")
+    report.check("a comment that is nearly too long loses the base branches first, then whose it is", [
+        word for number, word in enumerate(seen) if word not in seen[:number]] == [
+            "bases and workflow", "workflow", "nothing"] and seen == sorted(seen, key=[
+                "bases and workflow", "workflow", "nothing"].index), str(seen)[:900])
+    action.workflow_path = lambda: flow("tone")
+    texts = {"none": None, "same": STEPS, **{word: STEPS.replace(
+        "          lock:", f"          name: {name}\n          lock:") for word, name in (
+            ("other name", "x"), ("a name out of an expression", "${{ x }}"))}}
+
+    def there(path, _1, _2, checkout):
+        if path == flow("down"):
+            raise action.Stop(5, None, "The GitHub API could not be read.")
+        return texts[path.rsplit("/", 1)[1][:-4]] and texts[path.rsplit("/", 1)[1][:-4]].encode()
+    action.content_at = there
+
+    def comment(number, owner, name="release", login=action.BOT_NAME):
+        quoted = owner and urllib.parse.quote(flow(owner), safe="")
+        third = f"<!-- tallylock-action bases: workflow {quoted} -->" if owner else ""
+        return {"id": number, "user": {"login": login, "type": "Bot"}, "body": "\n".join([
+            action.marker(name), "<!-- tallylock-action answers: dropped=0.0 edited=0 -->", third, "text"])}
+    for what, items, ours, others in (
+            ("none", [], [], []), ("one from an older version", [comment(5, None)], [5], []),
+            ("our own", [comment(5, "tone")], [5], []),
+            ("two of ours", [comment(7, "tone"), comment(5, None)], [5, 7], []),
+            ("that of another file", [comment(5, "same")], [], ["same"]),
+            ("ours and that of another file", [comment(5, "same"), comment(6, "tone")], [6], ["same"]),
+            ("that of a file that is gone", [comment(5, "none")], [5], []),
+            ("that of a file whose check has another name now", [comment(5, "other name")], [5], []),
+            ("that of a file whose name nobody knows", [comment(5, "a name out of an expression")], [],
+             ["a name out of an expression"]),
+            ("that of a file that cannot be read now", [comment(5, "down")], [], ["down"]),
+            ("one of another check, and one of a person", [comment(5, None, "x"), comment(6, None, login="me")], [],
+             [])):
+        found = action.own_comments([items], "release", "")
+        report.check(f"which comment is ours, with {what}", ([item["id"] for item in found[0]], found[1]) == (
+            ours, [flow(name) for name in others]), str(found))
+    text = "### TallyLock: better, so this check is green\n\nThe rest.\n\nThis is for commit aaaaaaaa.\n"
+    said = (" workflow files use the name `release` for a TallyLock check: {}. Give each a name of its own: the input "
+            "`name`, in the step of the check and in the step of its comment.")
+    for others, start in (([], None), ([flow("prices")], "Two" + said.format("`prices.yml` and `tone.yml`")), (
+            [flow("prices"), flow("a`b")], "3" + said.format("``a`b.yml``, `prices.yml` and `tone.yml`"))):
+        found = action.same_name(text, "release", others)
+        wanted = text if not start else text.replace("\n\nThis is for", f"\n\n{start}\n\nThis is for")
+        report.check(f"the comment names {len(others)} other workflow files, before its last paragraph",
+                     found == wanted, found)
+    action.workflow_path, action.content_at = real
 
 
 def under_github(report, action):
@@ -3594,6 +3664,7 @@ def pieces(report, venv):
     two_times(report, action)
     last_look(report, action)
     under_github(report, action)
+    two_files(report, action)
     base_words(report, action, state, data)
     new = {"reasons": [{"code": code, "severity": "block"} for code in ("a_new_code", "anchor_a_new_code")]}
     said = [action.sentence(code) for code in action.block_codes({}, new)]
@@ -3674,7 +3745,7 @@ def pieces(report, venv):
     # A second round that finds yet another answer gives up.
     state.save({**data, "posted": "again", "earlier": []})
     os.environ["TL_TOKEN"] = "none"
-    action.post_once = lambda *_: ("again", [[1, 1, "blocked"]])
+    action.post_once, action.check_log = lambda *_: ("again", [[1, 1, "blocked"]]), lambda _: ""
     state.path("comment.md").write_text(head + "fine\n")
     data["pull"].update(number=7, fork=False)
     state.save({**data, "posted": "again", "earlier": []})
