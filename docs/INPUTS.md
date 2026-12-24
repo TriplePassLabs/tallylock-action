@@ -27,7 +27,7 @@ Every input and output of the check, `comment`, `store` and `attach`. All inputs
 | `on-identical` | (empty) | `note`, `warn` or `block`: results identical to an earlier run's. Empty means `note`, or `warn` with `rule: exact` |
 | `require-timestamp` | `auto` | `auto`, `true` or `false`: the plan's newest ledger head must carry a checked RFC 3161 token, and no token in the receipt file may be damaged. `auto` asks that of a release only. With `baseline: branch`, on a pull request and in a merge queue, a missing one is a note in the summary, unless `tsa` is `false` |
 | `require-immutable-baseline` | `auto` | `auto`, `true` or `false` |
-| `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass |
+| `anchor-baseline` | (empty) | `release:<tag>` of a fixed anchor release. A second comparison against it must also pass, unless `main` itself was already worse than that release: see [the anchor](BASELINES.md#the-anchor) |
 | `rule` | `noise` | `noise` blocks what run-to-run noise does not explain. `exact` is v1's rule: any drop beyond the tolerance blocks |
 | `on-unclear` | `warn` | `warn` or `block`: a claim that looks worse, but noise could explain it, or runs that disagree with each other |
 | `min-detectable` | `0.10` | The share of your cases that may break outright without this check usually noticing. When more could, the check blocks with `too_few_runs` |

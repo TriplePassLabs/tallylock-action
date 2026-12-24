@@ -2146,7 +2146,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: TriplePassLabs/tallylock-action@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+      - uses: TriplePassLabs/tallylock-action@0123456789abcdef0123456789abcdef01234567 # v2.1.5
         env:
           KEY: ${{ secrets.KEY }}
         with:
@@ -2156,7 +2156,7 @@ jobs:
   comment:
     needs: check
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@908e494b452d76e885bb857f2a1fd7b9b6f68cc8 # v2.1.4
+      - uses: TriplePassLabs/tallylock-action/comment@0123456789abcdef0123456789abcdef01234567 # v2.1.5
         with:
           lock: evals/lock.json
           baseline: branch

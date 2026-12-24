@@ -91,7 +91,7 @@ inputs:
     required: false
     default: 'auto'
   anchor-baseline:
-    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass. With baseline: branch and nothing here, the last release is used when it can be compared.'
+    description: 'release:<tag> of a fixed anchor release; a second comparison that must also pass, unless the base branch itself was already worse than that release. With baseline: branch and nothing here, the last release is used when it can be compared.'
     required: false
     default: ''
   rule:
