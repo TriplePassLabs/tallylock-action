@@ -1223,6 +1223,12 @@ def newcomer(report, venv):
                  f"{first!r} {result!r} {body}")
 
 
+# The first lines of the comment when no case got an answer in any run.
+SILENT = ["### TallyLock: every case ended in an error in all 5 runs, so this check is red",
+          "The eval got no answer or no score there. That can be the key, the service, or a version that stops at "
+          "these cases."]
+
+
 def tools(report, venv):
     """EVAL_TOOLS.md with a promptfoo eval: its commands and its workflow as they are written. The model is made up and
     needs no key. test/mock/promptfoo stands in for promptfoo, unless PROMPTFOO names the folder of the real one."""
@@ -1316,18 +1322,19 @@ def tools(report, venv):
     result = project.check(event, check, env={"MODEL_DOWN": "1"})
     project.comment(event, comment)
     body = visible(project.comments()[-1]["body"]).split("\n\n")
-    report.check("promptfoo: a model that gives no answer: errors are the first thing that the comment says",
-                 result.code == 3 and body[0] == "### TallyLock: worse, so this check is red" and body[
-                     1].startswith("Warning: 50 of 50 results now are errors: the eval got no answer"),
+    report.check("promptfoo: a model that gives no answer: the comment says that alone, and what to do",
+                 result.code == 3 and body[:2] == SILENT and "| pass rate |" not in str(body)
+                 and body[2].startswith("Next: open [the log of this check]("),
                  f"{result!r} {body}")
-    # The same on main: its own run says so, and every pull request that is compared with it.
+    # The same on main: its own run is red and no baseline, so the next pull request is compared with the run before it.
     project.commit("while the service is down", edit=lambda: (repo/"notes.txt").write_text("down\n"))
     first = project.record(657, inputs=check, env={"MODEL_DOWN": "1"})
     result, body = answer(658, lambda: (repo/"notes.txt").write_text("up again\n"))
-    report.check("promptfoo: and on main: its summary says so, and so does the next pull request", first.outputs[
-        "verdict"] == "recorded" and "Warning: `errors`. 50 of 50 candidate results are errors" in first.summary
-                 and body.startswith("### TallyLock: better") and body.split("\n\n")[1].startswith(
-                     "Warning: 50 of 50 results before are errors and count as failed"),
+    report.check("promptfoo: and on main: its run is red, and the next pull request takes the run before it", first.code
+                 == 3 and "- Blocked: `mostly_errors`. 50 of 50 candidate results are errors" in first.summary
+                 and result.code == 0 and body.startswith("### TallyLock: no clear change, so this check is green, but "
+                                                          "with a baseline 1 commit older than the base\n")
+                 and "\n\nMore than half of the results were errors or missing in [the check of `main` at " in body,
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
     project.record(659, inputs=check)
@@ -1427,9 +1434,8 @@ def others(report, venv):
         result, body = answer(run_id + 3, lambda: (repo/"notes.txt").write_text("a change\n"),
                               **{"JUDGE_DOWN" if word == "deepeval" else "MODEL_DOWN": "1"})
         body = body.split("\n\n")
-        report.check(f"{tool}: no answer is an error, and the comment says so first", result.code == 3 and body[0]
-                     == "### TallyLock: worse, so this check is red" and body[1].startswith(
-                         "Warning: 50 of 50 results now are errors: the eval got no answer"), f"{result!r} {body}")
+        report.check(f"{tool}: no answer is an error, and the comment says so first", result.code == 3
+                     and body[:2] == SILENT, f"{result!r} {body}")
 
 
 def first_lines(report, action):
