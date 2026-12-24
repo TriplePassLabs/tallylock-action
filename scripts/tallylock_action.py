@@ -116,10 +116,10 @@ SENTENCES = {
                             "wrong.",
     "no_results": "No run of this version gave results, so there is nothing to compare. The step log says for each "
                   "run what was wrong.",
-    "mostly_errors": "More than half of the results of this version are errors or missing, so there is nothing to "
+    "mostly_errors": "Half or more of the results of this version are errors or missing, so there is nothing to "
                      "compare. The step log holds what the eval printed.",
     "baseline_no_results": "No run of the baseline gave results, so there is nothing to compare with.",
-    "baseline_mostly_errors": "More than half of the baseline's results are errors or missing, so there is nothing to "
+    "baseline_mostly_errors": "Half or more of the baseline's results are errors or missing, so there is nothing to "
                               "compare with.",
     "few_results": "Fewer than 3 runs gave results, and an answer needs at least 3 on each side.",
     "candidate_no_lock": "This commit's runs were recorded without a lock, so there is no rule for worse. Use a "
@@ -183,9 +183,9 @@ SENTENCES = {
                         "as a baseline. Run this workflow on the base branch (Actions, Run workflow), then run this "
                         "check again.",
     "baseline_old_lock": "The baseline does not have the same lock as this commit. This pull request changes neither "
-                         "the lock file nor the workflow file, so the option on-lock-change does not count here. "
-                         "Usually the base branch has changed its lock, and its run after that is not done yet, or it "
-                         "failed. Run this check again when that run has succeeded.",
+                         "the lock file nor the workflow file, so for the baseline the option on-lock-change does not "
+                         "count. Usually the base branch has changed its lock, and its run after that is not done yet, "
+                         "or it failed. Run this check again when that run has succeeded.",
     "anchor_wrong_commit": "The runs of the older release that this check also compares with were not shown to be from "
                            "an earlier version of this commit, so they were not compared.",
     "earlier_plans_blocked": "An earlier check since the baseline failed. This check is set to stop for that "
@@ -2395,10 +2395,25 @@ def check_record(st):
             raise Stop(code if code in (2, 5) else 5, None, "There is no file at the path of input lock, or a link "
                                                             "stands there. TallyLock follows no link.", "lock")
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
-    st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report))
+    st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report), no_file=no_file(report))
     if tampered:
         raise Stop(5, None, "The eval wrote to the runner's workflow command files. The writes were undone and "
                             "the check stopped.")
+
+
+# Why TallyLock could not take a results file, in the words of its run report. A receipt file says only that it was one
+# of the three. TallyLock before 0.3.10 says the second by itself, and does not tell the other two apart.
+NO_FILE = {"missing": re.compile(r"the export file is missing\Z"), "older": re.compile(r"the command did not write "),
+           "unreadable": re.compile(r"the export file (?:is a link|cannot be read)\Z")}
+
+
+def no_file(report):
+    """[why, in how many runs] the results file could not be taken, when that is one reason for all of these runs, or
+    None. report: what tallylock run said of its runs."""
+    runs = [item for item in report.get("repeat") or [report] if item.get("reason") == "import import_unreadable"]
+    found = {next((why for why, words in NO_FILE.items() if words.search(item.get("import_message") or "")), None)
+             for item in runs}
+    return [*found, len(runs)] if len(found) == 1 and None not in found else None
 
 
 def lock_is_there(path):
@@ -2565,6 +2580,7 @@ def check_gate(st):
         st.note("no_timestamp" if data["stamps"] else "nobody_asked")
     for key in uncounted(Path(data["receipt"]), inp["lock"]):
         st.note(key)
+    st.update(seen=seen_in_runs(st, result.stdout))
     report_path = out_dir()/f"tallylock-{name}-gate.json"
     blocks = own_blocks(st, inp, baseline, result, data.get("changed"))
     empty, facts = inp.get("branch_push") and without_results(parsed_report(result.stdout)), parsed_report(
@@ -2578,11 +2594,51 @@ def check_gate(st):
         if inp["on_earlier_blocked"] == "block":
             blocks.append("earlier_plan_unknown_head")
     own = push_state(st, data, context) if data.get("before") and not empty else None
-    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), data, own)
+    raw = action_verdict(result.stdout.strip(), blocks, st.path("summary.md"), st.load(), own)
     canonical(data["tallylock"], raw, report_path)
     st.update(gate_code=code, gate_report=str(report_path))
     for reason in blocks:
         st.fail(3, reason)
+
+
+def seen_in_runs(st, raw):
+    """What only this job knows of its runs, for the texts here and in the comment: why the results file could not be
+    taken, and the names of the cases that the lock does not have. The receipt file holds neither. raw: the report of
+    tallylock gate."""
+    data, report, found = st.load(), parsed_report(raw) or {}, {}
+    if (why := data.get("no_file")) and why[1] == runs_without_a_file(report):
+        found["results_file"] = why[0]
+    if count := not_in_the_lock(report):
+        if names := names_not_in_the_lock(st, data, count):
+            found["not_locked"] = {"count": count, "cases": names}
+    return found
+
+
+def runs_without_a_file(report):
+    """How many runs of this version have on record that their results file could not be taken."""
+    groups = (report.get("candidate") or {}).get("failures") or []
+    return sum(group["runs"] for group in groups if group["reason"] == "results_file")
+
+
+def not_in_the_lock(report):
+    """How many cases of the results the lock does not have, or None. TallyLock counts them since 0.3.7."""
+    return next(((item.get("new_lock") or {}).get("cases") for item in report.get("reasons") or []
+                 if item["code"] == "cases_not_locked"), None)
+
+
+def names_not_in_the_lock(st, data, count):
+    """The names of these cases, as many as tallylock gate gives, or None. It reads them from a receipt file that also
+    holds the results files. That one stays in this job."""
+    path = st.path("with-outputs.json")
+    path.unlink(missing_ok=True)
+    code, _ = tallylock_json(data["tallylock"], ["export", data["plan_id"], "--format", "receipt", "--with-outputs",
+                                                 "--out", path])
+    if code != 0:
+        return None
+    _, report = tallylock_json(data["tallylock"], ["gate", path, "--record-only", "--no-require-timestamp"])
+    path.unlink(missing_ok=True)
+    found = [item for item in (report or {}).get("reasons") or [] if item["code"] == "cases_not_locked"]
+    return (found[0].get("parts") or [])[1::2] if found and not_in_the_lock(report) == count else None
 
 
 def uncounted(receipt, lock):
@@ -2860,6 +2916,37 @@ def with_log(text, data, page=""):
     return reworded(text, change)
 
 
+# What tallylock gate says of runs of this version that left no results file, and of cases that the lock does not have.
+# It knows neither which of the three it was nor, from a receipt file without the results, the names of the cases.
+FILE_WORDS = {"missing": "was missing", "older": "was older than the run, so the run did not write it",
+              "unreadable": "could not be read"}
+OUR_RUNS = r"In (?:both|[0-9]+ of [0-9]+|the one) (?:candidate )?runs?(?: now)?, "
+ONE_OF_THREE = re.compile(rf"(?:^|(?<=\. ))((?:{OUR_RUNS}t|T)he results file|{OUR_RUNS}one of the [^\n.]*?|"
+                          rf"One of the [^\n.]*?)((?: {HELD})?) was missing, was older than the run, or could not be "
+                          r"read(?=[,.])", re.M)
+NO_NAMES = re.compile(rf"^(- Warning: (?:{HELD}\. )?([0-9]+) cases? in the (?:candidate\\?'s )?results (?:is|are) not "
+                      r"in the lock, so (?:it was|they were) not compared)\.(?: The log of (?:this check|the check "
+                      r"that ran (?:it|them)) (?:says which|names up to (?:five|ten) of them)\.)?", re.M)
+
+
+def with_seen(text, data):
+    """The gate's text with what the check knows of its runs: see seen_in_runs."""
+    seen = data.get("seen") or {}
+    why, names = seen.get("results_file"), seen.get("not_locked") or {"count": 0, "cases": []}
+    more = names["count"] - len(names["cases"])
+
+    def named_cases(match):
+        if int(match.group(3)) != names["count"]:
+            return match.group()
+        return f"{match.group(1)}: {series([*map(safe_code, names['cases']), *[f'{more} more'] * (more > 0)])}."
+
+    def change(words, _):
+        if why:
+            words = ONE_OF_THREE.sub(lambda match: f"{match.group(1)}{match.group(2)} {FILE_WORDS[why]}", words)
+        return NO_NAMES.sub(named_cases, words) if names["cases"] else words
+    return reworded(text, change)
+
+
 # What the gate says when it was given no baseline, as a warning and, since 0.3.7, as the way to the first one. The gate
 # does not know that the branch has runs, or had some.
 NO_RECEIPT = re.compile(r"^(?:(?:- )?Warning: (?:" + HELD + r"\. )?There is no receipt recorded by this repository's "
@@ -3000,7 +3087,8 @@ def with_renewal(text, data):
 
 
 # The gate's answers when the runs of one side gave too few results, or when there is no other side yet.
-NO_NUMBERS = re.compile(r"no results|no run|no case passed|every case ended|most results|only [0-9]|nothing to compare")
+NO_NUMBERS = re.compile(r"no results|no run|no case passed|every case ended|most results|half of the results|"
+                        "only [0-9]|nothing to compare")
 
 
 def compared(word):
@@ -3107,7 +3195,7 @@ def linked(words, page):
 def few_words(item):
     """What the runs of a receipt file gave when no comparison can use them."""
     return {"no_results": "No run gave results",
-            "mostly_errors": "More than half of the results were errors or missing"}.get(
+            "mostly_errors": "Half or more of the results were errors or missing"}.get(
         item["empty"], f"Only {item['completed']} of {counted(item['runs'], 'run')} gave results")
 
 
@@ -3199,6 +3287,8 @@ def action_verdict(raw, blocks, summary, data, own=None):
         report["action"].update({"changes_check_files": data["hub"]} if data.get("hub") else {})
     if test := [path for path, here in data.get("test") or () if here]:
         report["action"]["may_change_test"] = test
+    if data.get("seen"):
+        report["action"]["runs"] = data["seen"]
     trust = report.get("trust") if isinstance(report.get("trust"), list) else []
     reasons = report.get("reasons") or []
     text = summary.read_text(encoding="utf-8") if summary.is_file() else ""
@@ -3352,7 +3442,8 @@ def check_summary(st):
     report = load_report(data)
     summary = st.path("summary.md")
     if report is not None and summary.is_file():
-        text = with_log(with_reason(with_renewal(summary.read_text(encoding="utf-8"), data), data), data)
+        text = with_seen(summary.read_text(encoding="utf-8"), data)
+        text = with_log(with_reason(with_renewal(text, data), data), data)
     else:
         text = (f"## {outcome(st, data, report)}\n\n"
                 "This check did not complete, so it does not say whether anything got worse.\n\n")
@@ -4210,16 +4301,38 @@ def attempt_began(until, token):
     return until
 
 
-def said_baseline(name):
-    """The run and the attempt that the check's report names as its baseline, twice None when it had none, or nothing.
-    Nothing else in that report is read."""
+def check_report(name):
+    """The report that the check left in its artifact, or an empty one. Two places in it are read, said_baseline and
+    said_of_runs, and nothing else."""
     path = temp_root()/"tallylock-comment"/name/"artifact"/f"tallylock-{name}-gate.json"
     if path.is_symlink() or not path.is_file() or path.stat().st_size > FILE_LIMIT:
-        return None
-    said = (parsed_report(path.read_bytes()) or {}).get("action")
+        return {}
+    return parsed_report(path.read_bytes()) or {}
+
+
+def said_baseline(name):
+    """The run and the attempt that the check's report names as its baseline, twice None when it had none, or
+    nothing."""
+    said = check_report(name).get("action")
     said = said.get("branch_baseline") if isinstance(said, dict) else None
     found = (said.get("run"), said.get("attempt")) if isinstance(said, dict) else ()
     return found if found == (None, None) or found and all(type(item) is int and item > 0 for item in found) else None
+
+
+def said_of_runs(name, raw):
+    """What the check's report says that only its job knew (seen_in_runs), as far as it fits what tallylock gate says in
+    this job. The code of a pull request can write anything there: a reason has to be one of ours, and names go into
+    code spans. raw: the report of the gate in this job."""
+    said, report, found = (check_report(name).get("action") or {}), parsed_report(raw) or {}, {}
+    said = said.get("runs") if isinstance(said, dict) and isinstance(said.get("runs"), dict) else {}
+    if isinstance(why := said.get("results_file"), str) and why in NO_FILE and runs_without_a_file(report):
+        found["results_file"] = why
+    names, count = said.get("not_locked"), not_in_the_lock(report)
+    cases = names.get("cases") if isinstance(names, dict) else None
+    if count and isinstance(cases, list) and names.get("count") == count and 0 < len(cases) <= min(count, 10) and all(
+            isinstance(case, str) for case in cases):
+        found["not_locked"] = {"count": count, "cases": cases}
+    return found
 
 
 def lost(runs, said):
@@ -4333,7 +4446,8 @@ def comment_gate(st):
     for key in uncounted(receipt, inp["lock"]):
         st.note(key)
     blocks = own_blocks(st, inp, baseline, result, data["changed"])
-    st.update(verdict="blocked" if blocks or result.returncode == 3 else "pass", blocks=blocks, made_in=made_in)
+    st.update(verdict="blocked" if blocks or result.returncode == 3 else "pass", blocks=blocks, made_in=made_in,
+              seen=said_of_runs(inp["name"], result.stdout))
 
 
 def base_word(ref):
@@ -4864,8 +4978,8 @@ def answer_text(st, data):
         elif baseline.get("reason") and word.startswith("nothing to compare"):
             word, said = "not compared", ("but",)
         by_gate = shown_safely(text, name) and len(text.encode("utf-8")) <= GATE_TEXT_LIMIT
-        body = with_place(with_log(with_reason(with_comparison(with_renewal(body, data), data), data), data, data.get(
-            "log") or run_url() or ""), data) if by_gate else (
+        body = with_place(with_log(with_reason(with_comparison(with_renewal(with_seen(body, data), data), data), data),
+                                   data, data.get("log") or run_url() or ""), data) if by_gate else (
             "The details were left out, because they are too long or not safe to show in a comment. The job summary of "
             "the check has them.")
         body = "\n\n".join([*lines, said_once(without_advice(body, blocks), changed).strip("\n")])

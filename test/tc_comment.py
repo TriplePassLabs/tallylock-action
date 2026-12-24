@@ -613,6 +613,13 @@ def asks_services(report, action):
                          calls == [["refresh", "--plan", "a" * 64, *limit]], str(calls))
     finally:
         action.tallylock_json, action.time = real
+    order = ["0.3.0b1", "0.3.0", "0.3.2", "0.3.9", "0.3.10rc1", "0.3.10", "0.3.11", "0.4.0"]
+    report.check("TallyLock 0.3.10 is newer than 0.3.9", sorted(reversed(order), key=action.version_key) == order)
+    known = sorted((path.stem.removeprefix("tallylock-") for path in (h.ROOT/"requirements").glob("tallylock-*.txt")),
+                   key=action.version_key)
+    found = action.requirements_file("")[0]
+    report.check("without tallylock-version the check takes the newest of them", found == known[-1]
+                 and h.requirements()[-1].stem == f"tallylock-{found}", f"{found} {known}")
     found = [action.stamps_of(value) for value in (
         {"instant": {"state": "pending", "tsas": [{"state": "stamped"}, {"state": "pending"}]}},
         {"instant": {"state": "failed", "tsas": []}}, {"instant": {"state": "not_requested"}}, {"instant": None},
@@ -1664,7 +1671,7 @@ def tools(report, venv):
                  == 3 and "- Blocked: `mostly_errors`. 50 of 50 candidate results are errors" in first.summary
                  and result.code == 0 and body.startswith("### TallyLock: no clear change, so this check is green, but "
                                                           "it was compared with an older run of `main`\n")
-                 and "\n\nMore than half of the results were errors or missing in [the check of `main` at " in body,
+                 and "\n\nHalf or more of the results were errors or missing in [the check of `main` at " in body,
                  f"{first!r} {first.summary[:900]} {result!r} {body}")
     project.commit("the service is up", edit=lambda: (repo/"notes.txt").write_text("up\n"))
     project.record(659, inputs=check)
@@ -2901,6 +2908,8 @@ def base_words(report, action, state, data):
     # on-lock-change accepts the lock, but the option does not count here.
     lock = GATE_TEXT.replace("The pass rate fell.", "- Fails the check: The lock changed since the baseline (its "
                              "name), so nothing was compared.")
+    report.check("and both sentences about on-lock-change say what they are about", "for the baseline the option "
+                 "on-lock-change does not count" in action.SENTENCES["baseline_old_lock"])
     old, accepts = f"- Fails the check: {action.SENTENCES['baseline_old_lock']}", (
         " The option on-lock-change accepts this lock.")
     for label in ("Fails the check: ", "Warning: ", "Blocked: `lock_changed`. ", "Warning: `lock_changed`. "):
@@ -3454,6 +3463,120 @@ def own_reasons(report, action, state):
         [f"Nothing was compared with releases `a`, `b`, `c` and 1 more: {end}"]], str(found))
 
 
+def seen_in_runs(report, action):
+    """What the check knows of its runs and the receipt file does not: why the results file could not be taken, and the
+    names of the cases that the lock does not have."""
+    def row(message, reason="import import_unreadable"):
+        return {"outcome": "failed", "reason": reason, "import_message": message}
+    missing, older = row("a.jsonl: the export file is missing"), row(
+        "the command did not write a.jsonl during this run: its modification time is older than the start of the run")
+    link, closed = row("a.jsonl: the export file is a link"), row("a.jsonl: the export file cannot be read")
+    old, good = row("a.jsonl: the export file is missing, unreadable or a link"), row(None, None)
+    crowd = row("a.jsonl: the export file is over 64 MiB", "import import_too_large")
+    found = [action.no_file(value) for value in (
+        {"repeat": [missing]*5}, {"repeat": [older, good, older]}, {"repeat": [link, closed, crowd]}, missing, older,
+        {"repeat": [missing, older]}, {"repeat": [missing, old]}, {"repeat": [old]*3}, {"repeat": [good, crowd]}, {},
+        {"repeat": [row(None)]})]
+    report.check("why no results file could be taken: only when it is one reason for all of these runs", found == [
+        ["missing", 5], ["older", 2], ["unreadable", 2], ["missing", 1], ["older", 1], *[None]*6], str(found))
+
+    def gate(runs=0, count=0, more=()):
+        return json.dumps({"format": action.GATE_FORMATS[0], "context": {}, "candidate": {"failures": [
+            {"reason": "results_file", "runs": runs}, {"reason": "exit_code", "runs": 1}]}, "reasons": [
+                {"code": "cases_not_locked", "severity": "warn", "new_lock": {"cases": count}, **dict(more)}]
+            if count else []}).encode()
+    # The check's own report, which the code of a pull request can have written.
+    file = Path(os.environ["RUNNER_TEMP"])/"tallylock-comment"/"seen"/"artifact"/"tallylock-seen-gate.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    names, kept = {"count": 2, "cases": ["a", "b"]}, []
+    for said, wanted in (
+            ({"results_file": "missing", "not_locked": names}, {"results_file": "missing", "not_locked": names}),
+            ({"results_file": "older"}, {"results_file": "older"}), ({"results_file": "gone"}, {}),
+            ({"results_file": ["missing"]}, {}), ({"not_locked": ["a", "b"]}, {}),
+            ({"not_locked": {"count": 3, "cases": ["a", "b"]}}, {}), ({"not_locked": {"count": 2, "cases": []}}, {}),
+            ({"not_locked": {"count": 2, "cases": "ab"}}, {}), ({"not_locked": {"count": 2, "cases": ["a", 1]}}, {}),
+            ({"not_locked": {"count": 2, "cases": ["a", "b", "c"]}}, {}), ({"not_locked": None}, {}), (["x"], {}),
+            (None, {}), ("missing", {})):
+        file.write_text(json.dumps({"format": action.GATE_FORMATS[0], "candidate": {}, "context": {},
+                                    "action": {"runs": said}}))
+        found = action.said_of_runs("seen", gate(5, 2))
+        kept.append(found == wanted or [said, found])
+    file.write_text(json.dumps({"format": action.GATE_FORMATS[0], "candidate": {}, "context": {}, "action": {"runs": {
+        "results_file": "missing", "not_locked": {"count": 12, "cases": [str(number) for number in range(11)]}}}}))
+    kept += [action.said_of_runs("seen", gate(5, 12)) == {"results_file": "missing"},
+             action.said_of_runs("seen", gate()) == {}, action.said_of_runs("seen", b"no report") == {}]
+    file.write_text("{")
+    kept.append(action.said_of_runs("seen", gate(5, 2)) == {})
+    file.unlink()
+    kept.append(action.said_of_runs("seen", gate(5, 2)) == {})
+    report.check("the comment takes from the check's report only what fits the gate's own numbers", kept == [True]*19,
+                 str([item for item in kept if item is not True]))
+
+    # The check reads the names from a receipt file with the results, and only when the numbers are the same.
+    state, real, asked = action.State("seen"), action.tallylock_json, []
+    state.save({"tallylock": "tallylock", "plan_id": "a"*64, "no_file": ["missing", 5]})
+    named = {"parts": ["12 cases: ", "a", ", ", "b`c", " and 10 more"]}
+    seen = []
+    for count, code in ((12, 0), (13, 0), (12, 5)):
+        action.tallylock_json = lambda _, args, code=code: asked.append(args[0]) or (
+            (code, {}) if args[0] == "export" else (0, json.loads(gate(0, 12, named))))
+        seen.append(action.seen_in_runs(state, gate(5, count)))
+    seen.append(action.seen_in_runs(state, gate(4)))
+    action.tallylock_json = real
+    names = {"count": 12, "cases": ["a", "b`c"]}
+    report.check("the check adds the names and the one reason to its report, and nothing that does not fit", seen == [
+        {"results_file": "missing", "not_locked": names}, {"results_file": "missing"}, {"results_file": "missing"}, {}]
+        and asked == ["export", "gate", "export", "gate", "export"], f"{seen} {asked}")
+
+    # In the gate's sentences of this version, and nowhere else.
+    three, says = "was missing, was older than the run, or could not be read", {
+        "missing": "was missing", "older": "was older than the run, so the run did not write it",
+        "unreadable": "could not be read"}
+    for why, words in says.items():
+        for start in (
+                "In 5 of 5 runs, the results file `a.jsonl`", "In 2 of 5 candidate runs, the results file `a`",
+                "In both runs now, the results file", "The results file `a.jsonl`",
+                "In the one run now, the results file `a`", "In 5 of 5 runs, one of the results files `a` and `b`",
+                "In 5 of 5 runs, one of the two results files",
+                "- No run gave results, so this blocks. In 3 of 3 runs, the results file `a.jsonl`"):
+            for end in (".", ", and the command ended with exit code 127."):
+                found = action.with_seen(f"### X\n\n{start} {three}{end}\n\nMore.\n", {"seen": {"results_file": why}})
+                report.check(f"the reason in the text, {why}: {start[:40]}{end[:5]}", found
+                             == f"### X\n\n{start} {words}{end}\n\nMore.\n", found)
+    for text in (f"In 5 of 5 runs before, the results file `a` {three}.\n",
+                 f"In 5 of 5 baseline runs, the results file {three}.\n",
+                 f"In 5 of 5 runs in the baseline, the results file `a` {three}.\n",
+                 f"- `The results file {three}.`\n"):
+        report.check(f"what is said of another side stays: {text[:36]}", action.with_seen(text, {"seen": {
+            "results_file": "missing"}}) == text)
+    text = f"In 5 of 5 runs, the results file {three}.\n"
+    report.check("without one reason the sentence stays", action.with_seen(text, {"seen": {}}) == text
+                 and action.with_seen(text, {}) == text)
+    # The names: in the comment for its sentence about the log, in the summary between the gate's words.
+    line, two = "- Warning: 2 cases in the results are not in the lock, so they were not compared", {"seen": {
+        "not_locked": {"count": 2, "cases": ["a", "b`c @x"]}}}
+    short, given = line.replace("- Warning: ", "- Warning: `cases_not_locked`. ").replace(
+        "the results", "the candidate's results"), "`a` and ``b`c @x``"
+    for before, after in (
+            (f"{line}. The log of this check says which.\n", f"{line}: {given}.\n"),
+            (f"{line}. The log of the check that ran them names up to ten of them.\n", f"{line}: {given}.\n"),
+            (f"{line}.\n", f"{line}: {given}.\n"),
+            (f"{short}. To count them, write a new lock.\n", f"{short}: {given}. To count them, write a new lock.\n"),
+            (line.replace("2 cases", "3 cases") + ".", line.replace("2 cases", "3 cases") + "."),
+            (f"- `x\n{line}.`", f"- `x\n{line}.`")):
+        found = action.with_seen(before, two)
+        report.check(f"the names in the text: {before[:70]!r}", found == after, found)
+    one = "- Warning: 1 case in the results is not in the lock, so it was not compared"
+    found = action.with_seen(f"{one}. The log of this check says which.\n", {"seen": {"not_locked": {
+        "count": 1, "cases": ["a"]}}})
+    report.check("one name", found == f"{one}: `a`.\n", found)
+    many = [f"case-{number}" for number in range(10)]
+    found = action.with_seen(f"{line.replace('2 cases', '14 cases')}.", {"seen": {"not_locked": {
+        "count": 14, "cases": many}}})
+    report.check("ten names and a number", found.endswith(
+        ": " + ", ".join(f"`{name}`" for name in many) + " and 4 more."), found)
+
+
 def check_page(report, action):
     """The link to the log: the job that failed, when it is the only one, and else the run."""
     usual = {key: os.environ.get(key) for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY")}
@@ -3852,7 +3975,7 @@ def no_baseline(report, action, state, data):
     os.environ.update({"GITHUB_SERVER_URL": "https://github.invalid", "GITHUB_REPOSITORY": "owner/demo"})
     page, seen = "https://github.invalid/owner/demo/actions/runs/120", []
     for empty, done, words in (("no_results", 0, "No run gave results"),
-                               ("mostly_errors", 5, "More than half of the results were errors or missing"),
+                               ("mostly_errors", 5, "Half or more of the results were errors or missing"),
                                ("few_results", 2, "Only 2 of 5 runs gave results"),
                                ("few_results", 1, "Only 1 of 5 runs gave results")):
         item = {"commit": "d" * 40, "run": 120, "attempt": 1, "behind": 1, "empty": empty, "completed": done, "runs": 5}
@@ -4239,6 +4362,7 @@ def no_results(report, action, state, data):
                  "every case ended in an error in the one run that finished",
                  "no case passed or failed in either of the 2 runs", "most results are errors (48 of 80)",
                  "most results are missing (75 of 80)", "most results are errors or missing (50 of 80)",
+                 "half of the results are errors (40 of 80)", "half of the results are errors or missing (40 of 80)",
                  "only 2 of the 5 runs gave results", "no results from the only run", "no run was recorded",
                  "no results from any of the 5 runs before", "only 1 of the 5 runs in the baseline gave results"):
         own = " before" not in word and "in the baseline" not in word
@@ -5008,6 +5132,7 @@ def pieces(report, venv):
     workflow_file(report, action, data)
     one_lock(report, action)
     own_reasons(report, action, state)
+    seen_in_runs(report, action)
     check_page(report, action)
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))

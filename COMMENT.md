@@ -44,9 +44,9 @@ The check is red:
 - **worse**: noise does not explain the loss. The comment lists the cases that broke, or else those that passed less often.
 - **worse than release `v1.0.1`**: no worse than the base branch, but worse than the last release. Small steps have added up. Up to TallyLock 0.3.7 the line says "worse than the anchor".
 - **it may be worse** (or "than release `v1.0.1`"): it looks worse, and noise could explain that. This project stops a pull request for it (`on-unclear: block`).
-- **no results from any of the 5 runs**: the eval ended without results every time. The comment says what was wrong, and no option lets this pass. "5 runs before" are those of the base branch.
+- **no results from any of the 5 runs**: the eval ended without results every time. The comment says what was wrong, for example that the results file was missing, and no option lets this pass. "5 runs before" are those of the base branch.
 - **only 2 of the 5 runs gave results**: the others failed, and an answer needs at least 3 runs on each side.
-- **most results are errors (48 of 80)**: the eval ran, but it got no answer or no score for more than half of all results. No option lets this pass. "Missing" means that the eval left cases out. The line can also say "every case ended in an error" or "no case passed or failed".
+- **most results are errors (48 of 80)**: the eval ran, but it got no answer or no score for more than half of all results. When it is exactly half, the line says "half of the results are errors (40 of 80)". No option lets this pass. "Missing" means that the eval left cases out. The line can also say "every case ended in an error" or "no case passed or failed".
 - **`main` has no usable results**: the pull request has results, but the base branch has none to compare them with. Its last run ended like one of the three above. The comment says what to do.
 - **not enough runs**: this check might not have noticed if cases had broken outright. An option can let it pass.
 - **the cost is not known**: some tasks have no recorded cost, or no run finished a task. `allow-unknown: cost` lets it pass.

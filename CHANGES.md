@@ -2,6 +2,22 @@
 
 What is new in each version of the action. The tags `v1` and `v2` move, so pin the commit of a version, as the [README](README.md#supply-chain) says.
 
+## v2.1.7
+
+What the comment says when something is wrong:
+
+- When your eval left no results file, the comment and the job summary say why: it was missing, or it was older than the run, so the run did not write it, or it could not be read. Until now they listed all three. When the runs differ in this, they still do.
+- Cases that are not in the lock are named, up to ten of them. Until now the comment sent you to the log.
+- When you take a case out of the eval, the first red comment already says that a second step follows: the new lock has to be accepted. It has that line too, so both changes fit into one commit.
+- When the last release has another lock than your pull request, and the pull request did not change it, the comment no longer warns and names no cases. One line in the fold says that nothing was compared with that release.
+- "The option on-lock-change does not count" and "accepts this lock" say which comparison they are about.
+
+Also new:
+
+- TallyLock 0.3.10. `tallylock-version` still takes 0.3.0 and 0.3.2 to 0.3.9. When exactly half of the results are errors or missing, the check fails now. It took more than half before.
+- "With 20 runs of each version" stands only beside "no clear change" and "not enough runs", and it says what to do: more runs find smaller drops.
+- [Baselines](docs/BASELINES.md) says why a push to `main` is the baseline to count on: GitHub can start a scheduled run hours late, or leave it out.
+
 ## v2.1.6
 
 Right after a merge:

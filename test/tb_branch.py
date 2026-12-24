@@ -26,9 +26,9 @@ NO_LOCK = {"lock": "", "import": ""}
 STORED = {"baseline": "none"}
 # What a pull request is told that waits for the base branch's first run with another lock, or without one.
 OLD_LOCK = ("The baseline does not have the same lock as this commit. This pull request changes neither the lock file "
-            "nor the workflow file, so the option on-lock-change does not count here. Usually the base branch has "
-            "changed its lock, and its run after that is not done yet, or it failed. Run this check again when that "
-            "run has succeeded.")
+            "nor the workflow file, so for the baseline the option on-lock-change does not count. Usually the base "
+            "branch has changed its lock, and its run after that is not done yet, or it failed. Run this check again "
+            "when that run has succeeded.")
 
 
 def inputs(report, venv):
@@ -1437,13 +1437,16 @@ def added(report, venv):
                  result.code == 0 and line == "## TallyLock release check: passed, no clear change, but this pull "
                  "request may change the test itself."
                  and reasons(result).get("cases_not_locked") == "warn" and "with 30 cases each." in body
-                 and "2 cases in the candidate's results are not in the lock, so they were not compared. To count "
-                 "them, write a new lock." in result.summary and body.startswith("### TallyLock: no clear change, so "
+                 and body.startswith("### TallyLock: no clear change, so "
                  f"this check is green, but this pull request may change the test itself, and {last}\n"),
                  f"{result!r} {result.summary} {body}")
-    report.check("and the comment says where their names are, and how to count them", "- Warning: 2 cases in the "
-                 f"results are not in the lock, so they were not compared. [The log of this check]({page}) says which."
-                 "\n" in body and "case-31" in result.log and "case-32" in result.log and paste.format(lock_block(
+    report.check("and the comment names them and says how to count them, and so does the job summary", "- Warning: 2 "
+                 "cases in the results are not in the lock, so they were not compared: `case-31` and `case-32`.\n"
+                 in body
+                 and "so they were not compared: `case-31` and `case-32`. To count them" in result.summary
+                 and gate_report(result)["action"]["runs"] == {"not_locked": {
+                     "count": 2, "cases": ["case-31", "case-32"]}} and page not in body.split("<details>")[0]
+                 and "case-31" in result.log and "case-32" in result.log and paste.format(lock_block(
                      "RESULTS_FILE", "values in place of `RESULTS_FILE` and `PASS_RULE_FILE`.")) in body,
                  f"{result.log[-1500:]} {body}")
     result, line, body = told(project.pull(edit=lambda: (names.write_text(json.dumps(more)), project.workflow(
@@ -1793,8 +1796,8 @@ def empty(report, venv):
              "the command gave no score that TallyLock can read.", "Let your eval print its score on a line of its "
              "own, for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own",
              "gave no score. The last lines of its output:\n    28 of 30 cases passed (seed 1)."),
-            (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing, was older than "
-             "the run, or could not be read.", "", "wrote the file that import names",
+            (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing.",
+             "", "wrote the file that import names",
              "gave no results. The last lines of its error output:\n    the eval crashed"),
             (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True, "the command ended with "
              "exit code 1.", "An eval that prints its score must end with exit code 0, also when cases fail.",

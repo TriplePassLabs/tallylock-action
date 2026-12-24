@@ -21,6 +21,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 - The comment is compared with the same run as the check. When a later run of `main` gives a better comparison, it says so, and what to do: run this check again, or bring your branch up to date.
 - After a force push of `main`, push to `main` or run the workflow there once before you trust an answer that was compared with an older run.
 - To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100, and the comment names it.
+- GitHub can start a scheduled run hours late, or leave it out. So a push to `main` is the baseline to count on.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one gave [no results](#a-run-of-main-without-results), or got worse while the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
 - When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
@@ -32,7 +33,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 
 ## A run of `main` without results
 
-Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors or missing. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
+Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which half of the results or more are errors or missing. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
 
 1. When another run of the same commit has usable results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
 2. Otherwise the nearest older run with usable results counts. The comment names the run that was passed over, and how much older the baseline is. When the artifact of an older run has expired on the way there, the check blocks with `baseline_expired`.

@@ -44,7 +44,8 @@ What remains:
 - The comment says when a pull request changes the check, or [a file of the test](CASES.md#files-that-are-a-part-of-the-test) that it can see. Read the rest in the review.
 - Another workflow of your repository can write a comment that looks like this one, or delete an artifact of `main`. That needs a change under `.github/`, or a workflow that is already there and can be made to. The comment names every file under `.github/` that the pull request changes. The required check decides, not the comment.
 - When the check finds no receipt of exactly the commit that a pull request is tested on top of, mostly right after a merge, it looks a second time after the eval, in a step that gets the job's token. The eval runs as the same user, so it can take that token: it can leave a process running, or change what the step runs. Nothing in that job can prevent it. With the permissions of the README's workflow the token can read the code of this repository, its workflow runs, their logs and their artifacts. It can write nothing, and it is void when the job ends.
-- What the eval did can change what the check's report says of its baseline, and when the check ends. The comment job uses the report only to choose between runs of `main` that can have been the newest one when the check looked. All of them are real, and GitHub says which they are. So a check can hide a run of `main` that ended in the last two minutes before it did, or a second run of the tested commit that ended while it ran. The comment links to that later run, and the first line says when it compares with an older one.
+- What the eval did can change what the check's report says of its runs: why there was no results file, and the names of cases that are not in the lock. These are words in the comment, and no answer depends on them.
+- What the eval did can also change what that report says of its baseline, and when the check ends. The comment job uses the report only to choose between runs of `main` that can have been the newest one when the check looked. All of them are real, and GitHub says which they are. So a check can hide a run of `main` that ended in the last two minutes before it did, or a second run of the tested commit that ended while it ran. The comment links to that later run, and the first line says when it compares with an older one.
 - A pull request that rewrites the workflow can also rewrite or remove the comment job. Then nothing it shows can be trusted. Protect `.github/` with a code owner.
 - Someone with write access can delete the comment. They can also run `main` again, or delete its runs and start new ones by hand, until one is weak. A run by hand that got worse is passed over for the nearest older automatic one, and a run by hand that is used is named in the first line. Three ways stay open:
   - A weak run that is not clearly worse counts as fine.
@@ -66,7 +67,7 @@ TallyLock is installed only from `requirements/tallylock-<version>.txt`: TallyLo
 TallyLock's files on PyPI carry attestations (PEP 740, trusted publishing from `TriplePassLabs/tallylock`). Check them with the [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) tool, and compare the SHA-256 with the hash in the requirements file:
 
 ```sh
-pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.9-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/TriplePassLabs/tallylock pypi:tallylock-0.3.10-py3-none-any.whl
 ```
 
 The trust that remains is in the hashes recorded when an action release is made, and in the dependencies' own publishers.
