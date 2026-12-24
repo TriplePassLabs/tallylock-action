@@ -3216,6 +3216,8 @@ def stopped_checks(report, action, state):
             ("deleted", ["deleted", "evals/lock.json"], steps, f"{start}. This pull request deletes the lock file "
              "`evals/lock.json`. Put it back."),
             ("not there", ["none", "evals/lock.json"], steps, "\n\n".join(block)),
+            ("not there, and nobody knows another option", ["none", "evals/lock.json"], steps.replace(
+                "          lock: evals", "          repeat: ${{ x }}\n          lock: evals", 1), "\n\n".join(block)),
             ("not there, and nobody knows the results file", ["none", "evals/lock.json"], STEPS.replace(
                 imported, "import: ${{ x }}"), f"{none}[write one]({about})."),
             ("not there, with two results files", ["none", "evals/lock.json"], steps.replace(

@@ -4580,17 +4580,19 @@ def why_stopped(name, token):
 
 
 def check_step(data):
-    """The options of this check in the workflow file, or None where it does not show every one for certain."""
+    """The options of this check in the workflow file, or None where nobody can tell which step that is. A value that
+    the file does not show is None."""
     found = [inputs for kind, _, inputs in data.get("steps") or [] if not kind and (
         inputs is None or inputs.get("name", CHECK_INPUTS["name"]) in (None, data["inputs"]["name"]))]
-    return found[0] if len(found) == 1 and found[0] is not None and None not in found[0].values() else None
+    return found[0] if len(found) == 1 else None
 
 
 def wrong_option(data):
-    """What the check says of its options, found out again from the workflow file, or None."""
+    """What the check says of its options, found out again from the workflow file, or None. Every value has to be known
+    for that."""
     step = check_step(data)
     try:
-        if step is not None:
+        if step is not None and None not in step.values():
             check_inputs({**CHECK_INPUTS, **step})
     except Stop as stop:
         return stop.message
