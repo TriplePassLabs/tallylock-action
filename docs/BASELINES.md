@@ -18,13 +18,14 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 
 - The search starts at the first parent of the test merge and goes back along first parents, to the nearest commit with a recorded baseline. It reads at most the newest 1,000 pushes and 1,000 scheduled runs, and asks 100 of them for an artifact. A pull request that starts further back than that blocks when its own base commit has no baseline. Update it with the base branch.
 - After a force push of `main`, push to `main` or run the workflow there once before you trust an answer that says "older than the base".
-- To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100.
+- To skip the eval for some pushes, filter them with `on.push.paths` and not with a job condition, because a run without an artifact uses up one of the 100, and the comment names it.
 - The run must be of the same workflow, on the base branch: a push, a scheduled run or a manual run. So keep the pushes and the pull requests in one workflow file.
 - A push or a scheduled run that nobody ran again is automatic. A manual run and every later attempt of a run are started by hand, and a person can repeat them until one fits. So at one commit an automatic run comes first. One by hand comes before it only when the automatic one gave [no results](#a-run-of-main-without-results), or got worse while the one by hand is fine: it could be compared and is not clearly worse. Of two that are equal, the newest counts.
 - When a commit has only runs by hand, and the best of them got worse or may have, it is passed over. The check then uses the nearest older automatic run. The comment says which run was passed over and why. The next push or scheduled run on `main` gives a new baseline. Only when there is no older automatic run does the check use the one by hand, and the first line says so.
+- A run that has finished without an artifact does not stop the search. Somebody may have stopped it, or deleted the artifact. The baseline is then an older one. The comment and the job summary say how old it is, and link to the newest such run when the workflow file at its commit had this check for certain.
 - The artifact must hold exactly one receipt file and one gate report, both made by that run at that commit. If no run of the commit has such an artifact, the check blocks with `baseline_refused`.
 - GitHub usually deletes artifacts after 90 days. With no baseline left, the check blocks with `branch_baseline_not_found` or `baseline_expired`. Run the workflow on the base branch, then run the check again.
-- The first pull request that brings the workflow has nothing to compare with. It passes with a warning, but only while no branch has a baseline, and the workflow file on the base branch is missing or writes out `release`, `release:<tag>`, `file:<path>` or `none` as every `baseline`. An expression, a reusable workflow or an action from your own repository (`uses: ./...`) counts as a branch baseline, because the file does not show what it does. Otherwise a missing baseline would give a green check.
+- The first pull request that brings the workflow has nothing to compare with yet. It passes when its own eval gave results, but only while no branch has a baseline, and the workflow file on the base branch is missing or writes out `release`, `release:<tag>`, `file:<path>` or `none` as every `baseline`. An expression, a reusable workflow or an action from your own repository (`uses: ./...`) counts as a branch baseline, because the file does not show what it does. Otherwise a missing baseline would give a green check.
 - A pull request that adds a gate to such a workflow blocks for the same reason. Set `on-no-baseline: pass` for that gate, and take it out after the merge.
 
 ## A run of `main` without results
@@ -32,7 +33,7 @@ The baseline is what this workflow recorded on the base branch itself. GitHub ti
 Your eval can fail before it says anything: a key is missing, the model is down, or a package is gone. Nothing can be compared with a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors or missing. So on `main` it ends red, and its job summary says why. It never counts as a baseline:
 
 1. When another run of the same commit has usable results, that one counts. It can be a manual run or a later attempt. "Re-run all jobs" is the way to one when the failure was an outage: GitHub then lists the artifact of the newest attempt only, so that attempt counts in place of the one before.
-2. Otherwise the nearest older run with usable results counts. The comment names the run that was passed over, and how much older the baseline is.
+2. Otherwise the nearest older run with usable results counts. The comment names the run that was passed over, and how much older the baseline is. When the artifact of an older run has expired on the way there, the check blocks with `baseline_expired`.
 3. When there is none at all, each pull request blocks with `branch_without_results`, and the comment links to the run on `main`. Open it, repair what is wrong, and choose "Re-run all jobs". Then run the check of the pull request again.
 
 When a pull request is itself the repair, nothing can be compared yet, so its check is red too. There are two ways to merge it:
@@ -57,4 +58,8 @@ When main's run is fine and only old, any push to `main` renews it, even an empt
 
 ## The anchor
 
-When a release with a receipt file exists, it is a second baseline, the anchor. So a slow decline over many merges still shows. A release whose eval gave no results is passed over for the one before it. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](CASES.md#when-your-cases-change), and the summary says so.
+When a release with a receipt file exists, it is a second baseline, the anchor. The check also blocks when the pull request is worse than that release. So a slow decline over many merges still shows.
+
+When `main` itself was already worse than the release, the pull request is not the cause. If it is no worse than `main`, it passes, and the first line ends with "but still worse than release `v1.0.1`, as `main` already was". The comment shows the numbers of the release, of `main` and of the pull request, names the cases that broke on `main`, and links to what changed there since the release. Look for the cause soon. This has a price: from then on only the comparison with `main` guards it, until your next release. The check of the release itself stays strict.
+
+A release whose eval gave no results is passed over for the one before it. You can name one with `anchor-baseline`. An anchor that you did not name is left out when it cannot be compared, for example because [the lock lost a case](CASES.md#when-your-cases-change), and the summary says so.

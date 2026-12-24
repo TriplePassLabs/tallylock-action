@@ -11,8 +11,13 @@ Security:
 An eval that does not run:
 
 - A check whose eval gave no results at all is always red, whatever the options say. Until now `max-failed-runs: 5` could make one green in which all 5 runs had died, and our own comment advised that option.
-- A run on `main` that nothing can be compared with ends red, says why, and is no baseline. That is a run in which fewer than 3 runs of the eval gave results. Pull requests are compared with the nearest older run that has results, and the comment names the one that was passed over. Without any such run, the comment links to the run on `main` and says what to do: [A run of `main` without results](docs/BASELINES.md#a-run-of-main-without-results).
+- A run on `main` that nothing can be compared with ends red, says why, and is no baseline. That is a run in which fewer than 3 runs of the eval gave results, or in which more than half of the results are errors or missing. Pull requests are compared with the nearest older run that has results, and the comment names the one that was passed over. Without any such run, the comment links to the run on `main` and says what to do: [A run of `main` without results](docs/BASELINES.md#a-run-of-main-without-results).
 - A release whose eval never ran is no baseline and no anchor. The one before it is used.
+
+The baseline:
+
+- When `main` itself was already worse than the last release, a pull request that is no worse than `main` passes. Until now every pull request was red for it. The first line ends with "but still worse than release `v1.0.1`, as `main` already was", and the comment shows the numbers of all three, the cases that broke on `main`, and a link to what changed there since that release. [The anchor](docs/BASELINES.md#the-anchor) says what this costs.
+- When the artifact of main's newest run was deleted, or that run was run again and stopped, an older baseline counts, as before. Now the comment and the job summary link to the run that has finished without a receipt file.
 
 The comment:
 
