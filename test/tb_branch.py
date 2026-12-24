@@ -1669,7 +1669,7 @@ def stamps(report, _):
 def older(report, venv):
     """The TallyLock versions that this action still offers next to its newest one, with the action's own defaults. And
     an update of the action: the first pull request after it is compared with what the older version recorded."""
-    defaults, _ = h.parse_action(h.ROOT/"action.yml")
+    defaults, made = h.parse_action(h.ROOT/"action.yml")[0], {}
     for path in h.requirements()[:-1]:
         version = path.stem.removeprefix("tallylock-")
         here = services.Services(WORK/f"older-{version}", version)
@@ -1700,9 +1700,12 @@ def older(report, venv):
         report.check(f"the newest version compares with a baseline that {version} recorded", fine.code == 0
                      and fine.outputs["pass-rate"] == "not_worse" and worse.code == 3
                      and worse.outputs["reasons"] == "claim_worse", f"{fine!r} {worse!r}")
+        made[version] = project, here, usual
 
-    # How an eval gives a run that counts: the gate of the older versions does not say it, so the comment does. An eval
-    # may end with 1 when cases fail. With a lock its results count all the same, so nothing is said of that.
+    # How an eval gives a run that counts: up to 0.3.6 the gate does not say it, so the comment does. An eval may end
+    # with 1 when cases fail. With a lock its results count all the same, so nothing is said of that.
+    version = "0.3.6"
+    project, here, usual = made[version]
     project.venv, ends = here.venv, json.dumps(["sh", "-c", f"{' '.join(h.COMMAND)}; exit 1"])
     said = ("Some of these runs failed, so they do not count. With a lock, a run counts when your eval wrote the file "
             "that `import` names. ")
@@ -1827,7 +1830,7 @@ def dead(report, venv):
              "one, from 2 commits before it.")
     report.check("a good older baseline takes the place of runs without results, and the comment names the newest",
                  result.code == 0 and result.outputs["baseline-commit"] == first and where in body
-                 and where in result.summary and line.endswith(" with an older run of `main`")
+                 and where in result.summary and line.endswith(" an older run of `main` that was started by hand")
                  and body.count("gave results") == 1, f"{result!r} {line}\n{body}")
     # The same commit by the schedule.
     main = project.record(707, event="schedule")
