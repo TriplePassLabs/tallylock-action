@@ -871,13 +871,13 @@ def stays_broken(report, venv):
     project.record(561)
     link = f"[{worse[:8]}](https://github.invalid/owner/demo/commit/{worse})"
     good, two = "### TallyLock: no clear change, so this check is green", (
-        "`case-10` and `case-11` broke there and still do not pass")
+        "`case-10` and `case-11` broke there and still do not pass there")
     old = None
     for run_id, message, model, left, wanted in (
             (562, "one of them is repaired", {"fail": SIX[:2]}, SIX[:2], two),
             (564, "something else is merged", {"flaky": ["case-20"]}, SIX[:2], two),
             (566, "another one is repaired", {"fail": SIX[1:2]}, SIX[1:2],
-             "`case-11` broke there and still does not pass"),
+             "`case-11` broke there and still does not pass there"),
             (568, "the last one is repaired", {"fail": []}, [], "")):
         project.commit(message, **model)
         project.record(run_id)
@@ -893,6 +893,14 @@ def stays_broken(report, venv):
                          if left else parts[0] == good and "broke there" not in "".join(parts)),
                      f"{kept} {check!r} {result!r} {parts}")
         old = topic if left else old
+        if len(left) == 1:
+            repair = project.pull(fail=[])
+            event = project.pull_event(repair, 567, attempt=2)
+            check, result = project.check(event), project.comment(event)
+            body = visible(project.comments()[-1]["body"])
+            report.check("the pull request that repairs the last one: still broken on main, and all runs pass now",
+                         check.code == 0 and f": {wanted}.\n" in body and "1 case passed none of the 3 runs before and "
+                         "all 3 runs now: `case-11`." in body, body)
     project.head(old)
     event = project.pull_event(old, 572)
     project.check(event), project.comment(event)
@@ -2351,6 +2359,7 @@ def one_name(report, action):
                  "on: [push, pull_request]\njobs:\n  x:\n    uses: ./.github/workflows/called.yml\n"),
              "later": STEPS.replace("  pull_request:", "  push:\n  # pull_request: soon"),
              "quoted": STEPS.replace("on:\n  pull_request:", "'on': pull_request"),
+             "listed": STEPS.replace("on:\n  pull_request:", "on:\n# When.\n\n- push\n- pull_request"),
              "half": no_comment + STEPS[STEPS.index("  comment:"):].replace("          lock:", (
                  "          name: x\n          lock:"))}
 
@@ -2379,7 +2388,7 @@ def one_name(report, action):
     many = {f"many-{number:02}": "=" for number in range(14)}
     for what, files, mine, wanted, reads in (
             ("a copy of this file", {"prices": "="}, "tallylock", ["prices"], 1),
-            ("this file, a copy of another", {"prices": "="}, "prices", ["calls", "quoted", "tallylock"], 11),
+            ("this file, a copy of another", {"prices": "="}, "prices", ["calls", "listed", "quoted", "tallylock"], 12),
             ("nothing of a workflow", {"other": "2"}, "tallylock", [], 0),
             ("the workflow of the releases", {"release": texts["release"] + "#"}, "tallylock", [], 1),
             ("one that only others call", {"called": texts["called"] + "#"}, "tallylock", [], 1),
@@ -2391,7 +2400,7 @@ def one_name(report, action):
             ("one that will start on pull requests", {"later": texts["later"] + "#"}, "tallylock", [], 1),
             ("one that cannot be read", {"down": "="}, "tallylock", [], 1),
             ("one that is gone", {"quoted": None}, "tallylock", [], 0),
-            ("the name of this check back", {"tone": "="}, "tone", ["calls", "quoted", "tallylock"], 10),
+            ("the name of this check back", {"tone": "="}, "tone", ["calls", "listed", "quoted", "tallylock"], 11),
             ("fourteen copies", many, "tallylock", sorted(many)[:12], 12)):
         tested = commit(**files)
         names = found(tested, mine)
@@ -4660,30 +4669,30 @@ def first_line_ends(report, action):
         f"`main` got worse with [cccccccc]({page}/commit/{'c' * 40}): ")
     for what, more, wanted in (
             ("one case", {"state": "fine", "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{still}`a` broke there and still does not pass."),
+             f"{still}`a` broke there and still does not pass there."),
             ("two cases, some commits", {"state": "unknown", "since": [["c" * 40, "d" * 40, ["a", "b"], False]]},
              f"`main` got worse between [dddddddd and cccccccc]({page}/compare/{'d' * 40}...{'c' * 40}): `a` and `b` "
-             "broke there and still do not pass."),
+             "broke there and still do not pass there."),
             ("behind what broke now", {**own, "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{with_}: `x` broke there. {still}`a` broke there and still does not pass."),
+             f"{with_}: `x` broke there. {still}`a` broke there and still does not pass there."),
             ("five names in all", {**own, "since": [["c" * 40, "d" * 40, list("abcd"), True]]},
-             f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass."),
+             f"{with_}: `x` broke there. {still}`a`, `b`, `c` and `d` broke there and still do not pass there."),
             ("six", {**own, "since": [["c" * 40, "d" * 40, list("abcde"), True]]}, f"{with_}: `x` broke there."),
             ("eight, and nothing newer", {"state": "fine", "since": [["c" * 40, "d" * 40, list("abcdefgh"), True], [
                 "c" * 40, "d" * 40, ["x"], True]]},
-             f"{still}`a`, `b`, `c`, `d`, `e` and 3 more cases broke there and still do not pass."),
+             f"{still}`a`, `b`, `c`, `d`, `e` and 3 more cases broke there and still do not pass there."),
             ("fifty, and maybe more", {"state": "fine", "since_more": True, "since": [
                 ["c" * 40, "d" * 40, ["a"] * 5 + ["b"] * 45, True]]},
-             f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass."),
+             f"{still}`a`, `a`, `a`, `a`, `a` and at least 45 more cases broke there and still do not pass there."),
             ("five, and maybe more", {"state": "fine", "since_more": True, "since": [
                 ["c" * 40, "d" * 40, list("abcde"), True]]},
-             f"{still}`a`, `b`, `c`, `d`, `e` and maybe more cases broke there and still do not pass."),
+             f"{still}`a`, `b`, `c`, `d`, `e` and maybe more cases broke there and still do not pass there."),
             ("one, and maybe more", {"state": "fine", "since_more": True, "since": [["c" * 40, "d" * 40, ["a"], True]]},
-             f"{still}`a` and maybe more cases broke there and still do not pass."),
+             f"{still}`a` and maybe more cases broke there and still do not pass there."),
             ("two times", {"state": "fine", "since": [
                 ["c" * 40, "d" * 40, [name], True] for name in ("a", "`b\n")]},
-             f"{still}`a` broke there and still does not pass. {still}`` `b\\n `` broke there and still does not "
-             "pass."),
+             f"{still}`a` broke there and still does not pass there. {still}`` `b\\n `` broke there and still does not "
+             "pass there."),
             ("nothing", {"state": "fine", "since": []}, "")):
         given = {"kind": "branch", "branch": "main", "commit": "a" * 40, "against": "b" * 40, **worse, **more}
         found, line = action.got_worse(given), told("T: {}, so this check is green", "better", True, given)

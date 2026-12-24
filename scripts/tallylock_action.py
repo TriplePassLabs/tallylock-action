@@ -1432,8 +1432,8 @@ HUB_PATH = re.compile(r"""(?<![\w.-])\.github(?![\w.-])(?:/[^\s"'`;|&<>(),\\{}\[
 USES_HERE = re.compile(r"""\buses["']?\s*:\s*["']?\./([^\s"'#,{}]+)""")
 USES_THERE = re.compile(r"""\buses["']?\s*:\s*["']?(?!\./)[^\s"'#,{}]+@[^\s"'#,{}]*""")
 COMMENT_LINE = re.compile(r"^\s*#.*$", re.M)
-# What starts a workflow: its on:, with every line below it.
-STARTS = re.compile(r"""^(["']?)on\1:.*\n(?:[ \t#].*\n|\n)*""", re.M)
+# What starts a workflow: its on:, with every line below it. A list can stand as far left as the word above it.
+STARTS = re.compile(r"""^(["']?)on\1:.*\n(?:[ \t#-].*\n|\n)*""", re.M)
 # How many files are read to see what a workflow uses, and how many workflows to find another check of the same name.
 HUB_READS = 12
 
@@ -3056,7 +3056,7 @@ def got_worse(baseline):
         names, more = names + len(cases), bool(baseline.get("since_more"))
         if not said or names <= NAMED:
             said.append(f"{name} got worse {since_when(commit, before, direct)}: {few_of(cases, 0, more)} broke there "
-                        f"and still {'does' if len(cases) == 1 and not more else 'do'} not pass.")
+                        f"and still {'does' if len(cases) == 1 and not more else 'do'} not pass there.")
     return " ".join(said)
 
 
