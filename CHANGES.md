@@ -25,6 +25,7 @@ Also new:
 - Two workflow files whose checks have the same name each get a comment of their own, and the later one says that the names are the same. Until now one replaced the other's.
 - "This pull request changes the check itself" stands only for files that the check uses. Every other changed file under `.github/` is named and linked in the fold.
 - At most two remarks stand behind the answer in the first line. The others are sentences below it.
+- When the download of a release's receipt breaks off, the next try works. Until now a part of the file was in its way, so all three tries failed.
 
 ## v2.1.5
 

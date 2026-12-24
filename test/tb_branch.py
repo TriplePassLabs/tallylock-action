@@ -689,18 +689,21 @@ def race(report, venv):
     project = pulls.Project(WORK, "race", venv)
     project.commit("the workflow, and six cases fail", edit=project.workflow, fail=SIX)
     project.record(1400)
+    # As in most repositories, the last release has a receipt, so each check compares with that one too.
+    h.sh(["git", "tag", "v1.0.0"], cwd=project.repo)
+    project.release("v1.0.0", 1400)
     merged = project.commit("the repair", fail=[])
     project.record(1401)
     page, again = f"{h.SERVER}/owner/demo/actions/runs", "Run this check again to be compared with it."
 
-    def told(run_id, pull, **more):
+    def told(run_id, pull, inputs=None, **more):
         """The check of a pull request, the run that it was compared with, and its comment."""
         event = project.pull_event(pull, run_id, more.pop("attempt", 1))
-        result = project.check(event)
+        result = project.check(event, inputs)
         between = more.pop("between", None)
         if between:
             between()
-        comment = project.comment(event)
+        comment = project.comment(event, inputs)
         body = project.comments()[-1]["body"].split("\n", 3)[3]
         return result, gate_report(result)["action"]["branch_baseline"], body, repr((result, comment, body))
     # Compared with the older run, a pull request that breaks the six cases again is as good as that.
@@ -711,6 +714,10 @@ def race(report, venv):
                  and "The wait is over." in result.log and body.startswith(
                      "### TallyLock: worse, so this check is red\n") and "older than the base" not in body
                  and again not in body, f"{at} {shown} {result.log}")
+    calls = (project.gh/"calls.log").read_text().count('["release", "download"')
+    report.check("the release is compared too, and the check that looked for its baseline three times read it once",
+                 gate_report(result)["anchor"]["tag"] == "v1.0.0" and "The older release: `v1.0.0` at commit" in body
+                 and calls == 2, f"{calls} {shown}")
     result, at, body, shown = told(1403, project.pull(prompt="b"))
     report.check("when that run has ended, there is one look only", result.code == 0 and at["run"] == 1401
                  and "Look again" not in str(result.steps) and "has not ended" not in result.log, f"{at} {shown}")
@@ -729,6 +736,12 @@ def race(report, venv):
                  f"for its baseline. {again}" and "\n\n- Fails the check: The lock changed since the baseline " in body
                  and body.count("Fails the check") == 1 and "The baseline is from run 1401" in body
                  and "does not show why" not in body, shown)
+    result, at, body, shown = told(1411, change, {"on-lock-change": "accept"}, between=project.not_yet(1404))
+    report.check("the same where on-lock-change accepts the lock: one line says what is wrong, and one what to do",
+                 result.code == 3 and result.outputs["reasons"] == "baseline_old_lock" and at["run"] == 1401
+                 and body.split("\n\n")[:2] == [line, first] and body.count("Fails the check") == 1
+                 and "\n\n- Fails the check: The lock changed since the baseline " in body
+                 and "does not have the same lock" not in body, shown)
     result, at, body, shown = told(1405, change, attempt=2)
     report.check("the check that runs again is compared with it", result.code == 0 and at["run"] == 1404
                  and body.startswith("### TallyLock: no clear change, so this check is green\n")
@@ -756,6 +769,44 @@ def race(report, venv):
     result, at, body, shown = told(1410, project.pull(prompt="b"))
     report.check("on top of the newest commit it is compared with that", result.code == 0 and at["run"] == 1408
                  and at["behind"] == 0 and "bring your branch" not in body, shown)
+
+    # The first run of main is still going, and there is a release from before. The look before the eval finds no
+    # baseline, so it looks for no release. The one after it finds that run, and then the release counts too.
+    project = pulls.Project(WORK, "first", venv)
+    project.commit("a version with a release", edit=project.workflow)
+    project.record(1420)
+    h.sh(["git", "tag", "v1.0.0"], cwd=project.repo)
+    project.release("v1.0.0", 1420)
+    project.forget(1420)
+    project.commit("the next one")
+    project.record(1421)
+    named, change = {"anchor-baseline": "release:v1.0.0"}, project.pull(prompt="b")
+    left, alone = "The last release could not be compared with this commit", "there is no baseline to compare first"
+    for run_id, inputs, missing in ((1422, {}, False), (1423, named, False), (1424, {}, True), (1425, named, True)):
+        project.keep("faults.json", [{"call": "RELEASE download", "error": "gh: Not Found (HTTP 404)",
+                                      "times": 9}] * missing)
+        project.not_yet(1421, asked=2, by=run_id)
+        result = project.check(project.pull_event(change, run_id), inputs)
+        found = gate_report(result) or {"action": {"branch_baseline": {}}}
+        what = f"main's first run ends during the eval{', a release is named' if inputs else ''}: "
+        shown, run = repr((result, found["action"], result.summary, result.log)), found["action"]["branch_baseline"]
+        if not missing:
+            report.check(f"{what}the check compares with it and with the release", result.code == 0
+                         and run["run"] == 1421 and found["anchor"]["tag"] == "v1.0.0"
+                         and left not in result.summary and alone not in result.summary, shown)
+        elif not inputs:
+            report.check(f"{what}a release that cannot be read is left out, and the check says so", result.code == 0
+                         and run["run"] == 1421 and found["anchor"] is None and result.summary.count(left) == 1
+                         and "The last release is left out: Could not download a receipt file" in result.log, shown)
+        else:
+            report.check(f"{what}the check stops when it cannot be read", result.code == 5 and not run
+                         and "Could not download a receipt file from a release." in result.log, shown)
+    project.keep("faults.json", [])
+    project.forget(1421)
+    result = project.check(project.pull_event(change, 1426), named)
+    report.check("no run of main at all: the summary says that the named release was not compared", result.code == 3
+                 and result.outputs["reasons"] == "branch_baseline_not_found" and alone in result.summary,
+                 f"{result!r} {result.summary}")
 
 
 def steps(report, venv):

@@ -4,7 +4,8 @@
 State lives in MOCK_GH_DIR: releases.json and assets/<release id>/<file>. MOCK_GH_GITDIR is the repository
 whose tags the commits endpoint resolves. MOCK_GH_PRIVATE says whether the repository is private,
 MOCK_GH_IMMUTABLE_SETTING is "true", "false" or "" (the setting cannot be read: HTTP 403), and
-MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published.
+MOCK_GH_IMMUTABLE_ON_PUBLISH says whether a release becomes immutable when it is published. As with the real one, a
+download refuses to write over a file unless --clobber is given, and one that breaks off leaves what it got.
 
 Pull requests live in pulls.json ({number: {head, base}}) and comments in comments.json, each with the login of its
 last editor. runs.json holds the workflow runs ({run ID: {event, head_branch, head_sha, workflow_id, repository}}) and
@@ -300,8 +301,15 @@ def release(args):
         names = [asset["name"] for asset in item["assets"] if fnmatch.fnmatch(asset["name"], option(args, "--pattern"))]
         if not names:
             fail("no assets match the file pattern")
+        fault(f"RELEASE download {tag}", False)
         for name in names:
-            shutil.copyfile(STATE/"assets"/str(item["id"])/name, dest/name)
+            if (dest/name).exists() and "--clobber" not in args:
+                fail(f"{dest/name} already exists (use `--clobber` to overwrite file or `--skip-existing` to skip "
+                     "file)")
+            data = (STATE/"assets"/str(item["id"])/name).read_bytes()
+            (dest/name).write_bytes(data[:20])
+            fault(f"RELEASE download {tag}", True)
+            (dest/name).write_bytes(data)
         sys.exit(0)
     if action == "verify":
         sys.exit(0 if item and item.get("immutable") else 1)

@@ -2183,6 +2183,8 @@ def under_github(report, action):
              ".github/actions/setup/page.md": "See .github/CODEOWNERS.\n", ".github/actions/x/action.yml": "runs:\n",
              ".github/x.sh": "echo\n", ".github/CODEOWNERS": "* @a\n", "ci/act/action.yaml": run.format(
                  "bash .github/x.sh"), ".github/workflows/other.yml": "on: push\n"}
+    big = [f".github/actions/big/{name}" for name in ("action.yml", *range(action.HUB_READS))]
+    files.update({path: "x\n" for path in big})
     every = sorted(path for path in files if path.startswith(".github/"))
     a, b, c, x, setup = f"{scripts}/a.py", ".github/data/b.csv", ".github/data/c.csv", ".github/x.sh", [
         f".github/actions/setup/{name}" for name in ("action.yml", "page.md", "run.sh")]
@@ -2205,6 +2207,7 @@ def under_github(report, action):
             ("names another workflow file", run.format("cat .github/workflows/eval.yml"),
              [".github/workflows/eval.yml", x]),
             ("uses an action", use.format("./.github/actions/setup"), setup),
+            ("uses an action with many files, of which one is read", use.format("./.github/actions/big"), big),
             ("names a file of an action", run.format("bash .github/actions/setup/run.sh"), setup),
             ("uses an action elsewhere, which names a script", use.format("./ci/act"), [x]),
             ("calls a workflow, which names a script", "jobs:\n  check:\n    uses: './.github/workflows/eval.yml'\n",
@@ -2275,15 +2278,22 @@ def under_github(report, action):
 def last_look(report, action):
     """The check looks for its baseline again after its runs. It waits for a run of the base branch only when that run
     began by itself, is the first attempt, and can still leave a receipt file."""
-    names = ("Runs", "find_baseline", "api_or_missing", "content_at", "workflow_path", "time")
-    real, base = {name: getattr(action, name) for name in names}, "a" * 40
+    names = ("Runs", "look_again", "resolve_anchor", "api_or_missing", "content_at", "workflow_path", "time")
+    real, base, release = {name: getattr(action, name) for name in names}, "a" * 40, {"tag": "v1.0.0"}
     run, at = {"id": 7, "event": "push", "run_attempt": 1, "status": "in_progress", "head_sha": base}, {
-        "candidate": "c" * 40, "base": base, "pull": {"base_ref": "refs/heads/main"}, "inputs": {"name": "release"}}
+        "candidate": "c" * 40, "base": base, "pull": {"base_ref": "refs/heads/main"}, "tallylock": "x",
+        "baseline": {"kind": "branch"}, "anchor": None}
 
-    def look(found, states=(), event="pull_request", text=STEPS, error=None, **more):
+    def look(found, states=(), event="pull_request", text=STEPS, error=None, first=True, named=None, missing=None,
+             **more):
         """(waits, looks, what the summary gets to know, the log) when the search finds these commits one after the
-        other, and GitHub says these states of the run one after the other."""
+        other, and GitHub says these states of the run one after the other. first: whether the look before the runs
+        found a baseline. missing: why no release can be read. The looks have an R at the end for a look for one."""
         waits, looks, later, states, found = [], [], {}, list(states), list(found)
+        held = {**at, "inputs": {"name": "release", "anchor_baseline": named}}
+        if not first:
+            held["baseline"] = {"kind": "branch_missing"}
+            held.pop("anchor")
 
         class Runs:
             def __init__(self, *_):
@@ -2300,43 +2310,53 @@ def last_look(report, action):
                 return self.answers.setdefault(item.get("id"), item.get("made", []))
 
         def search(*_, **__):
-            looks.append(1)
+            looks.append("L")
             if error:
                 raise action.Stop(*error)
-            return {"commit": found.pop(0) if found else None}
+            commit = found.pop(0) if found else None
+            held["baseline"] = {"kind": "branch" if commit else "branch_missing"}
+            return {"commit": commit}
+
+        def second(*_):
+            looks.append("R")
+            if missing:
+                raise action.Stop(*missing)
+            return release
 
         def asked(where, *_, **__):
             state = states.pop(0) if len(states) > 1 else states[0]
             return state and {**run, **(state if isinstance(state, dict) else {"status": state})}
-        action.Runs, action.find_baseline, action.api_or_missing = Runs, search, asked
+        action.Runs, action.look_again, action.api_or_missing, action.resolve_anchor = Runs, search, asked, second
         action.content_at, action.workflow_path = lambda *_: text and text.encode(), lambda: "x.yml"
         action.time = types.SimpleNamespace(sleep=waits.append)
         before, os.environ["GITHUB_EVENT_NAME"] = os.environ.get("GITHUB_EVENT_NAME"), event
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                action.check_look(types.SimpleNamespace(load=lambda: at, update=later.update))
+                action.check_look(types.SimpleNamespace(load=lambda: held, update=later.update, note=lambda key: (
+                    later.setdefault("notes", []).append(key))))
         except action.Stop as stop:
-            return stop.reason
+            return stop.reason or stop.code
         finally:
             os.environ.pop("GITHUB_EVENT_NAME")
             if before is not None:
                 os.environ["GITHUB_EVENT_NAME"] = before
-        return waits, len(looks), later, out.getvalue()
+        return waits, "".join(looks), later, out.getvalue()
     old, going = "b" * 40, "in_progress"
     start = ("The run of the base branch at aaaaaaaa has not ended. This check waits for its receipt file, for 3 "
              "minutes at most.\n")
     over, late = "The wait is over.\n", "It is not there yet, so this check goes on without it.\n"
     sent, stays = [{"id": 9}], "The baseline that was found before stays: No answer.\n"
     for what, wanted, args in (
-            ("it ends in the third pause", ([15] * 3, 2, {}, start + over),
+            ("it ends in the third pause", ([15] * 3, "LL", {}, start + over),
              ([old, base], [going, "queued", "completed"])),
-            ("its receipt file comes first", ([15] * 2, 2, {}, start + over), ([old, base], [going, {"made": sent}])),
-            ("it never ends", ([15] * 11, 2, {"later": ["going", base, 7]}, start + late), ([old, old], [going])),
-            ("its receipt file comes at the last moment", ([15] * 11, 2, {}, start + late), ([old, base], [going])),
-            ("somebody deletes it", ([15], 2, {}, start + over), ([None, old], [None])),
-            ("it gave results by now", ([], 1, {}, ""), ([base], [going])),
-            ("no run of that commit is there", ([], 1, {}, ""), ([old], []))):
+            ("its receipt file comes first", ([15] * 2, "LL", {}, start + over), (
+                [old, base], [going, {"made": sent}])),
+            ("it never ends", ([15] * 11, "LL", {"later": ["going", base, 7]}, start + late), ([old, old], [going])),
+            ("its receipt file comes at the last moment", ([15] * 11, "LL", {}, start + late), ([old, base], [going])),
+            ("somebody deletes it", ([15], "LL", {}, start + over), ([None, old], [None])),
+            ("it gave results by now", ([], "L", {}, ""), ([base], [going])),
+            ("no run of that commit is there", ([], "L", {}, ""), ([old], []))):
         found = look(*args)
         report.check(f"the last look: {what}", found == wanted, str(found))
     for what, more in (("a merge queue", {"event": "merge_group"}), ("a run by hand", {"event_": "workflow_dispatch"}),
@@ -2349,12 +2369,72 @@ def last_look(report, action):
         kept, run = run, {**run, **by_hand}
         found = look([old], [going], **more)
         run = kept
-        report.check(f"the last look does not wait for {what}", found == ([], 1, {}, ""), str(found))
+        report.check(f"the last look does not wait for {what}", found == ([], "L", {}, ""), str(found))
     found = [look([old], [going], error=error) for error in ((5, None, "No answer."), (3, "baseline_refused", ""))]
     report.check("when GitHub does not answer, the baseline from before stays, and a refused one blocks", found == [
-        ([], 1, {}, stays), "baseline_refused"], str(found))
+        ([], "L", {}, stays), "baseline_refused"], str(found))
+    # The release that is compared with too. The one that the first look found is not looked for again.
+    none, left = "There is still no baseline: No answer.\n", "The last release is left out: No file.\n"
+    unread, wrong, named = (5, None, "No file."), (2, None, "No such release."), "release:v1.0.0"
+    for what, wanted, found, more in (
+            ("the first look found no baseline, and this one does", ([], "LR", {"anchor": release}, ""), [base], {}),
+            ("it found one only after the wait", ([15], "LLR", {"anchor": release}, start + over), [None, base], {
+                "states": ["completed"]}),
+            ("an older one, and the run of the tested commit goes on", (
+                [15] * 11, "LLR", {"later": ["going", base, 7], "anchor": release}, start + late), [old, old], {
+                    "states": [going]}),
+            ("nothing is there to compare with", ([], "L", {}, ""), [None], {}),
+            ("GitHub does not answer", ([], "L", {}, none), [], {"error": (5, None, "No answer.")}),
+            ("the release cannot be read", ([], "LR", {"notes": ["anchor_left_out"]}, left), [base], {
+                "missing": unread}),
+            ("the one that anchor-baseline names cannot be read", 5, [base], {"missing": unread, "named": named}),
+            ("the one that it names is not there", 2, [base], {"missing": wrong, "named": named})):
+        result = look(found, first=False, **more)
+        report.check(f"the last look for a release: {what}", result == wanted, str(result))
     for name, value in real.items():
         setattr(action, name, value)
+
+
+def release_file(report, action):
+    """A download that breaks off leaves a part of the file, and gh refuses to write over a file that is there."""
+    home, name, data = WORK/"pieces"/"gh", "tallylock-release-aaaaaaaa.tallylock.json", b"0123456789" * 9
+    shutil.rmtree(home, ignore_errors=True)
+    (home/"assets"/"1").mkdir(parents=True)
+    (home/"assets"/"1"/name).write_bytes(data)
+    (home/"releases.json").write_text(json.dumps([{"id": 1, "tag_name": "v1.0.0", "assets": [{"name": name}]}]))
+    (home/"faults.json").write_text(json.dumps([
+        {"call": "RELEASE download v1.0.0", "error": "unexpected EOF", "times": 1, "after": True}]))
+    waits, real, before = [], (action.TOOLS.get("gh"), action.time), os.environ.get("MOCK_GH_DIR")
+    action.TOOLS["gh"], action.time = h.ROOT/"test"/"mock"/"gh", types.SimpleNamespace(sleep=waits.append)
+    os.environ["MOCK_GH_DIR"] = str(home)
+    try:
+        found = [action.download_asset("v1.0.0", name, home/"to", "test-token").read_bytes() == data for _ in (1, 2)]
+    except action.Stop as stop:
+        found = stop.message
+    action.TOOLS["gh"], action.time = real
+    os.environ.pop("MOCK_GH_DIR")
+    if before is not None:
+        os.environ["MOCK_GH_DIR"] = before
+    report.check("a file of a release: the second try writes over what the first one left", found == [True, True]
+                 and waits == [5], f"{found} {waits}")
+
+
+def no_second(report, action):
+    """Only the gate knows whether the release that anchor-baseline names had to be left out for want of a baseline."""
+    real = action.run, action.gate_policy_args
+    action.run = lambda *_, **__: types.SimpleNamespace(returncode=0, stdout=b'{"reasons": []}', stderr=b"")
+    action.gate_policy_args = lambda *_, **__: []
+    for named, kind, record, wanted in (
+            ("release:v1.0.0", "branch_missing", False, ["anchor_skipped"]), ("release:v1.0.0", "releases", False, [
+                "anchor_skipped"]), ("release:v1.0.0", "branch", False, []), ("release:v1.0.0", "record", True, []),
+            (None, "branch_missing", False, [])):
+        noted = []
+        state = types.SimpleNamespace(path=lambda _: WORK/"pieces"/"context.json", note=noted.append)
+        action.gate_run(state, "x", "y", {"anchor_baseline": named}, "release", {"kind": kind}, None, "c" * 40, {}, [],
+                        record=record)
+        report.check(f"anchor-baseline is {named} and the baseline {kind}: {'' if wanted else 'no '}word about it",
+                     noted == wanted, str(noted))
+    action.run, action.gate_policy_args = real
 
 
 def base_words(report, action, state, data):
@@ -2427,16 +2507,32 @@ def base_words(report, action, state, data):
             top, fold = shown(line, result, **more, **later)
             report.check(f"a later run of main, {what}: {case} says it {'above' if above else 'in the fold'}",
                          (top.count(sentence), fold.count(sentence)) == (above, not above), str((top, fold)))
-    # Another lock: the gate's own line is enough when it is said what to do.
+    # Another lock: the gate's own line is enough when it is said what to do. That line only warns when the option
+    # on-lock-change accepts the lock, but the option does not count here.
     lock = GATE_TEXT.replace("The pass rate fell.", "- Fails the check: The lock changed since the baseline (its "
                              "name), so nothing was compared.")
-    old = f"- Fails the check: {action.SENTENCES['baseline_old_lock']}"
-    for later, count in ((["ended", "d" * 40, 120], 0), (None, 1)):
-        top, fold = shown("not compared, so the check fails", "failure", text=lock, blocks=["baseline_old_lock"],
-                          later=later)
-        report.check(f"an old lock on main, with {later}: the long sentence stands {count} times", top.count(old)
-                     == count and sum(line.startswith("- Fails the check: The lock changed") for line in top) == 1,
-                     str(top))
+    old, accepts = f"- Fails the check: {action.SENTENCES['baseline_old_lock']}", (
+        " The option on-lock-change accepts this lock.")
+    for label in ("Fails the check: ", "Warning: ", "Blocked: `lock_changed`. ", "Warning: `lock_changed`. "):
+        for line in ("The lock changed since the baseline (1 case is gone), so nothing was compared.",
+                     "The candidate has a lock and the baseline has none, so nothing was compared.",
+                     "The baseline has a lock and the candidate has none, so nothing was compared."):
+            for later in (["ended", "d" * 40, 120], ["going", "d" * 40, 120], ["newest", "d" * 40, 120], None):
+                top, _ = shown("not compared, so the check fails", "failure", blocks=["baseline_old_lock"], later=later,
+                               text=GATE_TEXT.replace("The pass rate fell.", f"- {label}{line}{accepts}"))
+                said = label.replace("Warning", "Fails the check") if later else label
+                report.check(f"an old lock on main, {label}{line[:18]}, with {(later or ['no later run'])[0]}: what "
+                             "fails the check stands there once", top.count(old) == (not later) and
+                             top.count(f"- {said}{line}") == 1 and accepts not in "".join(top), str(top))
+    for what, line in (("another release", "The lock changed since release `v1.0.0`, so nothing was compared with it."),
+                       ("the anchor's line of an older version", "`anchor_lock_changed`. The lock changed since the "
+                        "baseline, so nothing was compared."), ("a case with that name",
+                                                                "`x`\n- `The lock changed since the baseline, so "
+                                                                "nothing was compared.`"), ("none", "More.")):
+        top, _ = shown("not compared, so the check fails", "failure", blocks=["baseline_old_lock"], later=[
+            "ended", "d" * 40, 120], text=GATE_TEXT.replace("The pass rate fell.", f"- Warning: {line}"))
+        report.check(f"an old lock on main and no line of the gate about it, but {what}: the long sentence stays",
+                     top.count(old) == 1 and f"- Warning: {line}" in "\n\n".join(top), str(top))
     # Neither main nor this pull request gives results.
     empty = {"commit": "a" * 40, "run": 120, "attempt": 1, "behind": 0, "empty": "no_results", "completed": 0,
              "runs": 5}
@@ -4405,6 +4501,8 @@ def pieces(report, venv):
     base_walk(report, action)
     two_times(report, action)
     last_look(report, action)
+    release_file(report, action)
+    no_second(report, action)
     under_github(report, action)
     two_files(report, action)
     base_words(report, action, state, data)

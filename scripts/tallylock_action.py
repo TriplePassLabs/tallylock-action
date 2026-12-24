@@ -1027,8 +1027,10 @@ class Commits:
 
 
 def download_asset(tag, asset, folder, token):
+    """A file of a release. gh refuses to write over a file, and leaves what it got when a download breaks off. So
+    without --clobber the second try would never succeed."""
     folder.mkdir(parents=True, exist_ok=True)
-    result = gh(["release", "download", tag, "--pattern", asset, "--dir", str(folder)], token)
+    result = gh(["release", "download", tag, "--pattern", asset, "--dir", str(folder), "--clobber"], token)
     path = folder/asset
     if result.returncode != 0 or not path.is_file() or path.is_symlink():
         raise Stop(5, None, "Could not download a receipt file from a release.")
@@ -1196,18 +1198,25 @@ def check_baseline(st):
         st.note("test_unseen")
 
 
-def find_baseline(st, data, base, runs=None):
-    """The baseline. Writes it down with the anchor, and with what changed since then."""
-    inp, pull, candidate, token, found = data["inputs"], data.get("pull"), data["candidate"], env("TL_TOKEN"), None
+def find_baseline(st, data, base):
+    """The baseline. Writes it down with what changed since then, and with the anchor, when there is a baseline: without
+    one nobody has looked for an anchor."""
+    inp, pull, candidate, token = data["inputs"], data.get("pull"), data["candidate"], env("TL_TOKEN")
     current = env("GITHUB_REF_NAME") if env("GITHUB_REF").startswith("refs/tags/") else None
-    if inp["baseline"] == "branch":
-        found = recorded_baseline(st, inp, inp["name"], token, data["tallylock"], Commits(True, token),
-                                  pull["base_ref"], base, base, runs=runs)
     baseline, anchor = resolve_baseline(st, inp, inp["name"], token, candidate, current, data["tallylock"],
-                                        Commits(True, token), base, pull and pull["base_ref"], found)
-    st.update(baseline=baseline, anchor=anchor,
+                                        Commits(True, token), base, pull and pull["base_ref"])
+    st.update(baseline=baseline, **({"anchor": anchor} if baseline["kind"] in COMPARED else {}),
               **(what_changed(inp, base, candidate, baseline, inp["command"]) if base else {}))
     return baseline
+
+
+def look_again(st, data, base, runs=None):
+    """The baseline of the branch as GitHub has it now. Writes it down with what changed since then."""
+    inp, candidate, token = data["inputs"], data["candidate"], env("TL_TOKEN")
+    found = recorded_baseline(st, inp, inp["name"], token, data["tallylock"], Commits(True, token),
+                              data["pull"]["base_ref"], base, base, runs=runs)
+    st.update(baseline=found, **what_changed(inp, base, candidate, found, inp["command"]))
+    return found
 
 
 # How often the last look waits for a run of the base branch, and for how many seconds: 3 minutes at most.
@@ -1218,34 +1227,55 @@ def check_look(st):
     """The last look for the baseline, after the eval, when the first one found no usable result of exactly the commit
     that this change is tested on top of. The run of that commit began when it was merged, so its result is often there
     by now, or soon. Without it an older baseline counts, and the check can be red for what that merge changed. When
-    GitHub cannot be read now, the baseline from before stays."""
+    GitHub cannot be read now, the baseline from before stays.
+
+    The anchor depends on this commit and the releases, not on the baseline. So the one from the first look stays, and
+    only when that look found no baseline, one is looked for here. A release that cannot be read never takes the new
+    baseline away: the last one is then left out, and one that anchor-baseline names stops the check, as always."""
     data = st.load()
-    token, base, branch = env("TL_TOKEN"), data["base"], data["pull"]["base_ref"].removeprefix("refs/heads/")
     try:
-        runs = Runs(token, data["inputs"]["name"])
-        found = find_baseline(st, data, base, runs)
-        if found.get("commit") == base or env("GITHUB_EVENT_NAME") == "merge_group" or not asks_for_branch(
-                (workflow_path() and content_at(workflow_path(), base, token, True) or b"").decode("utf-8", "replace")):
-            return
-        going = [run for page in runs.pages(branch, base) for run in page if runs.unfinished(run)]
-        if not going:
-            return
-        print(f"The run of the base branch at {base[:8]} has not ended. This check waits for its receipt file, for 3 "
-              "minutes at most.", flush=True)
-        for _ in range(LOOKS):
-            time.sleep(LOOK_PAUSE)
-            runs.answers.clear()
-            going = [run for run in (api_or_missing(f"actions/runs/{run['id']}", token) or {} for run in going)
-                     if runs.unfinished(run)]
-            if not going:
-                break
-        print("It is not there yet, so this check goes on without it." if going else "The wait is over.", flush=True)
-        if find_baseline(st, data, base).get("commit") != base and going:
-            st.update(later=["going", base, going[0]["id"]])
+        wait_for_base(st, data)
     except Stop as stop:
         if stop.code != 5:
             raise
-        print(f"The baseline that was found before stays: {stop.message}", flush=True)
+        print(("The baseline that was found before stays: " if st.load()["baseline"]["kind"] in COMPARED else
+               "There is still no baseline: ") + stop.message, flush=True)
+    inp, token, now = data["inputs"], env("TL_TOKEN"), st.load()
+    if "anchor" in now or now["baseline"]["kind"] not in COMPARED:
+        return
+    try:
+        st.update(anchor=resolve_anchor(st, inp, now["baseline"], inp["name"], token, data["candidate"],
+                                        data["tallylock"], Commits(True, token)))
+    except Stop as stop:
+        if stop.code != 5 or inp["anchor_baseline"]:
+            raise
+        st.note("anchor_left_out")
+        print(f"The last release is left out: {stop.message}", flush=True)
+
+
+def wait_for_base(st, data):
+    """Look for the baseline again, and once more after the run of the tested base commit, when that is still going."""
+    token, base, branch = env("TL_TOKEN"), data["base"], data["pull"]["base_ref"].removeprefix("refs/heads/")
+    runs = Runs(token, data["inputs"]["name"])
+    found = look_again(st, data, base, runs)
+    if found.get("commit") == base or env("GITHUB_EVENT_NAME") == "merge_group" or not asks_for_branch(
+            (workflow_path() and content_at(workflow_path(), base, token, True) or b"").decode("utf-8", "replace")):
+        return
+    going = [run for page in runs.pages(branch, base) for run in page if runs.unfinished(run)]
+    if not going:
+        return
+    print(f"The run of the base branch at {base[:8]} has not ended. This check waits for its receipt file, for 3 "
+          "minutes at most.", flush=True)
+    for _ in range(LOOKS):
+        time.sleep(LOOK_PAUSE)
+        runs.answers.clear()
+        going = [run for run in (api_or_missing(f"actions/runs/{run['id']}", token) or {} for run in going)
+                 if runs.unfinished(run)]
+        if not going:
+            break
+    print("It is not there yet, so this check goes on without it." if going else "The wait is over.", flush=True)
+    if look_again(st, data, base).get("commit") != base and going:
+        st.update(later=["going", base, going[0]["id"]])
 
 
 def baselines_before(st, inp, candidate, tallylock, token):
@@ -1311,16 +1341,19 @@ def resolve_baseline(st, policy, name, token, candidate, current, tallylock, com
         if baseline is None:
             baseline = {"kind": "releases"}
             st.path("releases.json").write_text(json.dumps(releases), encoding="utf-8")
-    anchor = None
+    return baseline, resolve_anchor(st, policy, baseline, name, token, candidate, tallylock, commits)
+
+
+def resolve_anchor(st, policy, baseline, name, token, candidate, tallylock, commits):
+    """The release that a check compares with too: the one that anchor-baseline names, or for a baseline of the branch
+    the last one. None without a baseline."""
+    if baseline["kind"] not in COMPARED:
+        return None
     if policy["anchor_baseline"]:
-        if baseline["kind"] not in COMPARED:
-            st.note("anchor_skipped")
-        else:
-            anchor = anchor_release(st, policy["anchor_baseline"][len("release:"):], name, candidate, token,
-                                    commits)
-    elif baseline["kind"] == "branch":
-        anchor = last_release_anchor(st, policy, name, candidate, token, commits, tallylock)
-    return baseline, anchor
+        return anchor_release(st, policy["anchor_baseline"][len("release:"):], name, candidate, token, commits)
+    if baseline["kind"] == "branch":
+        return last_release_anchor(st, policy, name, candidate, token, commits, tallylock)
+    return None
 
 
 # Baselines a gate compares with, as opposed to the reasons for having none.
@@ -2500,7 +2533,7 @@ def check_gate(st):
             st.path("earlier.json").write_text(json.dumps(earlier), encoding="utf-8")
             options += ["--earlier-plans", st.path("earlier.json")]
     result = gate_run(st, data["tallylock"], data["receipt"], inp, name, baseline,
-                      anchor if inp["mode"] == "gate" else None, data["candidate"], context, options,
+                      anchor if kind in COMPARED else None, data["candidate"], context, options,
                       record=inp["mode"] == "record")
     code = result.returncode
     if code not in (0, 3):
@@ -2626,6 +2659,9 @@ def run_context(candidate, baseline, data, spec=None):
 def gate_run(st, tallylock, receipt, policy, name, baseline, anchor, candidate, context, options, record=False):
     """Run tallylock gate. An automatic anchor blocks only for a claim that is worse or unclear: when any other
     anchor reason blocks, it cannot be compared, and the gate runs again without it."""
+    if policy["anchor_baseline"] and baseline["kind"] not in COMPARED and not record:
+        st.note("anchor_skipped")
+
     def once(second):
         st.path("context.json").write_text(json.dumps({**context, "anchor_tag": second["tag"] if second else None}),
                                            encoding="utf-8")
@@ -2712,7 +2748,7 @@ def reworded(text, change):
 # request can change the lock.
 LOCK_LINE = re.compile(rf"^(- (?:Blocked|Fails the check|Warning): (?:{HELD}\. )?The (?:lock changed since the "
                        r"baseline [^\n]*?|candidate has a lock and the baseline has none|baseline has a lock and the "
-                       r"candidate has none), so nothing was compared\.) [^\n]*$", re.M)
+                       r"candidate has none), so nothing was compared\.)(?: [^\n]*)?$", re.M)
 
 
 # What its comment says since 0.3.7 to accept that lock, below the names of the cases.
@@ -2722,11 +2758,29 @@ LOCK_ADVICE = re.compile(r"^(?:The option on-lock-change [^\n]*?\. )?If the chan
 
 def without_advice(text, blocks):
     """baseline_old_lock is for a pull request that does not change the lock, and it says something else to do."""
-    def cut(match, held):
-        code = match.group(2)
-        return match.group(1) if code is None or held[int(code)] == "`lock_changed`" else match.group()
-    return text if "baseline_old_lock" not in blocks else reworded(
-        text, lambda words, held: LOCK_ADVICE.sub("", LOCK_LINE.sub(lambda match: cut(match, held), words)))
+    return text if "baseline_old_lock" not in blocks else reworded(text, lambda words, held: LOCK_ADVICE.sub(
+        "", LOCK_LINE.sub(lambda match: match.group(1) if about_lock(match, held) else match.group(), words)))
+
+
+def about_lock(match, held):
+    """Whether such a line is about the baseline. Before 0.3.7 it has a code, and the one for the anchor is another."""
+    return match.group(2) is None or held[int(match.group(2))] == "`lock_changed`"
+
+
+def lock_fails(text):
+    """The gate's text whose line about another lock says that this fails the check, or None when it has no such line.
+    With on-lock-change: accept the gate only warns there, but beside baseline_old_lock that option does not count."""
+    found = []
+
+    def change(words, held):
+        def fails(match):
+            if not about_lock(match, held):
+                return match.group()
+            found.append(match)
+            return match.group().replace("- Warning: ", "- Fails the check: ", 1)
+        return LOCK_LINE.sub(fails, words)
+    text = reworded(text, change)
+    return text if found else None
 
 
 # tallylock gate's warning that the two sides recorded different test set files. It cannot know who changed the file.
@@ -4668,10 +4722,6 @@ def other_words(data):
         f"{', and that one has no receipt file any more' * gone}.")
 
 
-# The gate's own line about another lock, when it fails the check.
-FAILS_COMPARED = re.compile(r"^- Fails the check: [^\n]*, so nothing was compared\.", re.M)
-
-
 def answer_text(st, data):
     """(verdict, word, text, by_gate): this job's answer, and whether its text is the gate's own. The action writes the
     first line, the warnings right under it and the end, because tallylock gate cannot know what limits the answer."""
@@ -4695,9 +4745,9 @@ def answer_text(st, data):
         # it means that nothing was compared.
         own = "no_results" in blocks or without_own_results(word)
         repair, gone = blocks[:1] == ["branch_without_results"] and not own, "baseline_gone" in blocks and not own
-        # The gate says the same about the lock, and what to do about it is said already.
-        told = {"baseline_gone"} if not data.get("later") or not FAILS_COMPARED.search(body) else {
-            "baseline_gone", "baseline_old_lock"}
+        # With a sentence about a later run it is said already what to do, and the gate says the rest about the lock.
+        fails = lock_fails(body) if data.get("later") and "baseline_old_lock" in blocks else None
+        told, body = ["baseline_gone"] + ["baseline_old_lock"] * bool(fails), fails or body
         lines = [repair_first(baseline)] if repair else [
             f"- Fails the check: {SENTENCES[code]}" for code in blocks if code not in told]
         if without_own_results(word):

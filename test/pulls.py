@@ -186,14 +186,15 @@ class Project:
         self.published += 1
         return f"2026-12-01T{self.published // 3600:02d}:{self.published // 60 % 60:02d}:{self.published % 60:02d}Z"
 
-    def not_yet(self, run_id, asked=0):
-        """GitHub before this run has ended. With asked it is going, and ends when somebody has asked for it that often.
-        Else GitHub does not list it yet, and it ends with a call of what comes back."""
+    def not_yet(self, run_id, asked=0, by=None):
+        """GitHub before this run has ended. With asked it is going, and ends when somebody has asked for it that often,
+        or for the run by, which each look of its check does once. Else GitHub does not list it yet, and it ends with a
+        call of what comes back."""
         items, runs = self.kept("artifacts.json", []), self.kept("runs.json", {})
         self.keep("artifacts.json", [item for item in items if item["run"] != run_id])
         if asked:
             self.keep("runs.json", {**runs, str(run_id): {**runs[str(run_id)], "status": "in_progress"}})
-            self.keep("later.json", {"path": f"actions/runs/{run_id}", "asked": asked, "runs": runs,
+            self.keep("later.json", {"path": f"actions/runs/{by or run_id}", "asked": asked, "runs": runs,
                                      "artifacts": items})
         else:
             self.forget(run_id)
