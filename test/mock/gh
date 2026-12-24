@@ -264,6 +264,7 @@ def api(args):
             out({"status": "identical"})
         out({"status": "ahead" if ancestor(older, newer) else "behind" if ancestor(newer, older) else "diverged"})
     if path.startswith(f"{prefix}/contents/"):
+        fault(f"GET {path[len(prefix) + 1:]}", False)
         ref = next(item for item in args if not item.startswith("--") and "/contents/" in item).split("ref=")[-1]
         result = subprocess.run(["git", "show", f"{ref}:{path[len(f'{prefix}/contents/'):]}"],
                                 cwd=os.environ["MOCK_GH_GITDIR"], capture_output=True)

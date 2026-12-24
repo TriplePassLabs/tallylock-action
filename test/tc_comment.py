@@ -965,16 +965,19 @@ def trouble(report, venv):
     faults({"call": "GET pulls/7", "error": "gh: HTTP 502: Bad Gateway", "times": 1})
     result = attempt("read-502")
     report.check("one failed read is tried again", result.code == 0 and len(project.comments()) == 1, repr(result))
-    other = project.repo/".github"/"other.yml"
-    changed = project.pull(edit=lambda: (other.parent.mkdir(), other.write_text("x\n")))
-    kept, event = event, project.pull_event(changed, 402)
+    other, kept = project.repo/".github"/"other.yml", event
+    project.commit("the workflow", edit=project.workflow)
+    project.record(403)
+    event = project.pull_event(project.pull(edit=lambda: other.write_text("x\n")), 402)
     project.check(event)
-    faults({"call": "GET contents/", "error": "gh: HTTP 502: Bad Gateway", "times": 99})
-    result = attempt("contents")
-    line = visible(project.comments()[0]["body"]).splitlines()[0] if project.comments() else ""
-    report.check("nobody can read which files the check uses: there is a comment, and each file under .github counts",
-                 result.code == 0 and line == "### TallyLock: no clear change, so this check is green, but this pull "
-                 "request changes the check itself", f"{result!r} {line}")
+    for times, end in ((0, ""), (99, ", but this pull request changes the check itself")):
+        faults({"call": "GET contents/", "error": "gh: Resource not accessible by integration (HTTP 403)",
+                "times": times})
+        result = attempt(f"contents-{times}")
+        line = visible(project.comments()[0]["body"]).splitlines()[0] if project.comments() else ""
+        report.check("the comment job reads which files the check uses" if not times else "nobody can read that: there "
+                     "is a comment, and each file under .github counts", result.code == 0 and line
+                     == f"### TallyLock: no clear change, so this check is green{end}", f"{result!r} {line}")
     event = kept
     project.head(topic)
     faults({"call": "POST issues/7/comments", "error": "gh: HTTP 502: Bad Gateway", "times": 1, "after": True})
