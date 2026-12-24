@@ -2596,6 +2596,119 @@ def check_page(report, action):
             os.environ[key] = value
 
 
+def end_of_log(report, action, state):
+    """The end of a red check's log: the outcome, the reasons, and what the runs without results printed last."""
+    folder, plan = WORK/"pieces"/"dead-runs", "a" * 64
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    file = folder/"output.log"
+    long, tail = "x" * action.LONG_LINE, action.OUTPUT_TAIL
+    left_out = "(a line that is too long to show here)"
+    for what, data, count, wanted in (
+            ("few lines", b"one\n\ntwo\n", 15, ["one", "two"]), ("no last line end", b"one\ntwo", 15, ["one", "two"]),
+            ("nothing", b"", 15, []), ("only blanks", b" \n\t\n\r\n", 15, []),
+            ("many lines", b"".join(b"%d\n" % number for number in range(40)), 15, [str(n) for n in range(25, 40)]),
+            ("no room", b"one\n", 0, []), ("a line as long as it can be", f"{long}\n".encode(), 15, [long]),
+            ("a longer one", f"first\n{long}y\nlast\n".encode(), 15, ["first", left_out, "last"]),
+            ("colours, a title and a tab", b"\x1b[1;31mred\x1b[0m\tone\n\x1b]0;title\x07two\x1b(\n", 15,
+             ["red\tone", "two ("]),
+            ("a progress bar", b"start\r  0%\r 50%\r100%\r\nend\r\n", 15, ["100%", "end"]),
+            ("signs that turn or hide text", "a\u202eb\u200b\x07\x00c\u2028d\n".encode(), 15, ["a b   c d"]),
+            ("bytes that are no text", b"\xff\xfe\n", 15, ["\ufffd\ufffd"]),
+            ("more than is read", b"KEY" + b"k" * tail + b"\nend\n", 15, ["end"]),
+            ("one line, and more than is read", b"KEY" + b"k" * tail, 15, [left_out]),
+            ("one line with its end, and more than is read", b"KEY" + b"k" * tail + b"\n", 15, [left_out])):
+        file.write_bytes(data)
+        found = action.last_lines(file, count)
+        report.check(f"the last lines of an output with {what}", found == wanted, str(found)[:300])
+    os.mkfifo(folder/"pipe")
+    (folder/"link").symlink_to(file)
+    found = [action.last_lines(folder/name, 15) for name in ("none", "pipe", "link", ".")]
+    report.check("nothing but a file is read as an output", found == [None] * 4, str(found))
+    # The first run of each kind, with its number.
+    trace = "Traceback\n  File x\nKeyError: 'k'\n"
+    kinds = {"fine": ("completed", 0, None), "exit": ("failed", 1, "exit code 1"), "none": (
+        "failed", 0, "import import_unreadable"), "term": ("aborted", None, "interrupted by SIGTERM"), "rows": (
+            "failed", 0, "import import_no_rows")}
+
+    def ledger(*runs):
+        """A plan with these runs, each as (kind, output, error output, score), and its receipt file."""
+        shutil.rmtree(folder/".tallylock", ignore_errors=True)
+        lines = []
+        for number, (kind, usual, errors, score) in enumerate(runs, 1):
+            place = folder/".tallylock"/"plans"/plan/"attempts"/f"run-{number}"
+            (place/"artifacts").mkdir(parents=True)
+            outcome, code, reason = kinds[kind]
+            (place/"result.json").write_text(json.dumps({"reason": reason}))
+            for name, text in (("stdout.log", usual), ("stderr.log", errors)):
+                if text is not None:
+                    (place/"artifacts"/name).write_text(text)
+            lines.append(json.dumps({"attempt_id": place.name, "outcome": outcome, "exit_code": code, "score": score}))
+        (folder/"receipt.json").write_text(json.dumps({"ledger": lines}))
+    here, usual = os.getcwd(), {"plan_id": plan, "receipt": str(folder/"receipt.json"), "inputs": {"lock": "x.json"}}
+    os.chdir(folder)
+    fine, crash, quiet = ("fine", "30 of 30\n", "", None), ("exit", "", trace, None), ("none", "", "", None)
+    traced = [f"    {line}" for line in trace.splitlines()]
+    numbers = "".join(f"{number}\n" for number in range(30))
+    for what, lock, runs, wanted in (
+            ("all runs gave results", True, [fine, fine], []),
+            ("two died in the same way", True, [fine, crash, crash], [
+                "Run 2 of 3 gave no results. The last lines of its error output:", *traced]),
+            ("one was silent", True, [quiet, fine], ["Run 1 of 2 gave no results, and it printed nothing."]),
+            ("one printed to both", True, [("exit", numbers, trace, None)], [
+                "Run 1 of 1 gave no results. The last lines of its output:", *(f"    {n}" for n in range(18, 30)),
+                "The last lines of its error output:", *traced]),
+            ("one printed no errors", True, [("exit", "a\nb\n", "", None)], [
+                "Run 1 of 1 gave no results. The last lines of its output:", "    a", "    b"]),
+            ("each died in another way", True, [crash, quiet, ("term", "x\n", "", None), ("rows", "y\n", "", None)], [
+                "Run 1 of 4 gave no results. The last lines of its error output:", *traced,
+                "Run 2 of 4 gave no results, and it printed nothing.",
+                "Run 3 of 4 gave no results. The last lines of its output:", "    x"]),
+            ("the first of a kind has no output on file", True, [("exit", None, None, None), crash], [
+                "Run 2 of 2 gave no results. The last lines of its error output:", *traced]),
+            ("one gave no score", False, [("fine", "x\n", "", None), ("fine", "x\n", "", {"numerator": 1})], [
+                "Run 1 of 2 gave no score. The last lines of its output:", "    x"]),
+            ("a score, but an exit code", False, [("exit", "s\n", "", {"numerator": 1})], [
+                "Run 1 of 1 failed. The last lines of its output:", "    s"])):
+        ledger(*runs)
+        found = action.dead_runs({**usual, "inputs": {"lock": lock and "x.json"}})
+        report.check(f"the end of the log when {what}", found == wanted, str(found))
+    ledger(crash)
+    (folder/"receipt.json").write_text(json.dumps({"ledger": [json.dumps({
+        "attempt_id": "../run-1", "outcome": "failed", "exit_code": 1, "score": None})]}))
+    report.check("no name of a run leads out of its plan", action.dead_runs(usual) == [])
+    # What stands before that. A step of the action that stops leaves its message, and it is the reason then.
+    gate = folder/"gate.json"
+    gate.write_text(json.dumps({"format": action.GATE_FORMATS[0], "verdict": "blocked", "reasons": [
+        {"code": "no_results", "severity": "block"}, {"code": "no_lock", "severity": "warn"}]}))
+    stopped = "TallyLock release check: could not complete.\n- The check stopped with exit code 2. "
+    ran = [f"- {action.SENTENCES['no_results']}\n", "Run 1 of 1 gave no results. The last lines of its error output:\n"]
+    for what, data, wanted in (
+            ("compared", {**usual, "gate_report": str(gate)}, "TallyLock release check: blocked, no `x` results.\n"),
+            ("stopped", {"code": 2, "said": "Input `repeat` is wrong."}, f"{stopped}Input `repeat` is wrong.\n"),
+            ("stopped for a reason", {"code": 3, "reasons": ["candidate_dirty"], "said": "x"},
+             f"TallyLock release check: blocked.\n- {action.SENTENCES['candidate_dirty']}\n"),
+            ("stopped, and nobody knows why", {"code": 2}, f"{stopped}See the step log.\n"),
+            ("was refused by TallyLock", {"code": 2, "said": "No.", "told": ["cannot open\x1b[1m 'a`b'\n::x"]},
+             f"{stopped}No.\n    cannot open 'a`b' ::x\n"),
+            ("lost its receipt file", {**usual, "code": 2, "receipt": "none.json"}, f"{stopped}See the step log.\n")):
+        ledger(crash)
+        state.save(data)
+        state.path("summary.md").write_text("## TallyLock release check: blocked, no `x` results.\n\nThe text.\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            action.log_end(state, data, action.load_report(data))
+        wanted = "".join([wanted, *ran, "\n".join(traced), "\n"] if what == "compared" else [wanted])
+        text = out.getvalue()
+        if "lost" in what:
+            report.check("a lost receipt file does not stop the last step", text.startswith(
+                "The output of the runs could not be read: FileNotFoundError\n"), text)
+            text = text.partition("\n")[2]
+        report.check(f"the end of the log of a check that {what}", text == "\n" + (
+            wanted if "refused" in what else wanted.replace("`", "")) + "\n", text)
+    os.chdir(here)
+
+
 def no_baseline(report, action, state, data):
     """A base branch without a baseline that can be used: what the action says in place of the gate, which only knows
     that it got none. The gate's own words are those of 0.3.6 and of 0.3.7."""
@@ -3671,10 +3784,11 @@ def pieces(report, venv):
     report.check("a reason that this script does not know passes through under its own name", said == [
         f"This check stopped for the reason {code}." for code in ("a_new_code", "anchor_a_new_code")], str(said))
     said = {code: action.sentence(f"anchor_{code}") for code in action.SENTENCES if code != "anchor_wrong_commit"}
-    report.check("a reason about the anchor says so, and never speaks of the baseline", all(
-        text.startswith("The anchor is a second baseline. ") and "the baseline" not in text for text in said.values())
-        and said["claim_worse"].startswith("The anchor is a second baseline. This commit did worse than the anchor, ")
-        and "anchor" not in action.sentence("claim_worse") and action.sentence("anchor_wrong_commit")
+    start = "This check also compares with an older release. "
+    report.check("a reason about an older release says so, and never speaks of the baseline or of an anchor", all(
+        text.startswith(start) and not re.search("the baseline|anchor(?!-)", text) for text in said.values())
+        and said["claim_worse"].startswith(f"{start}This commit did worse than the older release, ")
+        and "release" not in action.sentence("claim_worse") and action.sentence("anchor_wrong_commit")
         == action.SENTENCES["anchor_wrong_commit"], str(said))
     source = Path(h.sh([venv/"bin"/"python", "-c", "import tallylock.gate as gate; print(gate.__file__)"])).read_text()
     codes = set(re.findall(r'^        "([a-z_]+)": ', source.split("sentences = {")[1].split("\n    }\n")[0], re.M))
@@ -3737,6 +3851,7 @@ def pieces(report, venv):
     check_page(report, action)
     changed_files(report, action)
     no_numbers(report, action, action.State("check"))
+    end_of_log(report, action, action.State("check"))
     for size, kept in ((action.GATE_TEXT_LIMIT - len(head), True), (action.GATE_TEXT_LIMIT - len(head) + 1, False)):
         state.path("comment.md").write_text(head + "x" * size)
         verdict, word, text, by_gate = action.answer_text(state, data)

@@ -185,8 +185,8 @@ SENTENCES = {
                          "the lock file nor the workflow file, so the option on-lock-change does not count here. "
                          "Usually the base branch has changed its lock, and its run after that is not done yet, or it "
                          "failed. Run this check again when that run has succeeded.",
-    "anchor_wrong_commit": "The runs of the anchor, the second baseline, were not shown to be from an earlier "
-                           "version of this commit, so they were not compared.",
+    "anchor_wrong_commit": "The runs of the older release that this check also compares with were not shown to be from "
+                           "an earlier version of this commit, so they were not compared.",
     "earlier_plans_blocked": "An earlier check since the baseline failed. This check is set to stop for that "
                              "(on-earlier-blocked: block).",
     "baseline_ambiguous": "The release with the baseline has more than one receipt file for this check, so it is not "
@@ -350,9 +350,12 @@ class State:
         self.save(data)
         return data
 
-    def fail(self, code, reason):
+    def fail(self, code, reason, said=None):
+        """said: the message of the stop, a fixed text."""
         data = self.load()
         data.setdefault("code", code)
+        if said:
+            data.setdefault("said", said)
         if reason:
             data.setdefault("reasons", []).append(reason)
         self.save(data)
@@ -2307,6 +2310,7 @@ def check_record(st):
             raise Stop(2, None, "This commit already has as many recorded runs as max-attempts allows, so the check "
                                 "stopped. Check a new commit. Or raise max-attempts: that starts a new plan, and the "
                                 "runs so far stay on record.")
+        st.update(told=[str(item.get("message")) for item in report.get("errors") or [] if isinstance(item, dict)][:3])
         raise Stop(code if code in (2, 5) else 5, None, "TallyLock could not record the run. See the step log.")
     st.update(plan_id=plan_id, run_code=code, stamps=stamps_of(report))
     if tampered:
@@ -3141,7 +3145,7 @@ def load_report(data):
 def sentence(code):
     said = SENTENCES.get(code.removeprefix("anchor_"))
     if said and code.startswith("anchor_"):
-        return "The anchor is a second baseline. " + said.replace("the baseline", "the anchor")
+        return "This check also compares with an older release. " + said.replace("the baseline", "the older release")
     return SENTENCES.get(code, f"This check stopped for the reason {code}.")
 
 
@@ -3175,6 +3179,18 @@ def verdict_of(data, report):
     return "error"
 
 
+def outcome(st, data, report):
+    """The first line of the job summary, without its mark."""
+    summary = st.path("summary.md")
+    if report is not None and summary.is_file():
+        return first_line(summary.read_text(encoding="utf-8")).removeprefix("## ")
+    return f"TallyLock release check: {'blocked' if verdict_of(data, report) == 'blocked' else 'could not complete'}."
+
+
+def stopped_with(data):
+    return f"The check stopped with exit code {int(data.get('code', 5))}. {data.get('said') or 'See the step log.'}"
+
+
 def check_summary(st):
     data = st.load()
     report = load_report(data)
@@ -3182,15 +3198,13 @@ def check_summary(st):
     if report is not None and summary.is_file():
         text = with_log(with_reason(with_renewal(summary.read_text(encoding="utf-8"), data), data), data)
     else:
-        verdict = verdict_of(data, report)
-        line = "blocked." if verdict == "blocked" else "could not complete."
-        text = (f"## TallyLock release check: {line}\n\n"
+        text = (f"## {outcome(st, data, report)}\n\n"
                 "This check did not complete, so it does not say whether anything got worse.\n\n")
         for code in block_codes(data, report) or ["none"]:
             if code != "none":
                 text += f"- Blocked: `{code}`. {sentence(code)}\n"
         if not block_codes(data, report):
-            text += f"- The check stopped with exit code {int(data.get('code', 5))}. See the step log.\n"
+            text += f"- {stopped_with(data)}\n"
         text += "\n"
     heading = re.match(r"## TallyLock release check: (?:passed|blocked), ([^\n]*)\.\n", text)
     if not heading or not compared(heading.group(1)):
@@ -3278,6 +3292,71 @@ def check_paths(st):
     set_outputs(values)
 
 
+# What the end of a red check's log shows again: how many lines of a run, of how many runs, how long a line can be, and
+# how much of a file is read for that.
+LAST_LINES, LAST_RUNS, LONG_LINE, OUTPUT_TAIL = 15, 3, 1000, 1 << 18
+# What a terminal does not show: colours and other commands to it.
+ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-_])")
+
+
+def plain_line(text):
+    """A line of an output without anything that is no text. Of one that was written again and again, such as a progress
+    bar, the last."""
+    text = ESCAPES.sub("", text).rstrip("\r")
+    return "".join(char if char.isprintable() or char == "\t" else " " for char in text[text.rfind("\r") + 1:]).rstrip()
+
+
+def last_lines(path, count):
+    """The last lines with text in a file, at most count, or None without the file. No line is cut, and a very long one
+    is left out: GitHub hides a secret in the log only where all of it stands."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    with open(path, "rb") as handle:
+        size = handle.seek(0, 2)
+        handle.seek(max(0, size - OUTPUT_TAIL))
+        text = handle.read(OUTPUT_TAIL).decode("utf-8", "replace")
+    left_out = "(a line that is too long to show here)"
+    lines = (text if size <= OUTPUT_TAIL else text.partition("\n")[2]).split("\n")
+    lines = [line for line in map(plain_line, lines) if line.strip()] or [left_out] * (size > OUTPUT_TAIL)
+    return [line if len(line) <= LONG_LINE else left_out for line in lines[len(lines) - min(count, len(lines)):]]
+
+
+def dead_runs(data):
+    """What the first run of each kind that gave no results printed last, as lines of text. The kind is the reason that
+    TallyLock recorded. The log has that output already, far above."""
+    lock, folder, found = data["inputs"]["lock"], Path(".tallylock")/"plans"/data["plan_id"]/"attempts", {}
+    runs = [json.loads(line) for line in json.loads(Path(data["receipt"]).read_text(encoding="utf-8"))["ledger"]]
+    for number, run in enumerate(runs, 1):
+        done, place = run["outcome"] == "completed", folder/run["attempt_id"]
+        if done and (lock or run["score"] is not None) or not re.fullmatch(r"run-[0-9]{1,9}", run["attempt_id"]):
+            continue
+        kind = json.loads((place/"result.json").read_text(encoding="utf-8"))["reason"]
+        errors = last_lines(place/"artifacts"/"stderr.log", LAST_LINES)
+        usual = last_lines(place/"artifacts"/"stdout.log", LAST_LINES - len(errors or []))
+        if kind in found or len(found) == LAST_RUNS or errors is None and usual is None:
+            continue
+        what = "gave no results" if lock else "gave no score" if done else "failed"
+        said = [[f"The last lines of its {name}:", *(f"    {line}" for line in lines)]
+                for name, lines in (("output", usual), ("error output", errors)) if lines]
+        start = f"Run {number} of {len(runs)} {what}"
+        found[kind] = [f"{start}. {said[0][0]}", *said[0][1:], *itertools.chain(*said[1:])] if said else [
+            f"{start}, and it printed nothing."]
+    return [line for lines in found.values() for line in lines]
+
+
+def log_end(st, data, report):
+    """The end of the log of a red check, where a reader begins: the outcome, the reasons, and what the runs without
+    results printed last."""
+    lines = [outcome(st, data, report)] + [f"- {text}" for text in map(sentence, block_codes(data, report))]
+    lines = [line.replace("`", "") for line in lines + [f"- {stopped_with(data)}"] * (len(lines) == 1)]
+    lines += [f"    {plain_line(line)}" for line in data.get("told", [])]
+    try:
+        lines += dead_runs(data) if data.get("receipt") and data.get("plan_id") else []
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        print(f"The output of the runs could not be read: {type(error).__name__}", flush=True)
+    print("\n".join(["", *lines, ""]), flush=True)
+
+
 def check_outputs(st):
     data = st.load()
     report = load_report(data)
@@ -3301,6 +3380,8 @@ def check_outputs(st):
     code = int(data.get("code", 5))
     if code != 3 and report is not None and data.get("gate_code") in (0, 3):
         code = data["gate_code"]
+    if code:
+        log_end(st, data, report)
     if code == 3:
         annotate("notice", EXIT_THREE)
     return code
@@ -4841,7 +4922,7 @@ def main(argv):
         return code if isinstance(code, int) else 0
     except Stop as stop:
         QUIET.end()
-        st.fail(stop.code, stop.reason)
+        st.fail(stop.code, stop.reason, stop.message)
         if stop.message:
             annotate("error", stop.message)
         return stop.code

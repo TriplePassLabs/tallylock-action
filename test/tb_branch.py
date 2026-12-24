@@ -1687,17 +1687,19 @@ def empty(report, venv):
     """Runs that no comparison can use. Main's own run is red and says what is wrong and how to give good ones, and so
     does the comment, with a link to the log of the job that failed."""
     project = pulls.Project(WORK, "empty", venv)
-    project.commit("the workflow", edit=project.workflow)
+    base = project.commit("the workflow", edit=project.workflow)
     told, score = told_by(project), {**NO_LOCK, "score-direction": "higher"}
-    for run_id, case, inputs, crash, why, hint, note in (
+    for run_id, case, inputs, crash, why, hint, note, end in (
             (870, "no score", {**score, "command": json.dumps(h.COMMAND)}, False,
              "the command gave no score that TallyLock can read.", "Let your eval print its score on a line of its "
-             "own, for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own"),
+             "own, for example `tallylock: score=0.74`. A score is 0 or more.", "print it on a line of its own",
+             "gave no score. The last lines of its output:\n    28 of 30 cases passed (seed 1)."),
             (872, "no results file", {}, True, "the results file `.latest_run_full.json` was missing, was older than "
-             "the run, or could not be read.", "", "wrote the file that import names"),
+             "the run, or could not be read.", "", "wrote the file that import names",
+             "gave no results. The last lines of its error output:\n    the eval crashed"),
             (874, "a score, but exit code 1", {**score, "command": PLAIN["command"]}, True, "the command ended with "
              "exit code 1.", "An eval that prints its score must end with exit code 0, also when cases fail.",
-             "must end with 0, also when")):
+             "must end with 0, also when", "failed. The last lines of its error output:\n    the eval crashed")):
         first = project.record(run_id, inputs=inputs, env={"FIXTURE_CRASH": "1"} if crash else None)
         said = h.commands(first.log)
         warned = [line for line in said if line.startswith("::warning ")]
@@ -1706,11 +1708,21 @@ def empty(report, venv):
                      and hint in first.summary and "Next: open the log of this check. " in first.summary
                      and len(warned) == 1 and note in warned[0] and "do not count" not in first.summary
                      and sum(line.startswith("::error ") for line in said) == 1, f"{first!r} {said} {first.summary}")
+        last = first.log.rpartition("\nTallyLock release check: ")[2]
+        report.check(f"{case} on main: the log ends with the reason and what a run printed last", re.fullmatch(
+            r"blocked[a-z0-9, ]*\.\n- No run of this version gave results, [^\n]*\nRun 1 of 3 " + re.escape(end)
+            + r"\n\n::[0-9a-f]{32}::\n::notice [^\n]*\n", last) is not None, last)
         result, line, body = told(project.pull(crash=crash), run_id + 1, inputs,
                                   inputs and {"score-direction": "higher"})
-        page = f"{h.SERVER}/owner/demo/actions/runs/{run_id + 1}/job/{run_id + 1}0"
+        runs = f"{h.SERVER}/owner/demo/actions/runs"
+        log = f"{runs}/{run_id + 1}/job/{run_id + 1}0"
+        # With the lock, the run without one before it still counts as the baseline.
+        also = (f"[The check of `main` at {base[:8]}]({runs}/{run_id}) gave no results either, so the cause may not "
+                "be in this pull request. If `main` is broken, it has to be repaired first. Then bring your branch up "
+                "to date (merge `main` into it). Running this check again would only test the old `main` again.")
         start = ["### TallyLock: no results from any of the 3 runs, so this check is red", f"In 3 of 3 runs, {why}",
-                 *filter(None, [hint]), f"Next: open [the log of this check]({page}). It says for each run what"]
+                 *filter(None, [hint, also if inputs else ""]),
+                 f"Next: open [the log of this check]({log}). It says for each run what"]
         report.check(f"{case} in a pull request: red, with the reason and a link to the log", result.code == 3
                      and body.startswith("\n\n".join(start)) and why in result.summary, f"{result!r} {body}")
     first = project.record(876)
