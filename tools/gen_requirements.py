@@ -26,19 +26,29 @@ WHEELS = ("# Wheels for CPython 3.11 to 3.14 on manylinux x86_64 and aarch64; Ta
 
 
 def resolve(spec, targets):
-    """(name, version) of every distribution that a target needs, over all targets."""
-    found = {}
-    for py, arch in targets:
-        result = subprocess.run(["uv", "pip", "compile", "-", "--no-config", "--quiet", "--no-header", "--no-annotate",
-                                 "--only-binary", ":all:", "--refresh-package", "tallylock", "--python-version", py,
-                                 "--python-platform", f"{arch}-manylinux_2_35"], input=spec, capture_output=True,
-                                text=True)
-        if result.returncode != 0:
-            sys.exit(f"resolving {spec} failed for CPython {py} {arch}:\n{result.stderr}")
-        for name, version in re.findall(r"^([a-z0-9-]+)==([^\s;]+)$", result.stdout, re.M):
-            if found.setdefault(name, version) != version:
-                sys.exit(f"{spec} needs {name} {found[name]} on one target and {version} on another")
-    return sorted(found.items())
+    """(name, version) of every distribution that a target needs, over all targets. One file serves them all, so when a
+    new version is not for the oldest Python any more, every target gets the version of the first one that needs it."""
+    held = {}
+    while True:
+        found, differs = {}, {}
+        for py, arch in targets:
+            asked = "\n".join([spec, *(f"{name}=={version}" for name, version in held.items())])
+            result = subprocess.run(["uv", "pip", "compile", "-", "--no-config", "--quiet", "--no-header",
+                                     "--no-annotate", "--only-binary", ":all:", "--refresh-package", "tallylock",
+                                     "--python-version", py, "--python-platform", f"{arch}-manylinux_2_35"],
+                                    input=asked, capture_output=True, text=True)
+            if result.returncode != 0:
+                sys.exit(f"resolving {asked} failed for CPython {py} {arch}:\n{result.stderr}")
+            for name, version in re.findall(r"^([a-z0-9-]+)==([^\s;]+)$", result.stdout, re.M):
+                if found.setdefault(name, version) != version:
+                    differs[name] = found[name]
+        if not differs:
+            return sorted(found.items())
+        if set(differs) <= set(held):
+            sys.exit(f"{spec}: no one version for all targets of {', '.join(sorted(differs))}")
+        print("one version for all targets:", *(f"{name} {version}" for name, version in sorted(differs.items())),
+              flush=True)
+        held |= differs
 
 
 def wanted(filename, arches):
