@@ -74,7 +74,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm install -g promptfoo@0.128.0
-      - uses: TriplePassLabs/tallylock-action@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           PROMPTFOO_DISABLE_TELEMETRY: '1' # else promptfoo sends usage data to its makers
@@ -97,7 +97,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action/comment@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         with:
           lock: lock.json
           dataset: promptfooconfig.yaml
@@ -176,7 +176,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - uses: TriplePassLabs/tallylock-action@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           DEEPEVAL_TELEMETRY_OPT_OUT: 'YES' # else DeepEval sends usage data to its makers
@@ -199,7 +199,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action/comment@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         with:
           lock: lock.json
           dataset: test_support.py
@@ -286,7 +286,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
-      - uses: TriplePassLabs/tallylock-action@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
@@ -308,7 +308,7 @@ jobs:
       actions: read
       pull-requests: write
     steps:
-      - uses: TriplePassLabs/tallylock-action/comment@814c426094e2ee201da24af9b32bc85d1c659437 # v2.1.6
+      - uses: TriplePassLabs/tallylock-action/comment@278f0da18b11f25fab6db7cec4fc3ed7b9d242b6 # v2.1.7
         with:
           lock: lock.json
           dataset: support.py
